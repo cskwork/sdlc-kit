@@ -96,6 +96,13 @@ function cardWords(card) {
   for (let i = 0; key && i < 3 && title.startsWith(key); i++) title = title.slice(key.length).replace(/^[\s·:—-]+/, '');
   return { key, title: title.replace(/^[\s·:—-]+/, '') || main.title };
 }
+// Who or what a card in the waiting-on-others row waits for, on the card itself: the words before the first ' — '.
+// A card can merge several items; the words come from the one waiting on others, not from the card's target.
+function waitWords(card) {
+  if (card.lane !== 'others') return '';
+  const waiting = card.members.find(member => member.status === 'others' && str(member.others));
+  return plain(waiting?.others || str(card.entry?.waitingText)).split(' — ')[0];
+}
 function projectChip(card) {
   const service = str(card.entry?.service);
   if (service) return service;
@@ -276,18 +283,18 @@ function cardNode(card, now) {
     node.dataset.key = card.key;
     const top = el('span', 'card-top'), meta = el('span', 'card-meta');
     node._refs = { key: el('span', 'card-key'), proj: el('span', 'card-proj'), title: el('span', 'card-title'),
-      chip: el('span', 'card-chip'), age: el('span', 'card-age'), sent: el('span', 'card-sent'), dot: el('span', 'status-dot'),
-      status: el('span', 'visually-hidden') };
+      wait: el('span', 'card-wait'), chip: el('span', 'card-chip'), age: el('span', 'card-age'), sent: el('span', 'card-sent'),
+      dot: el('span', 'status-dot'), status: el('span', 'visually-hidden') };
     const r = node._refs;
     // Spaces between the parts keep words apart in the name read from the card's text.
     top.append(r.key, ' ', r.proj);
     meta.append(r.chip, ' ', r.age, ' ', r.sent, ' ', r.status, r.dot);
-    node.append(top, ' ', r.title, ' ', meta);
+    node.append(top, ' ', r.title, ' ', r.wait, ' ', meta);
     nodes.set(card.key, node);
   }
   const r = node._refs, words = cardWords(card), proj = projectChip(card), age = ageOf(card, now);
-  const status = statusLabel(t, card.target, now);
-  const sig = JSON.stringify([page.lang, words, proj, age, card.chip, card.lane, card.working, card.sent, card.pinned, card.needsHuman, status]);
+  const status = statusLabel(t, card.target, now), wait = waitWords(card);
+  const sig = JSON.stringify([page.lang, words, proj, age, wait, card.chip, card.lane, card.working, card.sent, card.pinned, card.needsHuman, status]);
   if (node._sig !== sig) {
     node._sig = sig;
     r.key.textContent = words.key || words.title;
@@ -295,6 +302,8 @@ function cardNode(card, now) {
     r.title.hidden = !words.key;
     r.proj.textContent = proj;
     r.proj.hidden = !proj;
+    r.wait.textContent = r.wait.title = wait;
+    r.wait.hidden = !wait;
     r.chip.textContent = card.chip;
     r.chip.hidden = !card.chip;
     r.age.textContent = age;
