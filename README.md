@@ -292,6 +292,10 @@ follow-up.
   `sdlc.sh check ship <slug>` prints `GATE OPEN` only on a current deliver
   route, at the commit QA verified, with authority for the target. `close`
   refuses a shipped tree that differs from the verified commit.
+  `sdlc.sh check shipping <slug>` runs the close's evidence checks (Shipping
+  lines, Shipped trees, Memory) without the stage ladder or any change, so a
+  caller whose last stage is recorded later by a script learns now what the
+  close would refuse.
 
 Build follows the [ponytail](https://github.com/DietrichGebert/ponytail) approach — the
 smallest complete change — with the rules written into the phase file, so no

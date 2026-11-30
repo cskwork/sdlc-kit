@@ -222,7 +222,9 @@ checkout에서 커밋을 확인하고, 커밋 객체가 없으면(브랜치 삭�
 - **검증한 것만 반영.** push·merge·배포 전에 `sdlc.sh check ship <slug>`를 돌립니다.
   지금 증거로 deliver 경로가 나왔고, QA가 검증한 커밋이 체크아웃되어 있고, 대상에 대한
   허락이 있을 때만 `GATE OPEN`을 출력합니다. 반영한 트리가 검증한 커밋과 다르면
-  `close`가 거부합니다.
+  `close`가 거부합니다. `sdlc.sh check shipping <slug>`는 close가 보는 증거 검사
+  (Shipping 줄·Shipped 트리·Memory)를 배포 단계 사다리와 변경 없이 돌립니다.
+  마지막 단계를 나중에 스크립트가 기록하는 호출자가 close가 거부할 빈칸을 미리 압니다.
 
 Build는 [ponytail](https://github.com/DietrichGebert/ponytail) 방식(가장 작은
 완전한 변경)을 따릅니다. 규칙은 단계 문서에 들어 있어서 다른 스킬이 필요 없습니다.
