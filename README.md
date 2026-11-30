@@ -332,7 +332,7 @@ node ~/sdlc-kit/todo/todo.mjs take <id> --json    # one item a worker owns, with
 
 The web page opens on the **board**, where you answer and approve without leaving it.
 Columns follow the sdlc phase: General (items with no sdlc work, shown only when there are some), Intent, Plan, Build, Evidence, Deliver, then Done for the last 7 days, collapsed; older-format (`legacy`) items sit in a collapsed box below.
-Rows say whose turn it is, from the same status as everywhere else: your turn, waiting on others, blocked, agent's turn; a pulsing dot marks a card an agent is working on.
+Rows say whose turn it is, from the same status as everywhere else: your turn, waiting on others, blocked, agent's turn; a pulsing dot marks a card an agent is working on. A card waiting on others shows on one line whom it waits for: its `others` words up to the first ` — `.
 Open items that share one ticket link are one card. Cards with no change for more than 14 days hide behind a toggle, unless they are your turn, blocked or pinned.
 The top strip shows the counts, the feed status and alerts, the last update, the language menu, and the views Board, List, Runs and Health; Runs and Health appear only with a feed.
 Below about 900 px wide the page shows the list, and the List view keeps everything the page did before.

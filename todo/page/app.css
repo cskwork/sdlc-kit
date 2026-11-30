@@ -483,6 +483,7 @@ body[data-view="list"] .counts { display: none; }
 }
 /* Two lines of title before the ellipsis: a Korean title rarely says what it is in one narrow line. */
 .card-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.card-wait { overflow: hidden; color: var(--muted); font-size: 0.75rem; white-space: nowrap; text-overflow: ellipsis; }
 .card-meta { display: flex; align-items: center; gap: 0.5rem; min-height: 1.25rem; color: var(--muted); font-size: 0.75rem; }
 .card-chip { padding: 0 0.4rem; border-radius: 4px; background: var(--open-bg); color: var(--muted); font-weight: 600; white-space: nowrap; }
 .card-sent { color: var(--ok); font-weight: 600; white-space: nowrap; }
