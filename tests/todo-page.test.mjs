@@ -736,9 +736,14 @@ function boardPage(p) {
   return { context, nodes, docListeners, opened, rootStyle, key };
 }
 const boardItems = (p, list) => { p.context.boardItems = list; vm.runInContext('items = boardItems', p.context); };
+const recentAt = () => {
+  const d = new Date(Date.now() - 3600_000);
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
 const askItem = (id, version, suggest, extra = {}) => ({ id, version, title: `T-${id} question`, done: false, status: 'waiting', waiting: 'which one?',
   suggest, project: '', link: null, sdlc: null, others: '', brief: '', repos: [], choices: [], pick: null, run: '', pin: false,
-  events: [{ at: '2026-11-23 09:00', who: 'agent', what: 'waiting — which one?' }], notes: [], ...extra });
+  events: [{ at: recentAt(), who: 'agent', what: 'waiting — which one?' }], notes: [], ...extra });
 
 test('board suggest: the answer box starts with the suggestion; an edit stays, a new suggestion replaces an unedited one', () => {
   const p = page('#t=test-token');
@@ -765,7 +770,7 @@ test('board suggest: the answer box starts with the suggestion; an edit stays, a
 test('board suggest: a done item fills nothing, and an unedited suggestion never keeps the window', () => {
   const p = page(); // no token: no load in flight, which would count as busy on its own
   boardItems(p, [askItem('cccccc', 'v1', '조치했어요', { done: true, status: 'done',
-    events: [{ at: '2026-11-23 09:00', who: 'human', what: 'done' }] }), askItem('dddddd', 'v1', '네')]);
+    events: [{ at: recentAt(), who: 'human', what: 'done' }] }), askItem('dddddd', 'v1', '네')]);
   const b = boardPage(p);
   const field = b.nodes.get('panel-reply-text');
   const keyOf = id => vm.runInContext(`render(); cards.find(card => card.target.id === '${id}').key`, b.context);
