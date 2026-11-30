@@ -7,7 +7,7 @@ die() { err "$1"; exit "${2:-1}"; }
 usage() {
   cat <<'USAGE'
 Usage: sdlc.sh init [--memory path] | new slug | status [slug] [--json]
-       sdlc.sh next slug | check intent|plan|ship slug
+       sdlc.sh next slug | check intent|plan|ship|shipping slug
        sdlc.sh approve intent|plan slug --human words|--agent review [--sha hex]
        sdlc.sh review slug pass|fail [--uncommitted] [--repos "path ..."] note
        sdlc.sh score slug | stats [--json] [--since YYYY-MM-DD]
@@ -188,6 +188,20 @@ gate_plan() {
 # What close shipped needs before a delivery: a current deliver route, the checkout QA verified, and authority.
 gate_ship() { greason=; if [ -n "$closed" ] || [ "$F" != "$STORE/work/$slug" ] || [ ! -f "$F/.state" ]; then greason='feature is closed, archived or legacy'; elif [ ! -f "$F/evidence.md" ]; then greason="no evidence yet: run QA, fill evidence.md, sdlc.sh score $slug"; else read_intent; read_plan; read_evidence
   if { [ "$dest" = build ] && [ "$entry" -eq "$((rentry+1))" ] && [ "$ventry" != "$entry" ]; } || { route_current && [ "$dest" != deliver ]; }; then greason="route is $dest ($reason): sdlc.sh next $slug"; elif ! route_current; then greason="evidence not scored: sdlc.sh score $slug"; elif ! gate_plan; then greason="plan gate closed: $greason"; elif ! out=$(validate_evidence 2>&1); then greason=$(joined "${out//sdlc: /}"); elif ! out=$(elsewhere=1 validate_commits 2>&1); then greason="code changed after QA: $(joined "${out//sdlc: /}"); run QA at HEAD, then sdlc.sh score $slug"; elif ! delivery_authority "$target"; then greason="target not authorized: $dreason"; fi; fi; [ -z "$greason" ]; }
+# The evidence side of close shipped: route, authority, Shipping lines and Shipped trees, no stage ladder and
+# no change. close runs it before the ladder; gate_shipping adds the Memory decision so a caller that records
+# the last stage later (a script, with no agent left to fill Shipping) learns now what the close would refuse.
+shipping_checks() {
+  [ -f "$F/.state" ] || die 'legacy feature cannot ship'
+  gate_plan || die "$greason"
+  read_intent; read_plan; read_evidence
+  [ "$dest" = deliver ] && route_current || die 'current evidence and build need a deliver route'
+  validate_evidence || exit 1
+  delivery_authority "$etarget" || die "$dreason"
+  filled "$checked" && filled "$output" || die 'Shipping Checked with and Output required'
+  close_shipped
+}
+gate_shipping() { local out; greason=; if [ -n "$closed" ] || [ "$F" != "$STORE/work/$slug" ]; then greason='feature is closed or archived'; elif [ -e "$STORE/archive/$slug" ]; then greason="archive already exists: $slug"; elif ! out=$( { shipping_checks && memory_decision; } 2>&1 ); then greason=$(joined "${out//sdlc: /}"); fi; [ -z "$greason" ]; }
 pending_plan() { [ "$dest" = plan ] && [ "${rseq:-0}" -gt "${pseq:-0}" ]; }
 route_current() { [ "$rid" = "$eid" ] && [ "$rentry" = "$entry" ]; }
 authorized() { local v re='^yes([^a-z0-9_]|$)'; v=$(one_line "$1" | tr '[:upper:]' '[:lower:]'); [[ $v =~ $re ]]; }
@@ -476,7 +490,7 @@ case "$command" in
     [ "$asjson" -eq 0 ] || printf ']}\n';;
   next) [ "$#" -eq 1 ] || die 'next <slug>' 2; feature "$1"; derive; stage_now; printf '%s %s%s: %s\n' "$STATE" "$phase" "$stagenote" "$action"; exit "$exitcode";;
   check|approve)
-    if [ "$command" = check ]; then [ "$#" -eq 2 ] || die 'check intent|plan|ship <slug>' 2; case "$1" in intent|plan|ship) :;; *) die 'gate must be intent, plan or ship' 2;; esac
+    if [ "$command" = check ]; then [ "$#" -eq 2 ] || die 'check intent|plan|ship|shipping <slug>' 2; case "$1" in intent|plan|ship|shipping) :;; *) die 'gate must be intent, plan, ship or shipping' 2;; esac
     else { [ "$#" -eq 4 ] || { [ "$#" -eq 6 ] && [ "$5" = --sha ] && [[ $6 =~ ^[0-9a-fA-F]{64}$ ]]; }; } || die 'approve intent|plan <slug> --human|--agent note [--sha hex]' 2; case "$1" in intent|plan) :;; *) die 'gate must be intent or plan' 2;; esac; fi
     which=$1; feature "$2"
     if [ "$command" = check ]; then if "gate_$which"; then printf 'GATE OPEN\n'; else printf 'GATE CLOSED: %s\n' "$greason"; exit 1; fi
@@ -575,14 +589,7 @@ case "$command" in
     [ ! -e "$STORE/archive/$slug" ] || die "archive already exists: $slug"
     case "$2" in dropped) :;;
       shipped)
-        [ -f "$F/.state" ] || die 'legacy feature cannot ship'
-        gate_plan || die "$greason"
-        read_intent; read_plan; read_evidence
-        [ "$dest" = deliver ] && route_current || die 'current evidence and build need a deliver route'
-        validate_evidence || exit 1
-        delivery_authority "$etarget" || die "$dreason"
-        filled "$checked" && filled "$output" || die 'Shipping Checked with and Output required'
-        close_shipped; stage_close; memory_decision;;
+        shipping_checks; stage_close; memory_decision;;
       *) die 'close result must be shipped or dropped' 2;;
     esac
     prune_logs; event; closed="$2 $ts $note"; save_state; log_event close "$2" "$note"; mkdir -p "$STORE/archive"; mv "$F" "$STORE/archive/$slug"

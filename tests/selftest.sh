@@ -228,6 +228,7 @@ regression_delivery() {
   ready nope-authority 1
   evidence; delivery pr "$SHA" nope; route deliver
   expect 10 next "$SLUG"; contains 'authorize pr'
+  expect 1 check shipping "$SLUG"; contains 'GATE CLOSED: authorize pr'
   expect 1 close "$SLUG" shipped nope; contains 'authorize pr'
   for auth in yesterday yesman 'not yes' ''; do
     evidence; delivery pr "$SHA" "$auth"; expect 10 next "$SLUG"; contains 'authorize pr'
@@ -472,6 +473,8 @@ regression_round2() {
       expect 1 close "$SLUG" shipped 'reuse previous build route'; contains 'current evidence and build need a deliver route'
       reviewed "$SLUG" pass 'review updated plan build'
       N=2; evidence; delivery; route deliver
+      # check shipping runs the close's evidence checks and changes nothing: the close after it still runs.
+      expect 0 check shipping "$SLUG"; contains 'GATE OPEN'
       expect 0 close "$SLUG" shipped 'current build routed to deliver'
       ok 'round 2 (d): shipped close requires a deliver route for the current build'
       ;;
@@ -1178,9 +1181,9 @@ regression_ship() {
   ok 'ship gate: open on a current deliver route to an authorized deploy target'
   SLUG=ship-local; F=$PWD/.sdlc/work/$SLUG; expect 0 close "$SLUG" dropped 'ship gate case done'
   expect 1 check ship "$SLUG"; contains 'GATE CLOSED: feature is closed'
-  expect 2 check bogus "$SLUG"; contains 'gate must be intent, plan or ship'
+  expect 2 check bogus "$SLUG"; contains 'gate must be intent, plan, ship or shipping'
   expect 2 approve ship "$SLUG" --agent reviewed; contains 'gate must be intent or plan'
-  expect 0 help; contains 'check intent|plan|ship slug'
+  expect 0 help; contains 'check intent|plan|ship|shipping slug'
   ok 'ship gate: closed for a closed feature; approve has no ship gate; help names it'
 }
 regression_memory() {
@@ -1234,8 +1237,11 @@ regression_memory() {
 - Output: $SHA
 DOC
   expect 0 check ship "$SLUG"; contains 'GATE OPEN'
+  # check ship gates the delivery; check shipping is the one that sees the close's missing Memory decision.
+  expect 1 check shipping "$SLUG"; contains 'GATE CLOSED: evidence.md needs a Memory: line'
   expect 1 close "$SLUG" shipped 'no memory decision'; contains 'evidence.md needs a Memory: line'
   printf -- '- Memory: none\n' >> "$E"
+  expect 1 check shipping "$SLUG"; contains 'GATE CLOSED: Memory: none needs its reason'
   expect 1 close "$SLUG" shipped 'bare none'; contains 'Memory: none needs its reason'
   replace '/^- Memory:/ {$0="- Memory: areas/missing.md"} {print}' "$E"
   expect 1 close "$SLUG" shipped 'unknown page'; contains "Memory: 'areas/missing.md' is not a page in the memory folder"
