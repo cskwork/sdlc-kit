@@ -5,6 +5,7 @@
 - **What changes:** <what happens once they answer, on the recommended path>
 - **AI pick:** <the recommended answer — one-line reason>
 - **Uncertain:** <what is least sure or strongest counter-evidence>
+- **Evidence:** [<before>](<absolute image path>) [<after>](<absolute image path>)
 - **Phase:** <intent | plan | build | evidence | deliver | done>
 - **Background:** <what happens today>
 - **Why:** <why it needs the human now>

@@ -1,6 +1,6 @@
 // To-do page. Rows are patched by id so drafts, focus and scroll survive live updates.
 import { defaultLanguage, isLanguage, languages, locales, phaseLabel, translator } from './i18n.mjs';
-import { agentAsks, agentNextOf, countsOf, displayCommand, queueOf, sameWork, shellWord, statusLabel, statusOf, ticketGroups, visibleText } from './status.mjs';
+import { agentAsks, agentNextOf, countsOf, displayCommand, looksLikeQuestion, queueOf, sameWork, shellWord, statusLabel, statusOf, ticketGroups, visibleText } from './status.mjs';
 const $ = id => document.getElementById(id);
 const el = (tag, className, text) => {
   const node = document.createElement(tag);
@@ -58,33 +58,42 @@ class RequestError extends Error {
   constructor(source, status) { super(say(source)); this.source = source; this.status = status; }
 }
 let inFlight = 0;
-async function api(path, body) {
+// keepalive: the request outlives the page it was sent from (a held answer sent on pagehide).
+async function api(path, body, { keepalive = false } = {}) {
   // A change on its way would be lost with the page; a read would not.
   if (!body) return request(path);
   inFlight++;
-  try { return await request(path, body); } finally { inFlight--; }
+  try { return await request(path, body, keepalive); } finally { inFlight--; }
 }
-async function request(path, body) {
-  let response;
+// The response itself, for a stream (asking the AI) or bytes (an image).
+async function raw(path, { body, signal, keepalive } = {}) {
   try {
-    response = await fetch(path, {
+    return await fetch(path, {
       method: body ? 'POST' : 'GET',
       headers: body ? { 'X-Todo-Token': token, 'Content-Type': 'application/json' } : { 'X-Todo-Token': token },
       body: body ? JSON.stringify(body) : undefined,
-      cache: 'no-store'
+      cache: 'no-store',
+      ...(signal ? { signal } : {}), ...(keepalive ? { keepalive } : {})
     });
   } catch {
     throw new RequestError({ key: 'error.unreachable' }, 0);
   }
+}
+function failureOf(response, text) {
+  let message = text.trim();
+  try { const data = JSON.parse(text); message = data.error || data.message || message; } catch { /* plain text */ }
+  if (response.status === 403) message = { key: 'error.forbidden' };
+  return new RequestError(message || { key: 'error.failed', vars: { status: response.status } }, response.status);
+}
+const failure = async response => failureOf(response, await response.text());
+async function request(path, body, keepalive) {
+  const response = await raw(path, { body, keepalive });
   const text = await response.text();
   if (!response.ok) {
-    let message = text.trim();
-    try { const data = JSON.parse(text); message = data.error || data.message || message; } catch { /* plain text */ }
-    if (response.status === 403) message = { key: 'error.forbidden' };
     if (response.status === 409 && body) {
       try { received(await api('/api/items')); } catch { /* keep the mutation's error */ }
     }
-    throw new RequestError(message || { key: 'error.failed', vars: { status: response.status } }, response.status);
+    throw failureOf(response, text);
   }
   return text ? JSON.parse(text) : {};
 }
@@ -549,18 +558,37 @@ wireList($('done'));
 // ---------- add ----------
 const addText = $('add-text');
 let adding = false;
-$('add').addEventListener('submit', async event => {
-  event.preventDefault();
+// The list's add line and the board's dialog are one draft: add-text holds the words for both.
+async function addItem() {
   const text = addText.value.trim();
   if (!text || adding) return;
   adding = true;
   try {
-    await mutate('/api/items', { text }, t('announce.added'));
+    const data = await api('/api/items', { text });
     if (addText.value.trim() === text) addText.value = '';
-  } catch { /* draft stays */ }
-  finally { adding = false; }
+    if (data.items) apply(data);
+    announce(t('announce.added'));
+  } finally { adding = false; }
+}
+$('add').addEventListener('submit', async event => {
+  event.preventDefault();
+  try { await addItem(); } catch (error) { showError(sourceOf(error)); /* draft stays */ }
   addText.focus();
 });
+{
+  const addDialog = $('add-dialog'), field = $('add-board-text');
+  $('add-open').addEventListener('click', () => { field.value = addText.value; $('add-board-error').hidden = true; addDialog.showModal(); });
+  $('add-cancel').addEventListener('click', () => addDialog.close());
+  field.addEventListener('input', () => { addText.value = field.value; });
+  $('add-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!field.value.trim() || adding) { field.focus(); return; }
+    $('add-board-error').hidden = true;
+    addText.value = field.value;
+    try { await addItem(); field.value = addText.value; addDialog.close(); }
+    catch (error) { show($('add-board-error'), sourceOf(error)); $('add-board-error').hidden = false; field.focus(); }
+  });
+}
 document.addEventListener('keydown', event => {
   if ((event.key !== '/' && event.key !== 'n') || event.altKey || event.ctrlKey || event.metaKey) return;
   const t = event.target;
@@ -606,7 +634,7 @@ function openDetail(id, from, focus = true) {
     const d = draftFor(id);
     $('reply-text').value = d.reply;
     $('approve-words').value = d.words;
-    $('reply-error').hidden = $('approve-error').hidden = true;
+    $('reply-error').hidden = $('approve-error').hidden = $('reply-guard').hidden = true;
     $('artifact-box').hidden = $('decide').hidden = true;
     updateCount();
     renderDetail();
@@ -616,6 +644,7 @@ function openDetail(id, from, focus = true) {
   opener = from || document.activeElement;
   if (!dialog.open) { if (isWide) showPane(); else dialog.showModal(); }
   markSelected();
+  globalThis.todoPage?.detailShown?.();
   if (focus) $('detail-title').focus();
 }
 // show() runs the dialog focusing steps; a pane opened by a live update must not take focus.
@@ -830,6 +859,7 @@ $('reply-text').addEventListener('input', () => {
   const draft = draftFor(detailId);
   if (!draft.reply) draft.replyVersion = items.find(item => item.id === detailId)?.version;
   draft.reply = $('reply-text').value;
+  $('reply-guard').hidden = true;
 });
 // Enter sends, as on the board's panel; Shift+Enter is a new line, and an Enter that confirms a Hangul (IME)
 // syllable never sends (Safari reports it as keyCode 229 with isComposing already false).
@@ -883,7 +913,17 @@ $('reply-form').addEventListener('submit', async event => {
   const error = $('reply-error');
   error.hidden = true;
   if (!text) { show(error, { key: 'reply.empty' }); error.hidden = false; $('reply-text').focus(); return; }
-  const id = detailId, draft = draftFor(id);
+  const id = detailId, draft = draftFor(id), item = items.find(item => item.id === id), ask = globalThis.todoPage?.ask;
+  // A question goes to the AI first; the agent's own suggestion, sent as it came, is an answer.
+  if (item && ask && text !== oneLine(item.suggest || '') && looksLikeQuestion(text)) {
+    const on = await ask.ready(item);
+    if (detailId !== id || oneLine($('reply-text').value) !== text) return;
+    if (on) { $('reply-guard').hidden = false; $('reply-guard-ask').focus(); return; }
+  }
+  return submitReply(id, draft, text);
+});
+async function submitReply(id, draft, text) {
+  $('reply-guard').hidden = true;
   try {
     await sendReply(id, draft.replyVersion, text, () => {
       draft.reply = draft.seed = '';
@@ -892,7 +932,22 @@ $('reply-form').addEventListener('submit', async event => {
   } catch {
     if (detailId === id) $('reply-text').focus();
   }
+}
+$('reply-guard-send').addEventListener('click', () => submitReply(detailId, draftFor(detailId), oneLine($('reply-text').value)));
+$('reply-guard-ask').addEventListener('click', () => {
+  const item = items.find(item => item.id === detailId), draft = draftFor(detailId), text = $('reply-text').value;
+  if (!item || !globalThis.todoPage.ask.send(item, text)) return;
+  $('reply-guard').hidden = true;
+  $('reply-text').value = draft.reply = draft.seed = '';
 });
+// Text moved into the answer box, not sent: beside what the person wrote, in place of a suggestion nobody touched.
+const addWords = (draft, text) => [draft.reply !== draft.seed ? draft.reply.trim() : '', text].filter(Boolean).join('\n').slice(0, 2000);
+function fillReply(id, text) {
+  const draft = draftFor(id);
+  if (!draft.reply) draft.replyVersion = items.find(item => item.id === id)?.version;
+  draft.reply = addWords(draft, text);
+  if (detailId === id) { $('reply-text').value = draft.reply; $('reply-text').focus(); }
+}
 $('detail-close').addEventListener('click', () => dialog.close());
 dialog.addEventListener('close', () => {
   const id = detailId;
@@ -916,7 +971,7 @@ function received(data) {
   const before = apply(data);
   if (firstLoad) {
     firstLoad = false;
-    if (openOnLoad && items.some(i => i.id === openOnLoad)) openDetail(openOnLoad, addText);
+    if (openOnLoad && items.some(i => i.id === openOnLoad)) { const view = document.body?.dataset?.view; if (view && view !== 'list') globalThis.todoPage.openCard?.(openOnLoad); else openDetail(openOnLoad, addText); }
     return;
   }
   const text = describeChange(before);
@@ -1280,6 +1335,8 @@ function tellUnsent() {
 }
 // Quit was asked for while something is unsent: true says the page asked the person.
 function askQuit() {
+  // An answer still waiting out its undo goes at once; what else is unsent is asked about.
+  globalThis.todoPage?.sendHeld?.();
   if (deleteDialog.open && deleteDialog.dataset.kind === 'quit') return true;
   if (deleteDialog.open) deleteDialog.close('');
   setTimeout(() => askFirst('quit', '').then(yes => { if (yes) shell.quit(); }), 0);
@@ -1322,8 +1379,9 @@ const busy = () => busyChecks.some(check => check());
 globalThis.todoPage = {
   get items() { return items; }, get feed() { return feed; }, get feedError() { return feedError; },
   get lang() { return lang; }, get t() { return t; }, get token() { return token; },
-  api, apply, announce, showError, sourceOf, oneLine, say, seedDraft, renderRun, confirmRun, renderMemo, runCommandControl, busy, carry, askQuit, lostWords,
+  api, raw, failure, tellUnsent, addWords, fillReply, apply, announce, showError, sourceOf, oneLine, say, seedDraft, renderRun, confirmRun, renderMemo, runCommandControl, busy, carry, askQuit, lostWords,
   get shell() { return shell; }, get own() { return own; },
+  get detailItem() { return items.find(item => item.id === detailId) || null; },
   subscribe(listener) { listeners.push(listener); if (seenSnapshot) listener(); },
   addBusyCheck(check) { busyChecks.push(check); },
   addCarrier(name, carrier) { carriers[name] = carrier; restoreCarry(); }

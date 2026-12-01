@@ -18,7 +18,8 @@
     <p id="feed-status" class="feed-status" hidden></p>
   </div>
   <div class="strip-side">
-    <span id="board-tools"><button type="button" id="stale-toggle" class="stale-toggle" aria-pressed="false" hidden></button>
+    <span id="board-tools"><button type="button" id="add-open" class="secondary add-open" data-i18n="add.open">Add to-do</button>
+      <button type="button" id="stale-toggle" class="stale-toggle" aria-pressed="false" hidden></button>
       <button type="button" id="keys-open" class="quiet keys-open" data-i18n="keys.button">Keys</button></span>
     <span class="live" id="live" data-state="connecting"><span class="dot" aria-hidden="true"></span><span id="live-text">Connecting</span></span>
     <span id="board-updated" class="updated"></span>
@@ -27,7 +28,6 @@
     <select id="lang" class="lang"></select>
     <div id="views" class="seg" role="group" aria-label="View" data-i18n-label="board.views">
       <button type="button" data-view="board" aria-pressed="true" data-i18n="board.view.board">Board</button>
-      <button type="button" data-view="list" aria-pressed="false" data-i18n="board.view.list">List</button>
       <button type="button" data-view="runs" aria-pressed="false" hidden data-i18n="board.view.runs">Runs</button>
       <button type="button" data-view="health" aria-pressed="false" hidden data-i18n="board.view.health">Health</button>
     </div>
@@ -65,6 +65,7 @@
       <section class="ask" aria-labelledby="panel-ask-label">
         <p id="panel-ask-label" class="ask-label"></p>
         <p id="panel-question" class="question"></p>
+        <div id="panel-evidence" class="evidence" role="group" aria-label="Evidence" data-i18n-label="evidence.label" hidden></div>
         <div id="panel-ai" class="ai" hidden>
           <span class="ai-badge" data-i18n="panel.ai">AI pick</span>
           <p id="panel-ai-text"></p>
@@ -94,7 +95,48 @@
         <p id="panel-reply-help" class="hint" data-i18n="reply.help">A reply answers a question. It is not an approval.</p>
         <div class="actions"><button type="submit" id="panel-send" class="secondary" data-i18n="panel.send">Send</button></div>
       </form>
+      <div id="panel-guard" class="guard" role="group" aria-labelledby="panel-guard-text" hidden>
+        <p id="panel-guard-text" data-i18n="guard.text">This looks like a question. Sent as an answer, it is recorded as your decision.</p>
+        <div class="actions"><button type="button" id="panel-guard-ask" class="secondary" data-i18n="guard.ask">Ask the AI</button>
+          <button type="button" id="panel-guard-send" class="secondary" data-i18n="guard.send">Send as an answer</button></div>
+      </div>
       <p id="panel-error" class="field-error" role="alert" hidden></p>
+      <div id="panel-ask">
+        <section id="ask" class="ask-box" aria-labelledby="ask-toggle">
+          <button type="button" id="ask-toggle" class="ask-toggle" aria-expanded="false" aria-controls="ask-body" data-i18n="ask.title">Ask the AI</button>
+          <div id="ask-body" hidden>
+            <p id="ask-note" class="ask-note" hidden></p>
+            <details id="ask-how" class="ask-how" hidden>
+              <summary data-i18n="ask.how">How to set it up</summary>
+              <p data-i18n="ask.howText">Add this to todo-agent.json, next to your to-do file.</p>
+              <div id="ask-snippet" class="artifact"></div>
+            </details>
+            <button type="button" id="ask-retry" class="secondary" hidden data-i18n="ask.retry">Check again</button>
+            <div id="ask-on" hidden>
+              <div id="ask-engines" class="seg ask-engines" role="group" aria-label="Which AI answers" data-i18n-label="ask.engines" hidden></div>
+              <div id="ask-named" class="ask-named" role="group" aria-label="Questions to ask" data-i18n-label="ask.questions"></div>
+              <form id="ask-form" class="ask-form" novalidate>
+                <label for="ask-text" class="visually-hidden" data-i18n="ask.field">Your question</label>
+                <textarea id="ask-text" rows="1" maxlength="4000" enterkeyhint="send" placeholder="Ask in your own words" data-i18n-placeholder="ask.placeholder"></textarea>
+                <button type="submit" id="ask-send" class="secondary" data-i18n="ask.send">Ask</button>
+              </form>
+              <p id="ask-error" class="field-error" role="alert" hidden></p>
+            </div>
+            <div id="ask-again" class="ask-pair" hidden><p id="ask-again-text" class="ask-q"></p>
+              <button type="button" id="ask-again-send" class="secondary ask-move" data-i18n="ask.again">Ask this again</button>
+              <button type="button" id="ask-again-drop" class="quiet" data-i18n="ask.drop">Discard</button></div>
+            <div id="ask-pending" class="ask-pair" hidden>
+              <p id="ask-pending-q" class="ask-q"></p>
+              <div id="ask-partial" class="ask-a artifact"></div>
+              <div class="ask-wait"><p id="ask-steps" class="ask-meta"></p>
+                <button type="button" id="ask-stop" class="secondary" data-i18n="ask.stop">Stop</button></div>
+            </div>
+            <!-- Start and end are announced by script; the log itself stays quiet while an answer grows. -->
+            <div id="ask-log" role="log" aria-live="off" aria-label="Conversation about this card" data-i18n-label="ask.log"></div>
+            <button type="button" id="ask-clear" class="quiet ask-clear" hidden data-i18n="ask.clear">New conversation</button>
+          </div>
+        </section>
+      </div>
       <details id="panel-agent-next" class="agent-next" hidden>
         <summary data-i18n="panel.agentNext">What the agent does next</summary>
         <ul id="panel-agent-next-list"></ul>
@@ -108,6 +150,7 @@
       <div class="panel-actions">
         <button type="button" id="panel-ticket" class="secondary" data-i18n="panel.ticket">Open ticket</button>
         <span id="panel-tickets" class="more-tickets"></span>
+        <button type="button" id="panel-done" class="secondary" hidden>Move to Done</button>
         <button type="button" id="panel-more" class="quiet" aria-expanded="false" aria-controls="panel-details">More</button>
       </div>
       <div id="panel-details" class="panel-details" hidden>
@@ -179,8 +222,8 @@
     <h2 id="detail-title" tabindex="-1"></h2>
     <div class="detail-tools">
       <span role="group" aria-label="Text size" data-i18n-label="detail.textSize">
-        <button type="button" id="text-smaller" class="quiet" aria-label="Smaller text" data-i18n-label="detail.smaller">A−</button>
-        <button type="button" id="text-larger" class="quiet" aria-label="Larger text" data-i18n-label="detail.larger">A+</button>
+        <button type="button" id="text-smaller" class="quiet"><span aria-hidden="true">A−</span><span class="visually-hidden" data-i18n="detail.smaller">Smaller text</span></button>
+        <button type="button" id="text-larger" class="quiet"><span aria-hidden="true">A+</span><span class="visually-hidden" data-i18n="detail.larger">Larger text</span></button>
       </span>
       <button type="button" id="detail-close" class="quiet" data-i18n="detail.close">Close</button>
     </div>
@@ -226,8 +269,14 @@
       <p id="reply-error" class="field-error" role="alert" hidden></p>
       <div class="actions"><button type="submit" id="reply-send" class="secondary" data-i18n="reply.send">Reply</button></div>
     </form>
+    <div id="reply-guard" class="guard" role="group" aria-labelledby="reply-guard-text" hidden>
+      <p id="reply-guard-text" data-i18n="guard.text">This looks like a question. Sent as an answer, it is recorded as your decision.</p>
+      <div class="actions"><button type="button" id="reply-guard-ask" class="secondary" data-i18n="guard.ask">Ask the AI</button>
+        <button type="button" id="reply-guard-send" class="secondary" data-i18n="guard.send">Send as an answer</button></div>
+    </div>
   </section>
 
+  <div id="detail-ask"></div>
   <details id="detail-memo" class="memo" hidden>
     <summary data-i18n="memo.title">My memo</summary>
     <label for="detail-memo-text" class="visually-hidden" data-i18n="memo.title">My memo</label>
@@ -302,6 +351,25 @@
     <button type="submit" value="delete" id="delete-confirm-delete" class="danger"></button>
   </form>
 </dialog>
+<dialog id="add-dialog" class="keys-help" closedby="any" aria-labelledby="add-title">
+  <h1 id="add-title" data-i18n="add.open">Add to-do</h1>
+  <form id="add-form" autocomplete="off" novalidate>
+    <label for="add-board-text" class="visually-hidden" data-i18n="add.label">New to-do</label>
+    <input id="add-board-text" type="text" maxlength="2000" enterkeyhint="done" autofocus placeholder="New item" data-i18n-placeholder="add.placeholder" aria-describedby="add-board-hint add-board-error">
+    <p id="add-board-hint" class="hint" data-i18n="add.dialogHint">Enter adds. You can include ~/project and https://ticket.</p>
+    <p id="add-board-error" class="field-error" role="alert" hidden></p>
+    <div class="actions"><button type="button" id="add-cancel" class="secondary" data-i18n="run.cancel">Cancel</button>
+      <button type="submit" id="add-submit" class="primary" data-i18n="add.submit">Add</button></div>
+  </form>
+</dialog>
+<dialog id="evidence-view" class="evidence-view" closedby="any" aria-labelledby="evidence-title">
+  <div class="evidence-head"><h1 id="evidence-title"></h1>
+    <form method="dialog"><button type="submit" class="secondary" autofocus data-i18n="keys.close">Close</button></form></div>
+  <div class="evidence-large"><img id="evidence-large" alt=""></div>
+</dialog>
+<div id="undo" class="toast ok undo" role="region" aria-label="Undo" data-i18n-label="undo.button" hidden>
+  <p id="undo-text"></p><button type="button" id="undo-button" data-i18n="undo.button">Undo</button>
+</div>
 <div id="tip" class="tip" popover="manual" role="tooltip"></div>
 <div id="toast" class="toast ok" role="status" hidden></div>
 <div id="announce" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>

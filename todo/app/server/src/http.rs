@@ -172,7 +172,7 @@ pub fn read_request(stream: &mut &TcpStream) -> Result<Request, Bad> {
     Ok(Request { method: method.into(), path, query, headers, http11: version == "HTTP/1.1", rest })
 }
 
-pub const HEADERS: &str = "Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\
+pub const HEADERS: &str = "Content-Security-Policy: default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\
 X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\n";
 
 pub fn reason(status: u16) -> &'static str {

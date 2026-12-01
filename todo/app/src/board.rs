@@ -14,12 +14,12 @@ use tauri::{AppHandle, Manager, Monitor, Url, WebviewUrl, WebviewWindow, Webview
 
 pub const LABEL: &str = "board";
 
-/// The page's view to show.
+/// The page's view to show; the list has none of its own, a narrow window shows it by itself.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum View { Board, List }
+pub enum View { Board }
 
 impl View {
-    pub fn name(self) -> &'static str { if self == View::List { "list" } else { "board" } }
+    pub fn name(self) -> &'static str { match self { View::Board => "board" } }
 }
 
 /// The view last picked on the tray; a page the shell loads by itself opens on it.
@@ -68,10 +68,8 @@ const TYPING: (Duration, f64) = (Duration::from_secs(4), 1200.0);
 /// Whether the page holds something that closing would lose. A page without the question (an older one) is kept.
 const BUSY: &str = "(() => { const page = globalThis.todoPage; return page ? (typeof page.busy === 'function' ? page.busy() : true) : false; })()";
 
-/// The board's address opening on `view`.
-fn address(session: &Session, view: View) -> Result<Url, String> {
-    let start = if view == View::List { "&view=list" } else { "" };
-    Url::parse(&format!("{}{start}", session.board_url())).map_err(|_| "the server's address is not one".into())
+fn address(session: &Session) -> Result<Url, String> {
+    Url::parse(&session.board_url()).map_err(|_| "the server's address is not one".into())
 }
 
 fn view_script(view: View) -> String { format!("window.dispatchEvent(new CustomEvent('todo-view', {{ detail: '{}' }}))", view.name()) }
@@ -181,10 +179,10 @@ pub fn show(app: &AppHandle, view: View) {
     let target = lock(&shell.shared).board_to_open(true, window.is_some()).map(|(session, _)| session);
     let there = window.is_some() && target.as_ref().is_some_and(|session| !lock(&shell.shared).must_load(session));
     let window = match (window, &target) {
-        (Some(window), Some(session)) => { load(app, &window, session, view); window }
+        (Some(window), Some(session)) => { load(app, &window, session); window }
         // The page that was loaded shows by itself that its server is away; its drafts stay.
         (Some(window), None) => { offline(app); window }
-        (None, _) => match make(app, target.as_ref(), view) {
+        (None, _) => match make(app, target.as_ref()) {
             Ok(window) => window,
             Err(error) => {
                 eprintln!("sdlc-todo: the board window could not start ({error}); opening the board in the browser");
@@ -211,7 +209,7 @@ pub fn follow_server(app: &AppHandle, open: bool) {
     let _one = lock(&WINDOW);
     let Some(window) = app.get_webview_window(LABEL) else { return };
     let next = lock(&app.state::<Shell>().shared).board_to_open(false, true);
-    if let Some((session, _)) = next { load(app, &window, &session, *lock(&VIEW)); }
+    if let Some((session, _)) = next { load(app, &window, &session); }
 }
 
 /// Tells the shell's own page how things stand; does nothing while the board's page is loaded.
@@ -245,10 +243,10 @@ fn allow(app: &AppHandle, session: &Session) {
     if let Err(error) = app.add_capability(capability) { eprintln!("sdlc-todo: the board may not ask the app for anything: {error}"); }
 }
 
-fn load(app: &AppHandle, window: &WebviewWindow, session: &Session, view: View) {
+fn load(app: &AppHandle, window: &WebviewWindow, session: &Session) {
     let shell = app.state::<Shell>();
     if !lock(&shell.shared).must_load(session) { return; }
-    let Ok(url) = address(session, view) else { return };
+    let Ok(url) = address(session) else { return };
     if !keep(app, window) { return eprintln!("sdlc-todo: the page did not say what it holds; it stays until it does"); }
     *lock(&shell.picked) = None;
     allow(app, session);
@@ -263,10 +261,10 @@ fn asked(shell: &Shell, session: Option<&Session>) {
     (shared.loaded, shared.asked) = (session.cloned(), Instant::now());
 }
 
-fn make(app: &AppHandle, session: Option<&Session>, view: View) -> Result<WebviewWindow, String> {
+fn make(app: &AppHandle, session: Option<&Session>) -> Result<WebviewWindow, String> {
     let shell = app.state::<Shell>();
     let page = match session {
-        Some(session) => { allow(app, session); WebviewUrl::External(address(session, view)?) }
+        Some(session) => { allow(app, session); WebviewUrl::External(address(session)?) }
         None => WebviewUrl::App(format!("index.html#{}", offline_words(app)).into()),
     };
     asked(&shell, session);
@@ -354,6 +352,8 @@ pub fn open_ticket(app: &AppHandle, url: &str, follow: bool) {
 fn close(app: &AppHandle) {
     save_place(app);
     let Some(window) = app.get_webview_window(LABEL) else { return };
+    // An answer waiting out its undo goes now: a hidden window offers no undo.
+    let _ = window.eval("globalThis.todoPage?.sendHeld?.()");
     let _ = window.hide();
     // No page came up: there is nothing to ask, and nothing to lose.
     if lock(&app.state::<Shell>().shared).page.is_none() { return later(app, free); }

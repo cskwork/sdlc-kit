@@ -541,12 +541,16 @@ export const done = (file, id, words = '', by = 'agent', version) => update(file
 export const reply = (file, id, words, version) => update(file, id, item => { item.waiting = ''; item.others = ''; item.suggest = ''; item.run = ''; item.exec = null; event(item, 'human', `reply — ${line(words)}`); }, version);
 // The kit never runs a model: a fix request is recorded for the next agent run, and the
 // human's own todo-agent.json may name a command that starts one now ({id} {kit} {project}).
-function agentCommand(file, name, values) {
+// What an sdlc work folder may be called: it becomes part of a path.
+export const slugPattern = /^[a-z0-9][a-z0-9._-]{0,79}$/;
+// The human's todo-agent.json, or null when there is none.
+export function agentConfig(file) {
   const where = agentPath(file);
-  let config;
-  try { config = JSON.parse(fs.readFileSync(where, 'utf8')); }
+  try { return JSON.parse(fs.readFileSync(where, 'utf8')); }
   catch (error) { if (error.code === 'ENOENT') return null; throw new Error(`invalid ${where}: ${error.message}`); }
-  const argv = config?.[name];
+}
+function agentCommand(file, name, values) {
+  const where = agentPath(file), argv = agentConfig(file)?.[name];
   if (argv === undefined) return null;
   if (!Array.isArray(argv) || !argv.length || argv.some(arg => typeof arg !== 'string' || !arg)) throw new Error(`${where}: ${name} must be a non-empty array of strings`);
   return argv.map(arg => arg.replace(/\{(id|kit|project)\}/g, (_, key) => values[key]));

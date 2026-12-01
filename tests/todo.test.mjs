@@ -1411,7 +1411,7 @@ test('brief template: every At a glance label is one the app reads, so agents an
   const app = readFileSync(join(kit, 'todo', 'page', 'board.js'), 'utf8');
   const glance = template.split('## At a glance')[1].split('\n## ')[0];
   const labels = [...glance.matchAll(/^- \*\*([^*]+):\*\* /gm)].map(match => match[1]);
-  assert.deepEqual(labels, ['Your call', 'What changes', 'AI pick', 'Uncertain', 'Phase', 'Background', 'Why']);
+  assert.deepEqual(labels, ['Your call', 'What changes', 'AI pick', 'Uncertain', 'Evidence', 'Phase', 'Background', 'Why']);
   for (const label of labels) {
     const name = label.toLowerCase(), read = [`fields['${name}']`, `fields.${name}`, `['panel-${name.split(' ').pop()}', '${name}']`];
     assert.ok(read.some(text => app.includes(text)), `the board reads ${label}`);

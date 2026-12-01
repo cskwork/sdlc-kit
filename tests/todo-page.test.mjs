@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import * as i18n from '../todo/i18n.mjs';
 import * as status from '../todo/status.mjs';
+import * as askModule from '../todo/page/ask.js';
 
 const source = readFileSync(new URL('../todo/page/app.js', import.meta.url), 'utf8');
 
@@ -689,8 +690,8 @@ test('board hook: views subscribe to snapshots and read the feed the server sent
 
 // The board (board.js) in its own VM over a fake DOM, reading state and acting through the list page's todoPage.
 const boardSource = readFileSync(new URL('../todo/page/board.js', import.meta.url), 'utf8');
-function boardPage(p) {
-  const nodes = new Map(), docListeners = {}, opened = [];
+function boardPage(p, globals = {}) {
+  const nodes = new Map(), docListeners = {}, winListeners = {}, opened = [];
   const make = () => {
     const n = {
       dataset: {}, value: '', hidden: false, textContent: '', title: '', elements: [], children: [], attributes: {}, listeners: {},
@@ -717,23 +718,23 @@ function boardPage(p) {
     todoPage: p.context.todoPage,
     document: { getElementById: node, createElement: () => make(), createTextNode: text => ({ textContent: text }),
       addEventListener(type, fn) { (docListeners[type] ||= []).push(fn); },
-      documentElement: { style: rootStyle }, body: { dataset: {}, classList: { add() {}, remove() {} } }, activeElement: null },
+      documentElement: { style: rootStyle }, body: { dataset: {}, classList: { add() {}, remove() {} }, append() {} }, activeElement: null },
     matchMedia: () => ({ matches: false, addEventListener() {} }), getComputedStyle: () => ({ fontSize: '16px' }),
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, ResizeObserver: class { observe() {} },
     screen: { availWidth: 1440, availHeight: 900, availLeft: 0, availTop: 0 }, innerWidth: 1440, innerHeight: 900,
-    addEventListener() {},
+    addEventListener(type, fn) { winListeners[type] = fn; },
     open(url, name, features) { const win = { url, name, features, closed: false, focus() {}, location: { href: url } }; opened.push(win); return win; },
     setTimeout, clearTimeout, setInterval() {}, clearInterval() {}, Intl, Date,
-    ...i18n, ...status
+    ...i18n, ...status, ...askModule, ...globals
   });
   context.window = context;
-  vm.runInContext(boardSource.replace(/^import .* from '\.\/(?:i18n|status)\.mjs';$/gm, ''), context);
+  vm.runInContext(boardSource.replace(/^import .* from '\.\/(?:i18n|status|ask)\.m?js';$/gm, ''), context);
   const key = (name, extra = {}) => {
     const event = { key: name, target: context.document.body, prevented: false, preventDefault() { this.prevented = true; }, stopPropagation() {}, ...extra };
     for (const fn of docListeners.keydown || []) fn(event);
     return event;
   };
-  return { context, nodes, docListeners, opened, rootStyle, key };
+  return { context, nodes, docListeners, winListeners, opened, rootStyle, key };
 }
 const boardItems = (p, list) => { p.context.boardItems = list; vm.runInContext('items = boardItems', p.context); };
 const recentAt = () => {
@@ -832,9 +833,11 @@ function selectedBoard(list) {
   const b = boardPage(p);
   const keyOf = id => vm.runInContext(`render(); cards.find(card => card.target.id === '${id}').key`, b.context);
   vm.runInContext(`select('${keyOf(list[0].id)}', false)`, b.context);
-  const sent = () => p.requests.filter(r => r.url === '/api/item').map(r => JSON.parse(r.options.body));
+  // What was sent, once the answer waiting out its undo has gone too.
+  const sent = () => { vm.runInContext('flushHeld()', b.context); return requested(p); };
   return { p, b, sent, view: b.nodes.get('board-view') };
 }
+const requested = p => p.requests.filter(r => r.url === '/api/item').map(r => JSON.parse(r.options.body));
 
 const features = win => Object.fromEntries(win.features.split(',').map(pair => pair.split('=')));
 
@@ -1253,7 +1256,7 @@ test('keys: A moves focus to Approve and shows its tooltip but never approves; ?
   assert.equal(approve.attributes['aria-describedby'], undefined);
   b.key('?');
   assert.equal(b.nodes.get('keys-help').open, true);
-  assert.equal(b.nodes.get('keys-list').children.length, 26, 'thirteen keys, each a term and its action');
+  assert.equal(b.nodes.get('keys-list').children.length, 30, 'fifteen keys, each a term and its action');
 });
 
 test('tooltips: each control names its action and its key, from the locale', () => {
@@ -1716,4 +1719,204 @@ test('board reasoning: Uncertain renders below AI pick and Plain/Dev toggle cont
   b.nodes.get('panel-mode-plain').click();
   assert.equal(b.nodes.get('panel-mode-plain').attributes['aria-pressed'], 'true');
   assert.equal(b.nodes.get('panel-mode-dev').attributes['aria-pressed'], 'false');
+});
+
+// ---------- asking the AI, the undo hold and the question check ----------
+// A board whose timers are run by hand and whose /api/ask streams what the test writes.
+async function askingBoard(list, { engines = [{ id: 'claude', label: 'Claude' }, { id: 'codex', label: 'Codex' }], messages = [], failing = false } = {}) {
+  const timers = new Map();
+  let next = 0, push = null;
+  const p = page('#t=test-token', { fetch: async (url, options) => {
+    if (url.startsWith('/api/ask?') && failing) return { ok: false, status: 400, text: async () => 'no node' };
+    if (url.startsWith('/api/ask?')) return { ok: true, text: async () => JSON.stringify({ engines, engine: 'codex', messages, ...(engines.length ? {} : { off: 'config' }) }) };
+    if (url === '/api/ask' && JSON.parse(options.body).op) return { ok: true, text: async () => '{"ok":true}' };
+    if (url === '/api/ask') {
+      const body = new ReadableStream({ start(stream) {
+        push = line => line === null ? stream.close() : stream.enqueue(new TextEncoder().encode(line));
+        options.signal.addEventListener('abort', () => stream.error(new Error('aborted')));
+      } });
+      return { ok: true, body };
+    }
+    return url === '/api/item' ? { ok: true, text: async () => '{}' } : new Promise(() => {});
+  } });
+  boardItems(p, list);
+  const said = [];
+  p.context.todoPage.announce = text => said.push(text);
+  const b = boardPage(p, { setTimeout: (fn, ms) => { timers.set(++next, { fn, ms }); return next; }, clearTimeout: id => timers.delete(id) });
+  vm.runInContext(`render(); select(cards.find(card => card.target.id === '${list[0].id}').key, false)`, b.context);
+  const tick = async () => { for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve)); };
+  await tick();
+  const due = ms => { for (const [id, timer] of [...timers]) if (timer.ms === ms) { timers.delete(id); timer.fn(); } };
+  const asked = () => p.requests.filter(r => r.url === '/api/ask').map(r => JSON.parse(r.options.body));
+  return { p, b, tick, due, asked, said, push: line => push(line), $: id => b.nodes.get(id), sent: () => requested(p), words: (key, vars) => p.context.todoPage.t(key, vars) };
+}
+const typeIn = (field, text) => { field.value = text; field.listeners.input(); };
+
+test('undo: a choice goes out after 8 seconds; undo sends nothing and gives the typed words back', async () => {
+  const a = await askingBoard([askItem('aaaaaa', 'v1', '', { choices: ['A안', 'B안'] }), askItem('bbbbbb', 'v1', '')]);
+  a.b.key('1');
+  assert.equal(a.$('undo').hidden, false);
+  assert.deepEqual(a.sent(), [], 'nothing is sent yet');
+  assert.equal(vm.runInContext('todoPage.busy()', a.b.context), true, 'a held answer keeps the window');
+  assert.equal(a.$('panel-choices').children[1].disabled, true, 'the item rests meanwhile');
+  a.due(8000);
+  assert.deepEqual(a.sent(), [{ id: 'aaaaaa', version: 'v1', op: 'reply', text: 'A안' }]);
+  assert.equal(a.$('undo').hidden, true);
+  await a.tick();
+  typeIn(a.$('panel-reply-text'), '직접 쓴 답');
+  a.$('panel-reply').requestSubmit();
+  assert.equal(a.$('panel-reply-text').value, '');
+  a.$('undo-button').click();
+  assert.equal(a.$('panel-reply-text').value, '직접 쓴 답');
+  a.due(8000);
+  assert.equal(a.sent().length, 1, 'undo sends nothing');
+});
+
+test('undo: the next answer and leaving the page send what is held at once; a page handed over leaves it to the next', async () => {
+  const a = await askingBoard([askItem('aaaaaa', 'v1', '', { choices: ['A안'] }), askItem('bbbbbb', 'v1', '', { choices: ['B안'] })]);
+  a.b.key('1');
+  a.b.key('j');
+  a.b.key('1');
+  assert.deepEqual(a.sent().map(body => body.text), ['A안'], 'a new answer sends the one before it');
+  a.b.winListeners.pagehide();
+  assert.deepEqual(a.sent().map(body => body.text), ['A안', 'B안']);
+  assert.equal(a.p.requests.filter(r => r.url === '/api/item').at(-1).options.keepalive, true, 'it outlives the page');
+  const c = await askingBoard([askItem('aaaaaa', 'v1', '', { choices: ['A안'] })]);
+  c.b.key('1');
+  const carried = JSON.parse(vm.runInContext('JSON.stringify(todoPage.carry().board.drafts)', c.b.context));
+  assert.deepEqual([carried[0][0], carried[0][1].reply, carried[0][1].request.body.text], ['held:aaaaaa', 'A안', 'A안']);
+  c.b.winListeners.pagehide();
+  assert.deepEqual(c.sent(), [], 'not sent twice');
+});
+
+test('question check: the wording that asks and the wording that answers (real replies)', () => {
+  for (const text of ['이거 연관 티켓 뭐야', '무엇이 위험한 거고 뭘해야하는거야', 'D125 가 뭔데', '무슨 말인지 좀 더 쉽게 설명 필요', '?', '의도가 뭔데',
+    '지금은 이슈 해결됐나?', '네  jwt 토큰에서 확인하는거  맞나', 'why does this need a VPN?', 'what is D125']) assert.equal(status.looksLikeQuestion(text), true, text);
+  for (const text of ['지라에 무슨 열쇠로 어떻게 했는지 좀 더 자세히 기재', '우선 어떻게 개발했는지 상세 내용 첨부', '실제 이슈인지 확인',
+    '밖으로 내가 직접 빼는 건 불가 yml 만 활용 가능', '시험 실패 이슈도 해결', '셤 실패 해결 후 넘어가기', 'continue', '네', '승인', '실제 쓰이는 영상으로 확인',
+    '내가 뭘해야하는지 설명 지라 댓글에 내용 추가', '조치했어요', 'Jira에 답했어요', '아직이에요']) assert.equal(status.looksLikeQuestion(text), false, text);
+});
+
+test('question check: a question in the answer box goes to the AI or, when chosen, out as typed; with ask off it is sent', async () => {
+  const a = await askingBoard([askItem('aaaaaa', 'v1', '')]);
+  const submit = async text => { typeIn(a.$('panel-reply-text'), text); a.$('panel-reply').requestSubmit(); await a.tick(); };
+  await submit('D125 가 뭔데');
+  assert.equal(a.$('panel-guard').hidden, false);
+  a.due(8000);
+  assert.deepEqual(a.sent(), [], 'nothing is held or sent');
+  a.$('panel-guard-send').click();
+  a.due(8000);
+  assert.deepEqual(a.sent().map(body => body.text), ['D125 가 뭔데']);
+  await a.tick();
+  await submit('의도가 뭔데');
+  a.$('panel-guard-ask').click();
+  await a.tick();
+  assert.deepEqual(a.asked(), [{ id: 'aaaaaa', engine: 'codex', text: '의도가 뭔데', lang: 'en' }]);
+  assert.equal(a.$('panel-reply-text').value, '');
+  const off = await askingBoard([askItem('aaaaaa', 'v1', '')], { engines: [] });
+  typeIn(off.$('panel-reply-text'), '의도가 뭔데');
+  off.$('panel-reply').requestSubmit();
+  await off.tick();
+  off.due(8000);
+  assert.equal(off.sent().length, 1, 'no AI to ask: an ordinary answer');
+  // A check that failed decides nothing: the person does, and the words stay in the answer box.
+  const unknown = await askingBoard([askItem('aaaaaa', 'v1', '')], { failing: true });
+  typeIn(unknown.$('panel-reply-text'), '의도가 뭔데');
+  unknown.$('panel-reply').requestSubmit();
+  await unknown.tick();
+  unknown.$('panel-guard-ask').click();
+  await unknown.tick();
+  unknown.due(8000);
+  assert.deepEqual([unknown.sent(), unknown.asked()], [[], []]);
+  assert.deepEqual([unknown.$('panel-guard').hidden, unknown.$('panel-reply-text').value, unknown.$('ask-retry').hidden], [false, '의도가 뭔데', false]);
+});
+
+test('ask: steps, text and the final message show; the field and the page stay the person\'s', async () => {
+  const a = await askingBoard([askItem('aaaaaa', 'v1', '')]);
+  a.$('ask-toggle').click();
+  await a.tick();
+  typeIn(a.$('ask-text'), '무슨 일인가요');
+  a.$('ask-form').requestSubmit();
+  await a.tick();
+  assert.equal(a.$('ask-text').value, '');
+  a.push('{"step":{"kind":"context"}}\n\n{"step":{"kind":"re');
+  a.push('ad","name":"intent.md"}}\n');
+  await a.tick();
+  assert.equal(a.$('ask-steps').textContent, `${a.words('ask.step.context')} · ${a.words('ask.step.read', { name: 'intent.md' })}`);
+  a.push('{"text":"첫 **줄**"}\n');
+  await a.tick();
+  assert.match(a.$('ask-partial').innerHTML, /<strong>줄<\/strong>/);
+  typeIn(a.$('ask-text'), '이어서 물을 것');
+  a.push('{"done":true,"message":{"role":"ai","engine":"codex","text":"끝 <b>답</b>","read":["intent.md"],"where":"fix/A · abc1234","seconds":17}}\n');
+  await a.tick();
+  assert.equal(a.$('ask-pending').hidden, true);
+  const [question, body, meta, move] = a.$('ask-log').children[0].children;
+  assert.equal(question.textContent, '무슨 일인가요');
+  assert.match(body.innerHTML, /&lt;b&gt;/, 'the answer is escaped markdown');
+  assert.equal(meta.textContent, `Codex · ${a.words('ask.read', { names: 'intent.md' })} · fix/A · abc1234 · ${a.words('ask.seconds', { count: 17 })}`);
+  assert.equal(a.$('ask-text').value, '이어서 물을 것', 'typed meanwhile, kept');
+  assert.deepEqual(a.said, [a.words('ask.started', { engine: 'Codex' }), a.words('ask.finished')], 'only start and end are announced');
+  body.textContent = '끝 답';
+  body.querySelector = () => null;
+  move.listeners.click();
+  assert.equal(a.$('panel-reply-text').value, '끝 답');
+  assert.deepEqual(a.sent(), [], 'moving an answer sends nothing');
+});
+
+test('ask: an error and a cut stream keep the question in the field; Stop aborts the request', async () => {
+  for (const [line, key] of [['{"error":{"code":"login","detail":""}}\n', 'ask.error.login'], [null, 'ask.error.closed']]) {
+    const a = await askingBoard([askItem('aaaaaa', 'v1', '')]);
+    typeIn(a.$('ask-text'), '왜 그런가요');
+    a.$('ask-form').requestSubmit();
+    await a.tick();
+    a.push(line);
+    await a.tick();
+    assert.equal(a.$('ask-error').textContent, a.words(key, { detail: '' }));
+    assert.equal(a.$('ask-text').value, '왜 그런가요');
+  }
+  const a = await askingBoard([askItem('aaaaaa', 'v1', '')]);
+  typeIn(a.$('ask-text'), '왜 그런가요');
+  a.$('ask-form').requestSubmit();
+  await a.tick();
+  a.$('ask-stop').click();
+  await a.tick();
+  assert.equal(a.p.requests.find(r => r.url === '/api/ask').options.signal.aborted, true);
+  assert.equal(a.$('ask-text').value, '왜 그런가요');
+  assert.equal(a.$('ask-error').hidden, true, 'stopping is not an error');
+});
+
+test('ask: a closed section reads nothing; an open one reads the card that is stopped on', async () => {
+  const a = await askingBoard(['aaaaaa', 'bbbbbb', 'cccccc'].map(id => askItem(id, 'v1', '')));
+  const reads = () => a.p.requests.filter(r => r.url.startsWith('/api/ask?')).map(r => r.url.slice(-6));
+  assert.deepEqual(reads(), []);
+  a.$('ask-toggle').click();
+  await a.tick();
+  assert.deepEqual(reads(), ['aaaaaa']);
+  for (const _ of 'bca') a.b.key('j');
+  a.b.key('j');
+  await a.tick();
+  assert.deepEqual(reads(), ['aaaaaa', 'bbbbbb'], 'one at a time, and the last card is the one on screen');
+  a.$('ask-toggle').click();
+  a.b.key('j');
+  await a.tick();
+  assert.equal(reads().length, 2);
+  a.b.key('q');
+  await a.tick();
+  assert.deepEqual(reads().slice(2), ['cccccc']);
+});
+
+test('ask: New conversation waits like an answer; undo restores it, otherwise it clears', async () => {
+  const messages = [{ role: 'you', text: '질문' }, { role: 'ai', engine: 'codex', text: '답', read: [], where: '', seconds: 3 }];
+  const a = await askingBoard([askItem('aaaaaa', 'v1', '')], { messages });
+  a.$('ask-toggle').click();
+  await a.tick();
+  a.$('ask-clear').click();
+  assert.equal(a.$('ask-log').children.length, 0);
+  a.$('undo-button').click();
+  assert.equal(a.$('ask-log').children.length, 1);
+  a.due(8000);
+  assert.deepEqual(a.asked(), []);
+  a.$('ask-clear').click();
+  a.due(8000);
+  assert.deepEqual(a.asked(), [{ id: 'aaaaaa', op: 'clear' }]);
 });
