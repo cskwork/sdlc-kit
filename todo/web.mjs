@@ -332,7 +332,8 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
     askings.add(child);
     child.stdin.on('error', () => { /* it ended first */ });
     // Its input stays open: the end of it is how the question is stopped.
-    child.stdin.write(`${JSON.stringify({ id: body.id, engine: body.engine, text: body.text, lang: isLanguage(body.lang) ? body.lang : lang })}\n`);
+    const detail = body.detail === 'dev' ? 'dev' : 'plain';
+    child.stdin.write(`${JSON.stringify({ id: body.id, engine: body.engine, text: body.text, lang: isLanguage(body.lang) ? body.lang : lang, detail })}\n`);
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' });
     const beat = setInterval(() => res.write('\n'), 1000);
     // Whole lines only: a heartbeat must not land inside one.

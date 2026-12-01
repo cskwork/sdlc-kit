@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { spawn, spawnSync } from 'node:child_process';
+import { ChildProcess, spawn, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -86,7 +86,7 @@ test('Claude starts with reading tools only, inside the named folders, and a car
 test('a follow-up goes on in the same session, and a switch carries the earlier turns along', posix, async t => {
   const b = await board(t);
   await question(b);
-  await question(b, { text: '왜요?' });
+  await question(b, { text: '왜요?', detail: 'dev' });
   await question(b, { engine: 'codex', text: '코드는?' });
   await question(b, { text: '다시?' });
   const [one, two, three, four] = b.started();
@@ -117,6 +117,27 @@ test('Codex has no shell, no network and no write, and reads through the kit', p
   assert.ok(set.find(value => value.startsWith('mcp_servers.files=')).includes('ask-tools.mjs'));
   assert.ok(!args.some(arg => /^(?:-s|--(?:sandbox|add-dir|yolo|dangerously).*)$/.test(arg)));
   assert.deepEqual([message.text, message.read], ['코덱스 답', ['code.java']]);
+});
+
+test('each engine gets the plain prompt unless the question explicitly asks for developer details', posix, async t => {
+  const b = await board(t);
+  const plainLine = 'The first sentence answers the question. Then at most eight short lines in plain words; explain a project term when you first use it.';
+  const devLine = 'The first sentence answers the question. Then use up to fifteen short lines for a developer. Name the classes, methods, mapper or SQL IDs, tables and columns, config keys, commits and branches your answer relies on. Quote at most a few short lines of relevant code in code spans or a short fenced block. Assume the reader knows common project terms.';
+  for (const engine of ['claude', 'codex']) {
+    const prompt = async request => {
+      await question(b, { engine, ...request });
+      const { args } = b.started().at(-1);
+      if (engine === 'claude') return after(args, '--append-system-prompt');
+      const setting = args.find(arg => arg.startsWith('developer_instructions='));
+      return JSON.parse(setting.slice('developer_instructions='.length));
+    };
+    const original = await prompt({});
+    assert.ok(original.split('\n').includes(plainLine));
+    assert.ok(!original.includes(devLine));
+    assert.equal(await prompt({ detail: 'dev' }), original.replace(plainLine, devLine));
+    assert.equal(await prompt({ detail: 'plain' }), original);
+    assert.equal(await prompt({ detail: 'x' }), original);
+  }
 });
 
 test('an engine that shows anything but reading tools is stopped, and nothing is kept', posix, async t => {
@@ -396,6 +417,25 @@ async function served(t, options) {
   return { ...b, server, call };
 }
 const parts = response => response.text.split('\n').filter(Boolean).map(line => JSON.parse(line));
+
+test('the Node server writes the normalized detail to ask.mjs stdin', { skip: rustServer || posix.skip }, async t => {
+  const b = await served(t);
+  const spawnChild = ChildProcess.prototype.spawn, writes = [];
+  t.mock.method(ChildProcess.prototype, 'spawn', function (options) {
+    const result = spawnChild.call(this, options);
+    if (options.args.includes(join(kit, 'todo', 'ask.mjs')) && options.args.includes('run')) {
+      writes.push(t.mock.method(this.stdin, 'write'));
+    }
+    return result;
+  });
+  const question = { id: b.id, engine: 'claude', text: 'Why?', lang: 'ko' };
+  for (const [detail, expected] of [['dev', 'dev'], ['x', 'plain'], [['dev'], 'plain'], [undefined, 'plain']]) {
+    const response = await b.call('/api/ask', { method: 'POST', body: { ...question, detail } });
+    assert.equal(parts(response).at(-1).done, true, response.text);
+    const [write] = writes.shift().mock.calls;
+    assert.deepEqual(JSON.parse(write.arguments[0]), { ...question, detail: expected });
+  }
+});
 
 test('a question streams steps, text and its end, and changes nothing on the list', posix, async t => {
   const b = await served(t);

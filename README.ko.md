@@ -328,7 +328,7 @@ TUI에서는 `L`, 웹 페이지에서는 언어 메뉴로 바꾸며 다시 시�
 막힌 sdlc 항목의 **자가 조치**(앱·페이지 버튼, TUI `f`)는 `fix requested`를 남기고, 다음 `next`나 `take`가 그 막힘을 에이전트에게 한 번 넘깁니다(종료 코드 `0`, `"fix": true`). 그 뒤 풀릴 때까지는 다시 큐를 멈춥니다.
 바로 에이전트를 띄우려면 to-do 파일 옆 `todo-agent.json`에 명령을 적으세요. 예: `{"fix": ["claude", "-p", "follow {kit}/todo/AGENT.md; take {id} and clear its block"]}`. `{id}`·`{kit}`·`{project}`를 채워 프로젝트 폴더에서 분리 실행합니다.
 
-**카드에 대해 물어보기**(패널, `Q`)는 카드 한 장에 대한 대화입니다. 답변 칸과 나뉘어 있어 질문이 결정으로 기록되지 않습니다. 답은 이미 설치하고 로그인한 내 CLI(Claude Code 또는 Codex)가 하며 질문마다 바꿀 수 있습니다. 앱에는 로그인이 없고 토큰도 저장하지 않습니다. `todo-agent.json`에 `ask`를 적어야 켜집니다.
+**카드에 대해 물어보기**(패널, `Q`)는 카드 한 장에 대한 대화입니다. 답변 칸과 나뉘어 있어 질문이 결정으로 기록되지 않습니다. **개발자 상세** 탭에서 물으면 답변의 근거가 되는 클래스, SQL, 테이블, 코드 줄을 짚어 줍니다. 답은 이미 설치하고 로그인한 내 CLI(Claude Code 또는 Codex)가 하며 질문마다 바꿀 수 있습니다. 앱에는 로그인이 없고 토큰도 저장하지 않습니다. `todo-agent.json`에 `ask`를 적어야 켜집니다.
 
 ```json
 { "ask": { "engines": ["claude", { "id": "codex", "effort": "medium", "tier": "fast" }],

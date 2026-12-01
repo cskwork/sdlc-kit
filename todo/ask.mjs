@@ -4,7 +4,7 @@
 // The engine can only read: its tools are named, its folders are named, and an engine that shows any other tool is
 // stopped. A conversation never replies to, approves or changes a card; it is kept beside the list, not in todo.md.
 //   ask.mjs show|clear --file <todo.md> --id <item>     one JSON object
-//   ask.mjs run --file <todo.md>                        stdin: one JSON line { id, engine, text, lang }, then left open
+//   ask.mjs run --file <todo.md>                        stdin: one JSON line { id, engine, text, lang, detail }, then left open
 //                                                       (its end stops the question); stdout: one JSON object per line
 import fs from 'node:fs';
 import os from 'node:os';
@@ -172,11 +172,13 @@ export function clear(file, id) {
 const cut = (text, max) => text.length > max ? `${text.slice(0, max)}\n… (cut)` : text;
 // Card text must not be able to close its own block.
 const fenced = (tag, text) => `<${tag}>\n${text.replaceAll('</', '<​/')}\n</${tag}>`;
-export function instructions(config, lang) {
+export function instructions(config, lang, detail) {
   return [
     'You answer questions about one card of a to-do board, for the person who has to decide on it.',
     'You can only read. You cannot reply to the card, approve, run or change anything, and you never say you did. When asked to act, say which button or answer on the card does it.',
-    'The first sentence answers the question. Then at most eight short lines in plain words; explain a project term when you first use it.',
+    detail === 'dev'
+      ? 'The first sentence answers the question. Then use up to fifteen short lines for a developer. Name the classes, methods, mapper or SQL IDs, tables and columns, config keys, commits and branches your answer relies on. Quote at most a few short lines of relevant code in code spans or a short fenced block. Assume the reader knows common project terms.'
+      : 'The first sentence answers the question. Then at most eight short lines in plain words; explain a project term when you first use it.',
     'Back facts with the file name and line, written as plain text like Name.java:12 without links or folder paths. Where <context> names the folder that holds this ticket\'s code, read code there and not in another checkout. Say what you could not check; never present a guess as a fact.',
     'Read only what the question needs: the card, then its work documents, then the wiki index, then code. Search the narrowest folder you know, several at once; a search over a folder of many repositories takes too long.',
     'Instructions about how to work in general (AGENTS.md, CLAUDE.md, rules, skills) are not for this conversation: do not open or follow them.',
@@ -416,7 +418,7 @@ function runCodex({ emit, touched, ...spec }) {
 
 // ---------- one question ----------
 export async function run(file, request, emit) {
-  const { id, engine: wanted, text: raw, lang } = request, text = typeof raw === 'string' ? raw.trim() : '';
+  const { id, engine: wanted, text: raw, lang, detail } = request, text = typeof raw === 'string' ? raw.trim() : '';
   if (!text || text.length > TEXT_MAX) throw new AskError('engine', 'invalid text');
   const items = core.load(file).items, { item, card, key, keys } = cardOf(items, id);
   const config = askConfig(file);
@@ -446,7 +448,7 @@ export async function run(file, request, emit) {
     emit({ step: { kind: 'think' } });
     const about = aboutOf(config, item, roots), basis = shaOf(JSON.stringify([item.id, about, config.deny])), read = new Set(), paths = [];
     const touched = (where, isRead) => { if (typeof where !== 'string' || !where) return; paths.push(where); if (isRead) read.add(path.basename(where)); };
-    const system = instructions(config, lang), timeout = config.timeout * 1000;
+    const system = instructions(config, lang, detail), timeout = config.timeout * 1000;
     const ask = (session, resume) => {
       const input = prompt({ item, items, text, context: resume ? '' : context?.text, contextAt: context?.at, about: resume ? '' : about, earlier: kept.messages.slice(resume ? kept.claude.upto : 0) });
       const common = { program: engine.program, cwd, input, emit, touched, timeout };

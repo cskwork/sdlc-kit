@@ -32,7 +32,7 @@ export async function readAsk(response, on) {
 }
 
 // hold(entry) and flush(key): the page's 8-second undo. moveToReply(item, text) fills the answer box.
-export function createAsk({ page, $, el, doc, hold, flush, moveToReply }) {
+export function createAsk({ page, $, el, doc, hold, flush, moveToReply, getDetailMode }) {
   const t = (key, vars) => page.t(key, vars);
   const store = {
     get(key) { try { return localStorage.getItem(`sdlc-todo.${key}`) || ''; } catch { return ''; } },
@@ -115,6 +115,7 @@ export function createAsk({ page, $, el, doc, hold, flush, moveToReply }) {
     if (!text) { field.focus(); return; }
     // One question at a time on a card: a second one waits in the field, untouched.
     if (talk.pending) { if (talk.draft.trim() !== text) { giveBack(talk, text); render(); } return; }
+    const detail = getDetailMode?.() === 'dev' ? 'dev' : 'plain';
     const pending = talk.pending = { text, engine: engineOf(talk), steps: [], answer: '', stopped: false, controller: new AbortController() };
     talk.error = null;
     if (talk.draft.trim() === text) { talk.draft = ''; if (now?.key === key) { field.value = ''; fit(); } }
@@ -126,7 +127,7 @@ export function createAsk({ page, $, el, doc, hold, flush, moveToReply }) {
       const cleared = await (flush(talk.holdKey) ?? talk.clearTask);
       // A question never goes into the conversation the person just asked to drop.
       if (cleared === false) throw new Error(t('ask.clearFailed'));
-      const response = await page.raw('/api/ask', { body: { id: item.id, engine: pending.engine, text, lang: page.lang }, signal: pending.controller.signal });
+      const response = await page.raw('/api/ask', { body: { id: item.id, engine: pending.engine, text, lang: page.lang, detail }, signal: pending.controller.signal });
       if (!response.ok) throw await page.failure(response);
       const end = await readAsk(response, {
         step(step) { pending.steps.push(step); render(); },
