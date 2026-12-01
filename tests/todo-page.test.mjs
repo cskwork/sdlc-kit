@@ -720,7 +720,7 @@ function boardPage(p, globals = {}) {
       addEventListener(type, fn) { (docListeners[type] ||= []).push(fn); },
       documentElement: { style: rootStyle }, body: { dataset: {}, classList: { add() {}, remove() {} }, append() {} }, activeElement: null },
     matchMedia: () => ({ matches: false, addEventListener() {} }), getComputedStyle: () => ({ fontSize: '16px' }),
-    localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, ResizeObserver: class { observe() {} },
+    localStorage: p.context.localStorage, ResizeObserver: class { observe() {} },
     screen: { availWidth: 1440, availHeight: 900, availLeft: 0, availTop: 0 }, innerWidth: 1440, innerHeight: 900,
     addEventListener(type, fn) { winListeners[type] = fn; },
     open(url, name, features) { const win = { url, name, features, closed: false, focus() {}, location: { href: url } }; opened.push(win); return win; },
@@ -1723,7 +1723,7 @@ test('board reasoning: Uncertain renders below AI pick and Plain/Dev toggle cont
 
 // ---------- asking the AI, the undo hold and the question check ----------
 // A board whose timers are run by hand and whose /api/ask streams what the test writes.
-async function askingBoard(list, { engines = [{ id: 'claude', label: 'Claude' }, { id: 'codex', label: 'Codex' }], messages = [], failing = false } = {}) {
+async function askingBoard(list, { engines = [{ id: 'claude', label: 'Claude' }, { id: 'codex', label: 'Codex' }], messages = [], failing = false, narrow = false, storedMode } = {}) {
   const timers = new Map();
   let next = 0, push = null;
   const p = page('#t=test-token', { fetch: async (url, options) => {
@@ -1742,8 +1742,11 @@ async function askingBoard(list, { engines = [{ id: 'claude', label: 'Claude' },
   boardItems(p, list);
   const said = [];
   p.context.todoPage.announce = text => said.push(text);
-  const b = boardPage(p, { setTimeout: (fn, ms) => { timers.set(++next, { fn, ms }); return next; }, clearTimeout: id => timers.delete(id) });
-  vm.runInContext(`render(); select(cards.find(card => card.target.id === '${list[0].id}').key, false)`, b.context);
+  if (storedMode) p.context.localStorage.setItem('sdlc-todo.detailMode', storedMode);
+  const b = boardPage(p, { matchMedia: () => ({ matches: narrow, addEventListener() {} }),
+    setTimeout: (fn, ms) => { timers.set(++next, { fn, ms }); return next; }, clearTimeout: id => timers.delete(id) });
+  if (narrow) vm.runInContext('openDetail(items[0].id)', p.context);
+  else vm.runInContext(`render(); select(cards.find(card => card.target.id === '${list[0].id}').key, false)`, b.context);
   const tick = async () => { for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve)); };
   await tick();
   const due = ms => { for (const [id, timer] of [...timers]) if (timer.ms === ms) { timers.delete(id); timer.fn(); } };
@@ -1811,7 +1814,7 @@ test('question check: a question in the answer box goes to the AI or, when chose
   await submit('의도가 뭔데');
   a.$('panel-guard-ask').click();
   await a.tick();
-  assert.deepEqual(a.asked(), [{ id: 'aaaaaa', engine: 'codex', text: '의도가 뭔데', lang: 'en' }]);
+  assert.deepEqual(a.asked(), [{ id: 'aaaaaa', engine: 'codex', text: '의도가 뭔데', lang: 'en', detail: 'plain' }]);
   assert.equal(a.$('panel-reply-text').value, '');
   const off = await askingBoard([askItem('aaaaaa', 'v1', '')], { engines: [] });
   typeIn(off.$('panel-reply-text'), '의도가 뭔데');
@@ -1829,6 +1832,27 @@ test('question check: a question in the answer box goes to the AI or, when chose
   unknown.due(8000);
   assert.deepEqual([unknown.sent(), unknown.asked()], [[], []]);
   assert.deepEqual([unknown.$('panel-guard').hidden, unknown.$('panel-reply-text').value, unknown.$('ask-retry').hidden], [false, '의도가 뭔데', false]);
+});
+
+test('ask: the selected tab sets the detail for each question, and list details always ask in plain words', async () => {
+  const items = [askItem('aaaaaa', 'v1', '')];
+  const board = await askingBoard(items);
+  const submit = async a => {
+    typeIn(a.$('ask-text'), '왜 그런가요?');
+    a.$('ask-form').requestSubmit();
+    await a.tick();
+    a.push('{"done":true,"message":{"text":"답"}}\n');
+    await a.tick();
+  };
+  await submit(board);
+  board.$('panel-mode-dev').click();
+  await submit(board);
+  assert.deepEqual(board.asked().map(body => body.detail), ['plain', 'dev']);
+  const storedMode = board.p.context.localStorage.getItem('sdlc-todo.detailMode');
+  assert.equal(storedMode, 'dev');
+  const list = await askingBoard(items, { narrow: true, storedMode });
+  await submit(list);
+  assert.deepEqual(list.asked().map(body => body.detail), ['plain']);
 });
 
 test('ask: steps, text and the final message show; the field and the page stay the person\'s', async () => {

@@ -61,7 +61,8 @@ impl Server {
         let Some(question) = text("text").filter(|t| !js::trim(t).is_empty() && js::units(js::trim(t)) <= TEXT_MAX) else { return Fail::at(400, "invalid text") };
         let Some(engine) = text("engine") else { return Fail::at(400, "invalid engine") };
         let lang = text("lang").filter(|l| LANGUAGES.contains(&l.as_str())).unwrap_or_else(|| self.options.lang.clone());
-        let line = object(vec![("id", Json::str(&id.unwrap_or_default())), ("engine", Json::str(&engine)), ("text", Json::str(&question)), ("lang", Json::str(&lang))]).stringify();
+        let detail = if text("detail").as_deref() == Some("dev") { "dev" } else { "plain" };
+        let line = object(vec![("id", Json::str(&id.unwrap_or_default())), ("engine", Json::str(&engine)), ("text", Json::str(&question)), ("lang", Json::str(&lang)), ("detail", Json::str(detail))]).stringify();
         let mut command = self.ask_command("run");
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         let failed = |e: std::io::Error| Fail::new(format!("ask: {e}"));

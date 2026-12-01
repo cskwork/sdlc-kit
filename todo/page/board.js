@@ -1040,6 +1040,7 @@ $('panel-guard-ask').addEventListener('click', () => {
 // ---------- asking the AI ----------
 const ask = createAsk({
   page, $, el, doc: document, hold, flush: key => held?.key === key ? flushHeld() : null,
+  getDetailMode: () => currentView() === 'list' ? 'plain' : detailMode,
   moveToReply(item, text) {
     if (currentView() === 'list') page.fillReply(item.id, text);
     else {
