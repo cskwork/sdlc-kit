@@ -516,9 +516,12 @@ body.resizing { cursor: col-resize; -webkit-user-select: none; user-select: none
 @keyframes panel-in { from { opacity: 0; transform: translateX(10px); } }
 @keyframes shimmer { to { background-position: -200% 0; } }
 .panel-bar {
-  position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 0.15rem;
+  position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem;
   margin: 0 -1.5rem 0.5rem; padding: 0.4rem 0.75rem 0.4rem 1.5rem; background: var(--paper); border-bottom: 1px solid var(--line);
 }
+.panel-mode { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--open-bg); }
+.panel-mode button { min-height: 30px; min-width: 0; padding: 0 0.55rem; font-size: 0.75rem; font-weight: 600; color: var(--muted); }
+.panel-mode button[aria-pressed="true"] { background: var(--paper); color: var(--ink); box-shadow: 0 1px 2px var(--shadow); }
 .panel-page { margin-right: auto; color: var(--muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
 .panel-bar .icon { min-height: 36px; min-width: 36px; }
 #panel-title { margin-top: 1rem; font-size: 1.25rem; font-weight: 600; line-height: 1.35; letter-spacing: -0.02em; text-wrap: balance; }
@@ -542,6 +545,10 @@ body.resizing { cursor: col-resize; -webkit-user-select: none; user-select: none
 .ai { margin-top: 0.85rem; padding: 0.7rem 0.85rem; border-radius: 10px; background: var(--highlight); }
 .ai p { margin-top: 0.2rem; font-size: 0.9375rem; }
 .ai-badge { display: inline-block; color: var(--accent); font-size: 0.75rem; font-weight: 700; }
+.uncertain { margin-top: 0.65rem; padding: 0.7rem 0.85rem; border-radius: 10px; background: var(--warn-bg); border: 1px solid color-mix(in oklab, var(--warn) 26%, transparent); }
+.uncertain p { margin-top: 0.2rem; font-size: 0.9rem; color: var(--ink); }
+.uncertain-badge { display: inline-block; color: var(--warn); font-size: 0.75rem; font-weight: 700; }
+.dev-hidden-note { margin-top: 0.75rem; padding: 0.55rem 0.75rem; border-radius: 8px; background: var(--open-bg); color: var(--muted); font-size: 0.8125rem; }
 .why { margin-top: 0.55rem; color: var(--muted); font-size: 0.875rem; }
 .muted-label { margin-right: 0.4rem; font-weight: 600; }
 .target { margin-top: 1rem; color: var(--muted); font-size: 0.875rem; }

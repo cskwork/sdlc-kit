@@ -1,8 +1,6 @@
 # Phase 2: Plan — explore, then document
 
-Goal: understand domain, data, logic, source of truth and user flow well
-enough to find side effects before code. Scouts write
-`refs/`; you compact them into one `PLAN.md`.
+Goal: find side effects before code. Scouts write `refs/`; compact them into one `PLAN.md`.
 
 ## 1. Scout
 
@@ -22,8 +20,7 @@ writing one `refs/` file:
 A bug adds `refs/repro.md`: from phase 1's reproduction, the
 failure as a failing test where one can reach it, and its cause, with rival
 causes ruled out.
-Scale to the unknowns: skip a scout whose answer a file:line or phase 1
-probe gives; a small change in known files may need none.
+Skip a scout when phase 1 or a file:line answers it; small known changes need none.
 
 ## 2. Write PLAN.md
 
@@ -32,6 +29,7 @@ Fill `templates/PLAN.md`, 150 lines at most.
 - **AS-IS → TO-BE** — every behavior before and after with its policy;
   AS-IS as observed. Behavior that must not change is a row whose
   TO-BE is `unchanged`, with a scenario.
+- **Options considered** — chosen approach and rejected alternatives, with why.
 - **Side effects** — every other reader or writer of the touched data, every
   caller that sends today's shapes (missing, empty, null, old values),
   records made before the change, shared code, every consumer of a changed
@@ -39,12 +37,7 @@ Fill `templates/PLAN.md`, 150 lines at most.
   correct and the scenario that checks it.
 - **Changes** — files and symbols, in an order that keeps checks passing;
   the smallest runnable path first.
-- **Scenarios** — the QA contract, written before the code. A persona is
-  whoever uses the change: user role, API client, operator, job, library
-  caller. Steps go through the real interface. Every `O` has at
-  least one `must` scenario; side effects get scenarios; a bug's reported
-  failure is a `must` scenario. A performance or refactor claim's scenario
-  follows Proof for the claim in `phases/3-build.md`.
+- **Scenarios** — the QA contract, written before code. Personas are every consumer (role, client, operator, job, caller); steps use the real interface. Each `O`, side effect, and bug failure gets a `must` scenario. Performance or refactor claims follow Proof for the claim in `phases/3-build.md`.
 
 ## 3. Gap check
 

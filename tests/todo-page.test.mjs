@@ -36,7 +36,7 @@ for (const mode of ['light', 'dark']) {
     // Board surfaces: the canvas around it, cards, and the tint of the your-turn lane.
     for (const [foreground, background] of [['accent', 'highlight'], ['busy', 'busy-bg'], ['ok', 'ok-bg'], ['muted', 'open-bg'], ['bad', 'bad-bg'], ['busy', 'paper'], ['busy', 'highlight'],
       ['ink', 'card'], ['muted', 'card'], ['muted', 'canvas'], ['muted', 'lane-you'], ['accent', 'lane-you'], ['bad', 'lane-you'], ['busy', 'lane-you'], ['ok', 'card'], ['muted', 'paper'],
-      ['control', 'open-bg'], ['ok', 'open-bg'], ['bad', 'open-bg']]) {
+      ['control', 'open-bg'], ['ok', 'open-bg'], ['bad', 'open-bg'], ['warn', 'warn-bg'], ['ink', 'warn-bg']]) {
       const ratio = contrast(colors[foreground], colors[background]);
       assert.ok(ratio >= 4.5, `${mode} status --${foreground} on --${background}: ${ratio.toFixed(3)}:1 < 4.5:1`);
     }
@@ -1668,4 +1668,52 @@ test('B-32 detail: your next step is the agent\'s question; the item\'s kit acti
   assert.deepEqual(p.nodes.get('detail-agent-next-list').children.map(li => li.textContent), [kitAction]);
   vm.runInContext(`items = [{ ...items[0], id: 'abcdef', waiting: '', version: 'v2' }]; renderDetail();`, p.context);
   assert.equal(p.nodes.get('detail-agent-next').hidden, true, 'a pure sdlc ask shows no disclosure');
+});
+
+test('board reasoning: Uncertain renders below AI pick and Plain/Dev toggle controls technical detail', async () => {
+  const md = [
+    '# Decision',
+    '## At a glance',
+    '- **Your call:** Merge `fix/123` with `--no-ff`?',
+    '- **AI pick:** Option A — safe rollback',
+    '- **Uncertain:** Glob `src/**/*.ts` and `__init__.py` (`mcp__server__tool`) not tested',
+    '- **Background:** Some videos fail',
+    '',
+    '## Summary',
+    'Plain reasoning for everyone.',
+    '',
+    '## 개발자 상세',
+    'Commit `abc1234` in `src/video.ts`.',
+    '',
+    '# Next top heading',
+    'Kept outside developer details.'
+  ].join('\n');
+  const p = page('#t=test-token', { fetch: async url => url.startsWith('/api/artifact') ?
+    { ok: true, text: async () => JSON.stringify({ markdown: md, gate: '', sha: 'x' }) } : new Promise(() => {}) });
+  boardItems(p, [askItem('ff0011', 'v1', '', { brief: '/tmp/brief.md' })]);
+  const b = boardPage(p);
+  const key = vm.runInContext(`render(); cards.find(card => card.target.id === 'ff0011').key`, b.context);
+  vm.runInContext(`select('${key}', false)`, b.context);
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(b.nodes.get('panel-uncertain').hidden, false);
+  assert.equal(b.nodes.get('panel-question').textContent, 'Merge with ?');
+  assert.equal(b.nodes.get('panel-uncertain-text').textContent, 'Glob and () not tested');
+  assert.equal(b.nodes.get('panel-mode-plain').attributes['aria-pressed'], 'true');
+  assert.equal(b.nodes.get('panel-mode-dev').attributes['aria-pressed'], 'false');
+  const split = vm.runInContext(`splitDevSection(${JSON.stringify(md)})`, b.context);
+  assert.equal(split.hasDevSection, true);
+  assert.ok(!split.plainMarkdown.includes('abc1234'), 'plain markdown hides developer section');
+  assert.ok(split.plainMarkdown.includes('# Next top heading'), 'h1 closes developer section');
+  const emptyDev = vm.runInContext(`splitDevSection('## Summary\\nOk\\n\\n## Developer details\\n<!-- comment only -->\\n')`, b.context);
+  assert.equal(emptyDev.hasDevSection, false, 'comment-only developer section reports no hidden details');
+  b.nodes.get('panel-mode-dev').click();
+  assert.equal(b.nodes.get('panel-mode-dev').attributes['aria-pressed'], 'true');
+  assert.equal(b.nodes.get('panel-question').textContent, 'Merge `fix/123` with `--no-ff`?');
+  assert.equal(b.nodes.get('panel-uncertain-text').textContent, 'Glob `src/**/*.ts` and `__init__.py` (`mcp__server__tool`) not tested');
+  // Even when the selected card disappears (#panel-gone), toggling mode still updates aria-pressed.
+  boardItems(p, []);
+  vm.runInContext('render()', b.context);
+  b.nodes.get('panel-mode-plain').click();
+  assert.equal(b.nodes.get('panel-mode-plain').attributes['aria-pressed'], 'true');
+  assert.equal(b.nodes.get('panel-mode-dev').attributes['aria-pressed'], 'false');
 });
