@@ -12,11 +12,14 @@ const TEMPLATE: bool = cfg!(target_os = "macos");
 
 /// What the person picked on the tray.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Pick { Board, List, Quit }
+pub enum Pick {
+    Board,
+    Quit,
+}
 
 pub fn build(app: &AppHandle, lang: Lang, pick: impl Fn(&AppHandle, Pick) + Clone + Send + Sync + 'static) -> tauri::Result<()> {
     let item = |id: &str, key: &str| MenuItemBuilder::with_id(id, t(lang, key)).build(app);
-    let menu = MenuBuilder::new(app).items(&[&item("board", "tray.board")?, &item("list", "tray.list")?]).separator()
+    let menu = MenuBuilder::new(app).items(&[&item("board", "tray.board")?]).separator()
         .item(&item("quit", "tray.quit")?).build()?;
     let click = pick.clone();
     TrayIconBuilder::with_id(ID)
@@ -26,7 +29,6 @@ pub fn build(app: &AppHandle, lang: Lang, pick: impl Fn(&AppHandle, Pick) + Clon
         .tooltip(t(lang, "title"))
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "board" => pick(app, Pick::Board),
-            "list" => pick(app, Pick::List),
             "quit" => pick(app, Pick::Quit),
             _ => {}
         })

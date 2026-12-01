@@ -5,6 +5,7 @@
 #[cfg(panic = "abort")]
 compile_error!("sdlc-todo-server needs panic = \"unwind\"");
 
+mod ask;
 mod board_run;
 #[doc(hidden)]
 pub mod core;
@@ -597,6 +598,8 @@ impl Server {
             }
             "/api/items" => { self.synced().map_err(Fail::new)?; self.payload().map(Reply::Json) }
             "/api/artifact" => self.artifact(request.param("id")).map(Reply::Json),
+            "/api/ask" => self.ask_once("show", request.param("id").as_deref()),
+            "/api/evidence" => self.evidence(request.param("id"), request.param("src")),
             "/events" => self.events(request, stream),
             _ => Ok(Reply::Error(404, "not found".into())),
         }
@@ -658,6 +661,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static str)> {
         "/app.css" => ("page/app.css", "text/css; charset=utf-8"),
         "/markdown.js" => ("page/markdown.js", JS),
         "/board.js" => ("page/board.js", JS),
+        "/ask.js" => ("page/ask.js", JS),
         "/favicon.png" => ("app/AppIcon.png", "image/png"),
         "/i18n.mjs" => ("i18n.mjs", JS),
         "/status.mjs" => ("status.mjs", JS),
@@ -711,6 +715,7 @@ impl Server {
         let (id, version) = (id.as_deref(), version.as_deref());
         let mut launch = None;
         match path {
+            "/api/ask" => return self.ask(&body, request, stream),
             "/api/exec" => {
                 let result = self.run_item(id, version, body.get("path").and_then(Json::text).as_deref())?;
                 return Ok(self.stored(|out| { out.push_str(",\"exec\":"); result.write(out); }));

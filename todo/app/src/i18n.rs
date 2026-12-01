@@ -20,7 +20,6 @@ pub fn t(lang: Lang, key: &str) -> &'static str {
         "offline" => ("The to-do server is not answering", "할 일 서버에 연결하지 못했어요"),
         "offline.hint" => ("It is tried again every few seconds; the board opens as soon as it answers.", "몇 초마다 다시 연결해요. 연결되면 보드가 바로 열려요."),
         "tray.board" => ("Open board", "보드 열기"),
-        "tray.list" => ("Open list", "목록 열기"),
         "tray.quit" => ("Quit", "끝내기"),
         "notify.title" => ("To-do needs you", "할 일 — 확인 필요"),
         _ => ("", ""),

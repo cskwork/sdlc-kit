@@ -647,7 +647,7 @@ body.resizing { cursor: col-resize; -webkit-user-select: none; user-select: none
 
 /* Small screens show the list; the board needs width. */
 @media (max-width: 899px) {
-  .seg, #board-tools, .feed-status, .alerts, .updated { display: none; }
+  .strip .seg, #board-tools, .feed-status, .alerts, .updated { display: none; }
   .strip { min-height: 0; padding-inline: 1rem; }
   .strip .lang { min-height: 44px; }
 }
@@ -727,3 +727,74 @@ kbd {
 .danger:hover { background: color-mix(in oklab, var(--bad) 88%, var(--ink)); }
 .run-confirm .run-command { margin-top: 1rem; }
 .run-confirm .actions { justify-content: flex-end; margin-top: 1.25rem; }
+
+/* ---------- asking the AI about a card (ask.js) ---------- */
+/* One quiet row until it is opened; a conversation without bubbles below it. */
+.ask-box { margin-top: 1.25rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.ask-toggle { display: flex; align-items: center; gap: 0.6rem; inline-size: 100%; padding: 0; color: var(--ink); font-weight: 600; text-align: start; }
+.ask-toggle::after {
+  content: ""; inline-size: 0.5rem; block-size: 0.5rem; margin-inline: auto 0.35rem; border: solid var(--control); border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-25%) rotate(45deg); transition: transform 0.15s ease;
+}
+.ask-toggle[aria-expanded="true"]::after { transform: translateY(25%) rotate(225deg); }
+.ask-toggle:hover { background: transparent; color: var(--accent); }
+#ask-body { display: grid; gap: 0.75rem; padding-block: 0.25rem 0.75rem; }
+#ask-body > *, #ask-on > * { min-inline-size: 0; }
+#ask-body > button { justify-self: start; }
+#ask-on { display: grid; gap: 0.75rem; }
+#ask-on .field-error { margin: 0; font-size: 1rem; }
+.ask-note { font-size: 1rem; }
+.ask-how summary { min-height: 44px; padding-block: 0.6rem; color: var(--control); cursor: pointer; }
+.ask-how p { font-size: 1rem; }
+.ask-engines { justify-self: start; }
+.ask-engines button { min-height: 44px; }
+.ask-named { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.ask-named button, .ask-move { font-size: 1rem; white-space: normal; }
+.ask-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 0.5rem; }
+.ask-form textarea {
+  field-sizing: content; min-block-size: 44px; max-block-size: 10rem; padding-block: 0.55rem; resize: none;
+  border-color: var(--ring); font-size: 1rem; line-height: 1.5;
+}
+.ask-form textarea::placeholder { color: var(--muted); opacity: 1; }
+#ask-log { display: grid; gap: 1.5rem; }
+#ask-log:empty { display: none; }
+.ask-pair { min-inline-size: 0; }
+.ask-q { font-size: 1rem; font-weight: 600; white-space: pre-wrap; }
+.ask-box .ask-a.artifact { max-inline-size: 70ch; max-block-size: none; overflow: visible; padding: 0; border: 0; font-size: 1rem; line-height: 1.65; }
+.ask-a h1, .ask-a h2, .ask-a h3, .ask-a h4 { font-size: 1rem; }
+.ask-a > :first-child { margin-block-start: 0.4rem; }
+.ask-meta { color: var(--muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+/* Controls here keep the 44px target and 14px floor. */
+.ask-box #ask-snippet { font-size: 1rem; }
+.ask-box .code-copy { min-height: 44px; font-size: 0.875rem; }
+.ask-move { margin-block-start: 0.5rem; }
+.ask-wait { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-block-start: 0.35rem; }
+.ask-wait button { flex-shrink: 0; }
+.guard { margin-block-start: 0.75rem; padding: 0.75rem 0.85rem; border-radius: 10px; background: var(--warn-bg); }
+.guard .secondary { background: var(--paper); }
+/* Evidence: the space is there before the picture, so nothing moves when it arrives. */
+.ask { container-type: inline-size; }
+.evidence { display: grid; gap: 0.75rem; margin-block-start: 0.75rem; }
+@container (min-width: 17em) { .evidence { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.evidence-item { display: grid; gap: 0.35rem; align-content: start; min-inline-size: 0; margin: 0; }
+.evidence-item figcaption { font-size: 0.875rem; font-weight: 600; overflow-wrap: anywhere; }
+.evidence-frame { display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden; border-radius: 8px; background: var(--open-bg); }
+.evidence-frame img { inline-size: 100%; block-size: 100%; object-fit: contain; }
+.evidence-frame p { padding: 0.5rem; color: var(--muted); font-size: 0.875rem; text-align: center; }
+.evidence-view { inline-size: min(90rem, calc(100vw - 2rem)); max-inline-size: none; padding: 1rem; border: 0; border-radius: 16px; background: var(--paper); color: var(--ink); overscroll-behavior: contain; }
+.evidence-view::backdrop { background: rgb(0 0 0 / 0.5); overflow: hidden; overscroll-behavior: contain; }
+.evidence-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-block-end: 0.75rem; }
+.evidence-head h1 { min-inline-size: 0; font-size: 1.125rem; overflow-wrap: anywhere; }
+.evidence-large { block-size: calc(100dvh - 9rem); }
+.evidence-large img { display: block; inline-size: 100%; block-size: 100%; object-fit: contain; }
+/* undo: the last thing sent waits here for 8 seconds */
+.undo { display: flex; align-items: center; gap: 0.75rem; inline-size: max-content; }
+.toast.ok.undo { padding: 0.35rem 0.5rem 0.35rem 1.1rem; font-size: 1rem; }
+.undo button { flex-shrink: 0; color: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.undo button:hover { background: color-mix(in oklab, var(--paper) 16%, transparent); }
+.undo button:focus-visible { outline-color: var(--paper); outline-offset: -2px; }
+body:has(#undo:not([hidden])) .toast:not(.undo) { inset-block-end: 5.5rem; }
+.add-open { min-height: 44px; white-space: nowrap; }
+#add-dialog h1 { font-size: 1.25rem; font-weight: 600; letter-spacing: -0.02em; }
+#add-dialog input { margin-block-start: 1rem; border-color: var(--ring); }
+#add-dialog .hint { margin-block-start: 0.5rem; }

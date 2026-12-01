@@ -216,6 +216,8 @@ export function addCopyButtons(root, options) {
     button.dataset.i18nTip = 'copy.tip';
     button.textContent = options.t('copy.label');
     button.addEventListener('click', () => copyCode(button, code, options));
+    // A long line scrolls sideways, also from the keyboard.
+    pre.tabIndex = 0;
     pre.replaceWith(box);
     box.append(button, pre);
   }

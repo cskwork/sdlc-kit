@@ -2,7 +2,8 @@
 // answers and approves in place. State and requests come from app.js (globalThis.todoPage); every item and feed
 // string is shown with textContent, never as HTML. Only renderMarkdown output (it escapes first) uses innerHTML.
 import { phaseLabel } from './i18n.mjs';
-import { agentAsks, agentNextOf, boardCards, boardColumns, boardLanes, statusLabel, statusOf, timeOf, DAY_MS, STALE_DAYS } from './status.mjs';
+import { createAsk } from './ask.js';
+import { agentAsks, agentNextOf, boardCards, boardColumns, boardLanes, conversationKey, evidenceLinks, glanceOf, looksLikeQuestion, readSummary, statusLabel, statusOf, timeOf, DAY_MS, STALE_DAYS } from './status.mjs';
 
 const page = globalThis.todoPage;
 const $ = id => document.getElementById(id);
@@ -67,28 +68,6 @@ function splitDevSection(markdown) {
   const hasDevSection = dev.join('\n').replace(/<!--[\s\S]*?-->/g, '').trim().length > 0;
   return { plainMarkdown: out.join('\n').trim(), hasDevSection };
 }
-function readSummary(markdown, heading) {
-  const fields = {}, section = [];
-  let inside = false, closingFence = null;
-  for (const line of str(markdown).split(/\r?\n/)) {
-    const fence = line.match(/^ {0,3}(`{3,}|~{3,})/);
-    if (closingFence || fence) {
-      if (inside) section.push(line);
-      if (!closingFence) closingFence = new RegExp('^ {0,3}' + fence[1][0] + '{' + fence[1].length + ',}\\s*$');
-      else if (closingFence.test(line)) closingFence = null;
-      continue;
-    }
-    if (!inside) {
-      inside = heading.test(line);
-      continue;
-    }
-    if (/^#{1,2}\s/.test(line)) break;
-    section.push(line);
-    const field = line.match(/^\s*[-*]\s+\*\*([^*:]+):?\*\*:?\s*(.*)$/);
-    if (field) fields[field[1].trim().toLowerCase()] = field[2].trim();
-  }
-  return inside ? { fields, markdown: section.join('\n').trim() } : null;
-}
 const tagOf = title => title.match(/^\[([^\]]+)\]\s*/);
 // Line 1 names the ticket (or the [tag] of a title); line 2 is the title without it.
 // What each offered answer does, from the document's numbered Options list (`1. **label** — what it does`), matched to
@@ -152,28 +131,31 @@ const lastReply = item => [...item.events].reverse().find(event => event.who ===
 
 // ---------- view ----------
 const narrow = matchMedia('(max-width: 899px)');
-// The tray app's "Open list" makes a new window with view=list in the address.
-let chosenView = globalThis.todoApp?.view?.() || (/(?:^#|&)view=list(?:&|$)/.test(globalThis.location?.hash || '') ? 'list' : 'board');
+let chosenView = globalThis.todoApp?.view?.() || 'board';
 function currentView() {
+  // The list is for narrow windows; a tray that still names it opens the board on a wide one.
   if (narrow.matches) return 'list';
+  if (chosenView === 'list') return 'board';
   if ((chosenView === 'runs' || chosenView === 'health') && !page.feed) return 'board';
   return chosenView;
 }
 function syncView() {
   const view = currentView();
   document.body.dataset.view = view;
-  // The board appears whole with the first snapshot; a placeholder pushed down by it would count as a layout shift.
+  // The board and the list appear whole with the first snapshot; a placeholder pushed down by it would count as a layout shift.
   $('board-view').hidden = view !== 'board' || !loaded;
-  $('board-loading').hidden = view !== 'board' || loaded;
+  $('board-loading').hidden = !['board', 'list'].includes(view) || loaded;
   $('runs-view').hidden = view !== 'runs';
   $('health-view').hidden = view !== 'health';
-  $('list-view').hidden = view !== 'list';
+  $('list-view').hidden = view !== 'list' || !loaded;
   $('panel').hidden = view !== 'board' || !selectedKey;
   $('board-tools').hidden = view !== 'board';
   for (const button of $('views').querySelectorAll('[data-view]')) {
     button.setAttribute('aria-pressed', String(button.dataset.view === view));
     button.hidden = (button.dataset.view === 'runs' || button.dataset.view === 'health') && !page.feed;
   }
+  // One view is nothing to switch between.
+  $('views').hidden = !page.feed;
 }
 $('views').addEventListener('click', event => {
   const button = event.target.closest('[data-view]');
@@ -182,7 +164,7 @@ $('views').addEventListener('click', event => {
   render();
 });
 narrow.addEventListener('change', () => render());
-// The tray's menu picks a view (Open board, Open list).
+// The tray's menu picks a view.
 window.addEventListener('todo-view', event => {
   if (!['board', 'list'].includes(event.detail)) return;
   chosenView = event.detail;
@@ -195,6 +177,7 @@ function render() {
   const now = Date.now();
   cards = boardCards(page.items, page.feed, now);
   updatedAt = now;
+  if (loaded) { ask.prune(new Set(page.items.map(conversationKey))); pruneNotes(); }
   syncView();
   renderStrip();
   renderBoard(now);
@@ -202,6 +185,7 @@ function render() {
   if (view === 'runs') renderRuns(now);
   if (view === 'health') renderHealth();
   renderPanel(now);
+  if (view === 'list') showDetailAsk();
   $('panel-resize').hidden = $('panel').hidden;
   const yours = cards.filter(card => card.lane === 'you').length;
   document.title = yours ? `(${yours}) ${t('board.title')}` : t('board.title');
@@ -418,10 +402,27 @@ $('legacy-cards').addEventListener('click', event => {
 // ---------- panel ----------
 const drafts = new Map(); // target item id -> { reply, seed }: the list's draft shape, so todoPage.seedDraft applies
 const draftOf = id => { if (!drafts.has(id)) drafts.set(id, { reply: '', seed: '' }); return drafts.get(id); };
+// A note for a gate that closed has no box any more: it is shown once, so it can be copied.
+function pruneNotes() {
+  for (const [id, text] of [...notes]) {
+    const item = page.items.find(item => item.id === id);
+    if (item && statusOf(item).gate) continue;
+    notes.delete(id);
+    if (panelTarget?.id === id) $('panel-note').value = '';
+    page.lostWords(text);
+  }
+}
+const notes = new Map(); // target item id -> the approval note being written
+// The person's own words: an unedited suggestion is not.
+const edited = draft => !!draft.reply.trim() && draft.reply !== draft.seed;
+const writtenNotes = () => [...notes].filter(([, text]) => text.trim());
 // Work documents by item and status kind: a sync can change an item's version, so the version alone would refetch
 // in a loop; a new kind (a gate opened or closed) fetches again. 409 on approval drops the entry.
 const documents = new Map(); // `${id}|${kind}` -> { markdown, gate, sha, version } | { error } | { pending }
-let panelSig = '', panelTarget = null, panelCard = null, sending = false;
+let panelSig = '', panelTarget = null, panelCard = null;
+const sending = new Set(); // item ids whose request is on its way
+// An item's controls rest while its answer waits out the undo or is on its way; other cards stay usable.
+const locked = item => sending.has(item.id) || held?.id === item.id;
 function yourQueue() {
   const order = [...(cards.some(card => card.column === 'general') ? ['general'] : []), ...boardColumns];
   return order.flatMap(column => cards.filter(card => card.lane === 'you' && card.column === column && (showStale || !card.stale)));
@@ -455,6 +456,7 @@ $('panel-next').addEventListener('click', () => step(1));
 const visible = node => node && !node.hidden && !node.closest?.('[hidden]');
 function shortcut(key) {
   if (key === '?') { openKeys(); return true; }
+  if (key === 'u' && held) { undoHeld(); return true; }
   if (!selectedKey) return false;
   if (key === 'ArrowRight' || key === 'j') step(1);
   else if (key === 'ArrowLeft' || key === 'k') step(-1);
@@ -466,13 +468,14 @@ function shortcut(key) {
   else if (key === 't' && visible($('panel-ticket'))) openTicket(panelCard?.link?.url);
   else if (key === 'f' && visible($('panel-fix')) && !$('panel-fix').disabled) $('panel-fix').click();
   else if (key === 'x' && panelTarget?.exec && !panelTarget.done && visible($('panel-run'))) page.confirmRun(panelTarget.id);
+  else if (key === 'q' && visible($('panel-content'))) ask.focus();
   else if (key === 'm' && visible($('panel-content'))) $('panel-more').click();
   else if (key === 'a' && visible($('panel-gate'))) { $('panel-approve').focus(); showTip($('panel-approve')); }
   else return false;
   return true;
 }
 // No board key acts behind a dialog (deleting, quitting, a command, the key list, text settings).
-const modalOpen = () => ['keys-help', 'view-settings', 'run-confirm', 'delete-confirm'].some(id => $(id)?.open);
+const modalOpen = () => ['keys-help', 'view-settings', 'run-confirm', 'delete-confirm', 'add-dialog', 'evidence-view'].some(id => $(id)?.open);
 document.addEventListener('keydown', event => {
   // A shown tooltip is dismissed first, without moving focus (WCAG 1.4.13); the next Escape closes the panel.
   if (event.key === 'Escape' && hideTip()) { event.preventDefault(); return; }
@@ -554,6 +557,9 @@ new ResizeObserver(() => {
 
 const skeletonMs = 1500;
 const docKey = item => `${item.id}|${statusOf(item).kind}`;
+const readDoc = item => page.api(`/api/artifact?id=${encodeURIComponent(item.id)}`)
+  .then(data => ({ markdown: str(data.markdown), gate: str(data.gate), sha: str(data.sha), version: item.version }));
+const askedAt = new Map(); // docKey -> when it was last read again
 function documentOf(item) {
   if (item.done || !(item.brief || item.sdlc)) return null;
   const key = docKey(item);
@@ -562,10 +568,19 @@ function documentOf(item) {
     // A brief usually arrives at once; an sdlc document waits for its status. Past the skeleton's time, show the
     // item's own words instead of a placeholder.
     setTimeout(() => { if (panelTarget?.id === item.id && documents.get(key)?.pending) { panelSig = ''; renderPanel(Date.now()); } }, skeletonMs + 50);
-    page.api(`/api/artifact?id=${encodeURIComponent(item.id)}`)
-      .then(data => documents.set(key, { markdown: str(data.markdown), gate: str(data.gate), sha: str(data.sha), version: item.version }))
+    readDoc(item).then(doc => documents.set(key, doc))
       .catch(error => documents.set(key, { error: page.say(page.sourceOf(error)) }))
       .finally(() => { if (panelTarget?.id === item.id) { panelSig = ''; renderPanel(Date.now()); } });
+  }
+  // A brief can change without its item's status: read again once per version, keeping what is shown meanwhile.
+  // At most every 5 seconds, because the read itself can sync the item to a newer version.
+  const kept = documents.get(key);
+  // Not at a gate: what Approve approves never changes under the pointer.
+  if (item.brief && !statusOf(item).gate && kept.version && kept.version !== item.version && Date.now() - (askedAt.get(key) || 0) > 5000) {
+    askedAt.set(key, Date.now());
+    readDoc(item).then(doc => { if (documents.get(key) === kept) documents.set(key, doc); })
+      .catch(() => { /* what is shown stays, tried again later */ })
+      .finally(() => { if (panelTarget?.id === item.id) renderPanel(Date.now()); });
   }
   return documents.get(key);
 }
@@ -590,7 +605,7 @@ $('panel-mode-dev').addEventListener('click', () => setDetailMode('dev'));
 function renderPanel(now) {
   const panel = $('panel');
   const card = cards.find(c => c.key === selectedKey);
-  if (!selectedKey || currentView() !== 'board') { panel.hidden = true; panelSig = ''; panelTarget = panelCard = null; return; }
+  if (!selectedKey || currentView() !== 'board') { panel.hidden = true; panelSig = ''; panelTarget = panelCard = null; dropEvidence(); return; }
   panel.hidden = false;
   syncDetailModeButtons();
   $('panel-gone').hidden = !!card;
@@ -598,12 +613,16 @@ function renderPanel(now) {
   const queue = yourQueue(), at = card ? queue.findIndex(c => c.key === card.key) : -1;
   $('panel-page').textContent = at >= 0 ? t('panel.page', { n: at + 1, total: queue.length }) : t('panel.pageOther', { total: queue.length });
   $('panel-prev').disabled = $('panel-next').disabled = !queue.length || (queue.length === 1 && at === 0);
-  if (!card) return;
-  const item = card.target, doc = documentOf(item);
+  if (!card) { dropEvidence(); return; }
+  const item = card.target;
+  // Coming to a card whose brief may have changed reads it anew, so words and pictures are of one version.
+  if (panelTarget?.id !== item.id && item.brief && ![undefined, item.version].includes(documents.get(docKey(item))?.version)) documents.delete(docKey(item));
+  const doc = documentOf(item);
   // The command box keeps its own state (running, result), so it is drawn on every pass, not only on a new signature.
   page.renderRun($('panel-run'), item, 'X');
+  ask.show($('panel-ask'), { key: conversationKey(item), item, yours: statusOf(item).actor === 'you', canReply: !item.done && !locked(item) });
   const loading = !!doc?.pending && !!item.brief && Date.now() - doc.started < skeletonMs;
-  const sig = JSON.stringify([page.lang, !!page.own, card.key, card.members.map(m => [m.id, m.version, m.working?.what]), card.lane, card.entry, doc, loading, sending, showDetails, detailMode]);
+  const sig = JSON.stringify([page.lang, !!page.own, card.key, card.members.map(m => [m.id, m.version, m.working?.what]), card.lane, card.entry, doc, loading, locked(item), showDetails, detailMode]);
   if (sig === panelSig) return;
   panelSig = sig;
   // The agent's suggested answer fills the reply field until the person edits it; a new suggestion replaces an unedited one.
@@ -611,12 +630,13 @@ function renderPanel(now) {
   if (panelTarget?.id !== item.id) {
     $('panel-reply-text').value = draft.reply;
     $('panel-error').hidden = true;
-    $('panel-note').value = '';
+    $('panel-note').value = notes.get(item.id) || '';
     $('panel-agent-next').open = false;
+    $('panel-guard').hidden = true;
   } else if (seeded !== null) $('panel-reply-text').value = seeded;
   panelTarget = item;
   panelCard = card;
-  const words = cardWords(card), status = statusOf(item), glance = doc && !doc.pending && !doc.error ? readSummary(doc.markdown, /^##\s+At a glance\s*$/i) : null;
+  const words = cardWords(card), status = statusOf(item), glance = doc && !doc.pending && !doc.error ? glanceOf(doc.markdown) : null;
   const fields = glance?.fields || {};
   $('panel-title').textContent = words.key ? words.title : (card.work || item).title;
   // The ticket and project sit with the status under the title, not as a label above it.
@@ -634,9 +654,11 @@ function renderPanel(now) {
   // An agent's own question is the ask: a work document's older "your call" does not replace it (a brief does).
   const asks = agentAsks(item);
   const question = questionOf(card, item, status, asks && !item.brief ? {} : fields, now, formatText);
-  const ask = $('panel-question');
-  ask.textContent = loading ? '' : question;
-  ask.classList.toggle('skeleton', loading);
+  const questionText = $('panel-question');
+  questionText.textContent = loading ? '' : question;
+  questionText.classList.toggle('skeleton', loading);
+  // Only a brief's pictures: at a gate the document shown is the one to approve, and the server serves none for it.
+  renderEvidence(item, item.brief && doc && !doc.gate && !loading ? str(fields.evidence) : '', doc?.version);
   const pick = formatText(fields['ai pick']).replace(/^AI\s*(?:권장|pick)\s*[:：]\s*/i, '');
   $('panel-ai').hidden = !pick;
   $('panel-ai-text').textContent = pick;
@@ -659,7 +681,11 @@ function renderPanel(now) {
   renderTyped(item);
   page.renderMemo($('panel-memo'), item);
   $('panel-reply').hidden = item.done;
-  for (const control of $('panel-reply').elements) control.disabled = sending;
+  for (const control of $('panel-reply').elements) control.disabled = locked(item);
+  $('panel-note').disabled = locked(item);
+  $('panel-done').hidden = false;
+  $('panel-done').disabled = locked(item);
+  $('panel-done').textContent = t(item.done ? 'panel.reopen' : 'panel.done');
   const url = card.link?.url;
   $('panel-ticket').hidden = !isHttp(url);
   $('panel-tickets').replaceChildren(...moreTickets(card).map(ticket => {
@@ -693,7 +719,7 @@ function renderChoices(card, item, doc) {
     const recommended = item.pick ? item.pick === index + 1 : item.suggest === label;
     const button = el('button', recommended ? 'choice primary' : 'choice secondary');
     button.type = 'button';
-    button.disabled = sending;
+    button.disabled = locked(item);
     const words = el('span', 'choice-label', label);
     if (about[index]) words.append(el('span', 'choice-about', about[index]));
     button.append(el('span', 'choice-number', String(index + 1)), words);
@@ -702,7 +728,7 @@ function renderChoices(card, item, doc) {
       button.dataset.tip = t('tip.choice', { n: index + 1, label });
     }
     if (recommended) button.append(el('span', 'ai-badge', t('panel.ai')));
-    button.addEventListener('click', () => answer(card, item, label));
+    button.addEventListener('click', () => answer(item, label));
     return button;
   }));
 }
@@ -729,7 +755,7 @@ function renderGate(item, doc, status, glanceMarkdown) {
     approve.disabled = true;
     return;
   }
-  approve.disabled = sending || doc.gate !== status.gate;
+  approve.disabled = locked(item) || doc.gate !== status.gate;
   const summary = glanceMarkdown || (status.gate === 'plan' && readSummary(doc.markdown, /^##\s+Summary\s*$/i)?.markdown);
   if (!summary) { glance.replaceChildren(el('p', 'hint', t('panel.noGlance'))); return; }
   import('./markdown.js').then(({ renderMarkdown, addCopyButtons }) => {
@@ -742,8 +768,64 @@ function renderGate(item, doc, status, glanceMarkdown) {
 function renderProblem(item, status) {
   const box = $('panel-fix');
   box.hidden = !(status.actor === 'blocked' && !item.error);
-  box.disabled = sending;
+  box.disabled = locked(item);
 }
+// ---------- evidence ----------
+// The brief's pictures. An <img> cannot send the token, so each is fetched and shown from memory (blob:).
+let evidenceSig = '', evidenceUrls = [], evidenceRound = 0, evidenceItem = '';
+// Pictures nobody looks at any more do not stay in memory.
+function dropEvidence() {
+  if (!evidenceSig || $('evidence-view').open) return;
+  evidenceSig = '';
+  evidenceRound++;
+  for (const url of evidenceUrls) URL.revokeObjectURL(url);
+  evidenceUrls = [];
+  $('panel-evidence').replaceChildren();
+  $('evidence-large').removeAttribute('src');
+}
+function renderEvidence(item, value, version) {
+  // A picture someone is looking at stays; its card catches up when it is closed.
+  if ($('evidence-view').open && evidenceItem === item.id) return;
+  evidenceItem = item.id;
+  const links = evidenceLinks(value), box = $('panel-evidence');
+  // A picture can be replaced under the same name: a changed item fetches again.
+  const sig = links.length ? JSON.stringify([page.lang, item.id, version, value]) : '';
+  box.hidden = !links.length;
+  if (sig === evidenceSig) return;
+  if ($('evidence-view').open) $('evidence-view').close();
+  dropEvidence();
+  evidenceSig = sig;
+  const round = ++evidenceRound;
+  box.replaceChildren(...links.map((link, n) => {
+    const label = plain(link.label) || `${t('evidence.label')} ${n + 1}`;
+    const figure = el('figure', 'evidence-item'), frame = el('div', 'evidence-frame'), open = el('button', 'secondary', t('evidence.open'));
+    open.type = 'button';
+    open.disabled = true;
+    open.setAttribute('aria-label', t('evidence.openLabel', { label }));
+    figure.append(el('figcaption', '', label), frame, open);
+    page.raw(`/api/evidence?id=${encodeURIComponent(item.id)}&src=${encodeURIComponent(link.target)}`).then(async response => {
+      if (!response.ok) throw new Error(String(response.status));
+      const url = URL.createObjectURL(await response.blob());
+      if (round !== evidenceRound) { URL.revokeObjectURL(url); return; }
+      evidenceUrls.push(url);
+      const image = el('img');
+      image.alt = label;
+      image.src = url;
+      image.addEventListener('error', failed);
+      frame.replaceChildren(image);
+      open.disabled = false;
+      open.addEventListener('click', () => {
+        $('evidence-title').textContent = label;
+        $('evidence-large').src = url;
+        $('evidence-large').alt = label;
+        $('evidence-view').showModal();
+      });
+    }).catch(() => { if (round === evidenceRound) failed(); });
+    function failed() { frame.replaceChildren(el('p', '', t('evidence.failed'))); open.hidden = true; }
+    return figure;
+  }));
+}
+$('evidence-view').addEventListener('close', () => { panelSig = ''; renderPanel(Date.now()); });
 let showDetails = false;
 function renderDetails(card, item, doc) {
   $('panel-more').setAttribute('aria-expanded', String(showDetails));
@@ -805,44 +887,204 @@ function toast(text) {
   toastTimer = setTimeout(() => { box.hidden = true; }, 4000);
 }
 // `done` is what a success says, or a function that reads it from the answer ('' says nothing).
-async function send(path, body, done) {
-  sending = true;
-  panelSig = '';
-  renderPanel(Date.now());
-  $('panel-error').hidden = true;
+async function send(path, body, done, { quiet = false, keepalive = false } = {}) {
+  const shown = () => panelTarget?.id === body.id;
+  const redraw = () => { if (shown()) renderPanel(Date.now()); };
+  sending.add(body.id);
+  redraw();
+  if (shown()) $('panel-error').hidden = true;
   try {
-    const data = await page.api(path, body);
+    const data = await page.api(path, body, { keepalive });
     if (data.items) page.apply(data);
     const words = typeof done === 'function' ? done(data) : done;
-    if (words) { page.announce(words); toast(words); }
+    if (words) { page.announce(words); if (!quiet) toast(words); }
     return data;
   } catch (error) {
-    const message = page.say(page.sourceOf(error));
-    $('panel-error').textContent = message;
-    $('panel-error').hidden = false;
+    if (shown()) {
+      $('panel-error').textContent = page.say(page.sourceOf(error));
+      $('panel-error').hidden = false;
+    }
     page.showError(page.sourceOf(error));
     throw error;
   } finally {
-    sending = false;
-    panelSig = '';
-    renderPanel(Date.now());
+    sending.delete(body.id);
+    redraw();
   }
 }
+
+// ---------- undo ----------
+// A choice, an answer or an approval waits here before it is sent: an agent may act on a written reply at once, so
+// undo is only safe while nothing is written. One waits at a time; the next one sends it, and so does leaving.
+// entry: { key, id, text, send(options), undo() }; carry is what another page needs to take it up.
+const UNDO_MS = 8000;
+let held = null, handedOver = -Infinity;
+function hold(entry) {
+  flushHeld();
+  held = entry;
+  // Nobody loses the button just as they reach it with the keyboard: one more wait while it has focus in a window in use.
+  entry.timer = setTimeout(() => {
+    if (document.activeElement === $('undo-button') && document.hasFocus?.()) entry.timer = setTimeout(flushHeld, UNDO_MS);
+    else flushHeld();
+  }, UNDO_MS);
+  $('undo-text').textContent = entry.text;
+  // Behind a modal (the list's details) the toast could be neither seen nor pressed.
+  ($('detail').open && narrow.matches ? $('detail') : document.body).append($('undo'));
+  $('undo').hidden = false;
+  $('toast').hidden = true;
+  page.announce(entry.text);
+  page.tellUnsent();
+  renderPanel(Date.now());
+}
+function letGo() {
+  const entry = held;
+  clearTimeout(entry.timer);
+  held = null;
+  $('undo').hidden = true;
+  return entry;
+}
+function flushHeld(options) {
+  if (!held) return null;
+  const work = letGo().send(options);
+  page.tellUnsent();
+  renderPanel(Date.now());
+  return work;
+}
+function undoHeld() {
+  if (!held) return;
+  const entry = letGo();
+  entry.undo();
+  toast(t('undo.done'));
+  page.announce(t('undo.done'));
+  renderPanel(Date.now());
+}
+$('undo-button').addEventListener('click', undoHeld);
+$('detail').addEventListener('close', () => document.body.append($('undo')));
+// A page that was just handed to the next one (app.js carry) leaves the sending to it.
+const sendHeld = () => { if (Date.now() - handedOver > 6000) flushHeld({ keepalive: true }); };
+window.addEventListener('pagehide', sendHeld);
+page.sendHeld = sendHeld;
+
+// request: { path, body, done, kept (an answer's draft) or note (an approval's) } as plain data, so a held answer can go
+// along to the next page.
+function holdRequest(request) {
+  const { path, body, done, kept, note } = request, id = body.id, approval = path === '/api/approve';
+  const back = open => {
+    const item = page.items.find(item => item.id === id && !item.done);
+    if (!item) { page.lostWords(approval ? note : kept.reply !== kept.seed ? kept.reply : ''); return; }
+    if (approval) notes.set(id, note); else drafts.set(id, kept);
+    const card = cards.find(card => card.members.some(member => member.id === id));
+    // Undo shows the card again, with the words where they were.
+    if (open && card && panelTarget?.id !== id) { selectedKey = card.key; render(); }
+    if (panelTarget?.id !== id) return;
+    if (approval) $('panel-note').value = note; else $('panel-reply-text').value = kept.reply;
+    if (!open) return;
+    panelSig = '';
+    renderPanel(Date.now());
+    // Typed words get the caret back; after a choice the board's keys stay usable.
+    (!approval && page.oneLine(kept.reply) === body.text ? $('panel-reply-text') : note ? $('panel-note') : $('panel-title')).focus({ preventScroll: true });
+  };
+  hold({
+    key: `item:${id}`, id, text: t('undo.sent'), carry: request, undo: () => back(true),
+    async send(options) {
+      try {
+        await send(path, body, t(done), { quiet: true, ...options });
+        if (approval) return;
+        drafts.delete(id);
+        if (panelTarget?.id === id) $('panel-reply-text').value = '';
+      } catch (error) {
+        back(false);
+        // A changed document cannot be approved as shown: fetch it again.
+        const item = page.items.find(item => item.id === id);
+        if (approval && error.status === 409 && item) { documents.delete(docKey(item)); panelSig = ''; renderPanel(Date.now()); }
+      }
+    }
+  });
+  // Only the field that was sent is emptied, without taking the agent's suggestion again.
+  if (approval) { notes.delete(id); if (panelTarget?.id === id) $('panel-note').value = ''; return; }
+  drafts.set(id, { reply: '', seed: page.items.find(item => item.id === id)?.suggest || '' });
+  if (panelTarget?.id === id) $('panel-reply-text').value = '';
+}
 // The same request the list's choice buttons and reply box send: an ordinary reply, never an approval.
-async function answer(card, item, text) {
-  try {
-    await send('/api/item', { id: item.id, version: item.version, op: 'reply', text }, t('board.sentToast'));
-    drafts.delete(item.id);
-    if (panelTarget?.id === item.id || card.target.id === item.id) $('panel-reply-text').value = '';
-  } catch { /* shown */ }
+function answer(item, text) {
+  $('panel-guard').hidden = true;
+  $('panel-error').hidden = true;
+  holdRequest({ path: '/api/item', body: { id: item.id, version: item.version, op: 'reply', text }, done: 'board.sentToast',
+    kept: { ...draftOf(item.id) } });
 }
 $('panel-reply').addEventListener('submit', event => {
   event.preventDefault();
-  const text = page.oneLine($('panel-reply-text').value);
+  const item = panelTarget, text = page.oneLine($('panel-reply-text').value);
   if (!text) { $('panel-error').textContent = t('reply.empty'); $('panel-error').hidden = false; $('panel-reply-text').focus(); return; }
-  if (panelCard && panelTarget) answer(panelCard, panelTarget, text);
+  if (!item || locked(item)) return;
+  // A question goes to the AI first; the agent's own suggestion, sent as it came, is an answer.
+  if (text === page.oneLine(item.suggest || '') || !looksLikeQuestion(text)) { answer(item, text); return; }
+  ask.ready(conversationKey(item), item.id).then(on => {
+    if (panelTarget?.id !== item.id || page.oneLine($('panel-reply-text').value) !== text) return;
+    if (!on) { answer(panelTarget, text); return; }
+    $('panel-guard').hidden = false;
+    $('panel-guard-ask').focus();
+  });
 });
-$('panel-reply-text').addEventListener('input', () => { if (panelTarget) draftOf(panelTarget.id).reply = $('panel-reply-text').value; });
+$('panel-guard-send').addEventListener('click', () => {
+  const text = page.oneLine($('panel-reply-text').value);
+  if (panelTarget && text && !locked(panelTarget)) answer(panelTarget, text);
+});
+$('panel-guard-ask').addEventListener('click', () => {
+  const item = panelTarget, text = $('panel-reply-text').value;
+  if (!item || !ask.ask(conversationKey(item), item, text)) return;
+  $('panel-guard').hidden = true;
+  drafts.set(item.id, { reply: '', seed: item.suggest || '' });
+  $('panel-reply-text').value = '';
+});
+
+// ---------- asking the AI ----------
+const ask = createAsk({
+  page, $, el, doc: document, hold, flush: key => held?.key === key ? flushHeld() : null,
+  moveToReply(item, text) {
+    if (currentView() === 'list') page.fillReply(item.id, text);
+    else {
+      const draft = draftOf(item.id);
+      draft.reply = page.addWords(draft, text);
+      if (panelTarget?.id === item.id) { $('panel-reply-text').value = draft.reply; $('panel-reply-text').focus(); }
+    }
+    page.announce(t('ask.moved'));
+  }
+});
+// The list's details show the same section, and its reply box the same question check.
+function showDetailAsk() {
+  const item = page.detailItem;
+  if (item && currentView() === 'list') ask.show($('detail-ask'), { key: conversationKey(item), item, yours: statusOf(item).actor === 'you', canReply: !item.done });
+}
+page.detailShown = showDetailAsk;
+page.ask = { ready: item => ask.ready(conversationKey(item), item.id), send: (item, text) => ask.ask(conversationKey(item), item, text) };
+// A link to one item (id= in the address) opens its card.
+page.openCard = id => {
+  const card = cards.find(card => card.members.some(member => member.id === id));
+  if (card) { select(card.key, false); return; }
+  const item = page.items.find(item => item.id === id);
+  if (item) page.showError({ key: 'board.notHere', vars: { title: item.title } });
+};
+
+// ---------- done ----------
+$('panel-done').addEventListener('click', async () => {
+  const item = panelTarget;
+  if (!item || locked(item)) return;
+  const draft = draftOf(item.id), key = selectedKey;
+  // Done hides the boxes: words still in them would be out of reach.
+  if (!item.done && (edited(draft) || notes.get(item.id)?.trim())) {
+    $('panel-error').textContent = t('panel.doneWords');
+    $('panel-error').hidden = false;
+    return;
+  }
+  try {
+    await send('/api/item', { id: item.id, version: item.version, op: item.done ? 'undone' : 'done' },
+      t(item.done ? 'announce.reopened' : 'announce.done', { title: item.title }));
+    // The card goes to another column under another key; the panel stays with it.
+    const next = selectedKey !== key ? null : cards.find(card => card.key === key) || cards.find(card => card.members.some(member => member.id === item.id));
+    if (next) { selectedKey = next.key; render(); }
+  } catch { /* shown */ }
+});
+$('panel-reply-text').addEventListener('input', () => { if (panelTarget) { draftOf(panelTarget.id).reply = $('panel-reply-text').value; $('panel-guard').hidden = true; } });
 // Enter sends, as "Send" does; Shift+Enter is a new line. Enter that confirms a Hangul (IME) syllable never sends;
 // Safari reports it as keyCode 229 with isComposing already false.
 $('panel-reply-text').addEventListener('keydown', event => {
@@ -851,18 +1093,14 @@ $('panel-reply-text').addEventListener('keydown', event => {
   if (event.isComposing || event.keyCode === 229) return;
   $('panel-reply').requestSubmit();
 });
-$('panel-approve').addEventListener('click', async () => {
+$('panel-note').addEventListener('input', () => { if (panelTarget) notes.set(panelTarget.id, $('panel-note').value); });
+$('panel-approve').addEventListener('click', () => {
   const item = panelTarget, doc = item && documents.get(docKey(item));
-  if (!item || !doc?.sha || !doc.gate) return;
+  if (!item || !doc?.sha || !doc.gate || locked(item)) return;
   const words = page.oneLine($('panel-note').value);
   if (words.length > 500) { $('panel-error').textContent = t('decide.length'); $('panel-error').hidden = false; return; }
-  try {
-    await send('/api/approve', { id: item.id, version: doc.version, gate: doc.gate, sha: doc.sha, words }, t('announce.approved'));
-    $('panel-note').value = '';
-  } catch (error) {
-    // A changed document cannot be approved as shown: fetch it again.
-    if (error.status === 409) { documents.delete(docKey(item)); panelSig = ''; renderPanel(Date.now()); }
-  }
+  holdRequest({ path: '/api/approve', body: { id: item.id, version: doc.version, gate: doc.gate, sha: doc.sha, words }, done: 'announce.approved',
+    note: $('panel-note').value });
 });
 $('panel-fix').addEventListener('click', async () => {
   const item = panelTarget;
@@ -938,13 +1176,13 @@ $('panel-ticket').addEventListener('click', () => openTicket(panelCard?.link?.ur
 // One table names each control's key: the tooltip shows it, aria-keyshortcuts announces it, the key list repeats it.
 const controlKeys = { 'panel-prev': ['', 'ArrowLeft K'], 'panel-next': ['', 'ArrowRight J'], 'panel-close': ['', 'Escape'],
   'panel-reply-text': ['R', 'R'], 'panel-send': ['Enter', ''], 'panel-ticket': ['T', 'T'], 'panel-fix': ['F', 'F'],
-  'panel-more': ['M', 'M'], 'panel-approve': ['A, Enter', 'A'], 'keys-open': ['?', '?'], 'reply-send': ['Enter', ''] };
+  'panel-more': ['M', 'M'], 'panel-approve': ['A, Enter', 'A'], 'ask-toggle': ['Q', 'Q'], 'ask-send': ['Enter', ''], 'keys-open': ['?', '?'], 'reply-send': ['Enter', ''] };
 for (const [id, [shown, aria]] of Object.entries(controlKeys)) {
   if (shown) $(id).dataset.keys = shown;
   if (aria) $(id).setAttribute('aria-keyshortcuts', aria);
 }
 const keyRows = [['← → · j k', 'keys.cards'], ['1–9', 'keys.choice'], ['R', 'keys.reply'], ['Enter', 'keys.send'],
-  ['Shift+Enter', 'keys.newline'], ['T', 'keys.ticket'], ['F', 'keys.fix'], ['X', 'keys.run'], ['M', 'keys.more'], ['A', 'keys.approve'],
+  ['Shift+Enter', 'keys.newline'], ['T', 'keys.ticket'], ['F', 'keys.fix'], ['X', 'keys.run'], ['Q', 'keys.ask'], ['U', 'keys.undo'], ['M', 'keys.more'], ['A', 'keys.approve'],
   ['?', 'keys.help'], ['Esc', 'keys.escape'], ['← → · Home End', 'keys.resize']];
 function openKeys() {
   hideTip();
@@ -1144,30 +1382,39 @@ function renderHealth() {
 }
 
 // A page with an unsent answer or a request in flight is never closed for a newer window.
-// An unedited suggestion is not the person's words, as on the list.
-page.addBusyCheck(() => sending || [...drafts.values()].some(draft => draft.reply.trim() && draft.reply !== draft.seed) || !!$('panel-note').value.trim());
+page.addBusyCheck(() => sending.size > 0 || !!held || ask.busy() || [...drafts.values()].some(edited) || writtenNotes().length > 0);
+const handOver = request => { handedOver = Date.now(); return request; };
 // What goes along when the app's window loads a new server's page (app.js restoreCarry).
 page.addCarrier('board', {
+  // A held answer and unsent questions travel as drafts, the shape the shell knows holds words.
   take: () => ({
-    drafts: [...drafts].filter(([, draft]) => draft.reply.trim() && draft.reply !== draft.seed),
-    note: panelTarget && $('panel-note').value.trim() ? { id: panelTarget.id, text: $('panel-note').value } : null,
+    drafts: [...[...drafts].filter(([, draft]) => edited(draft)),
+      ...(held?.carry ? [[`held:${held.id}`, { reply: held.carry.body.text || held.carry.body.words || held.text, request: handOver(held.carry) }]] : []),
+      ...writtenNotes().slice(1).map(([id, reply]) => [`note:${id}`, { reply }]),
+      ...ask.take().map(([key, text]) => [`ask:${key}`, { reply: text }])],
+    note: writtenNotes().map(([id, text]) => ({ id, text }))[0] || null,
     selected: selectedKey, view: chosenView
   }),
-  put(held) {
+  put(carried) {
     if (!loaded) { loaded = true; render(); }
     const open = id => page.items.some(item => item.id === id && !item.done);
-    for (const [id, draft] of held.drafts || []) {
-      if (!open(id)) { page.lostWords(draft.reply); continue; }
-      drafts.set(id, draft);
-      if (panelTarget?.id === id) $('panel-reply-text').value = draft.reply;
+    for (const [id, draft] of carried.drafts || []) {
+      const [, kind = '', to] = /^(?:(ask|note|held):)?(.*)$/.exec(id);
+      if (!(kind === 'ask' ? page.items.some(item => conversationKey(item) === to) : open(to))) page.lostWords(draft.reply);
+      else if (kind === 'ask') ask.put(to, draft.reply);
+      else if (kind === 'note') notes.set(to, draft.reply);
+      else if (kind === 'held') holdRequest(draft.request);
+      else { drafts.set(to, draft); if (panelTarget?.id === to) $('panel-reply-text').value = draft.reply; }
     }
     // A view picked on the tray meanwhile wins over the one the old page showed.
-    if (!globalThis.todoApp?.view?.() && ['board', 'list', 'runs', 'health'].includes(held.view)) chosenView = held.view;
+    if (!globalThis.todoApp?.view?.() && ['board', 'list', 'runs', 'health'].includes(carried.view)) chosenView = carried.view;
     // Not select(): opening what was open moves no ticket window.
-    if (held.selected && cards.some(card => card.key === held.selected)) selectedKey = held.selected;
+    if (carried.selected && cards.some(card => card.key === carried.selected)) selectedKey = carried.selected;
     render();
-    if (held.note && panelTarget?.id === held.note.id) $('panel-note').value = held.note.text;
-    else if (held.note) page.lostWords(held.note.text);
+    if (carried.note && open(carried.note.id)) {
+      notes.set(carried.note.id, carried.note.text);
+      if (panelTarget?.id === carried.note.id) $('panel-note').value = carried.note.text;
+    } else if (carried.note) page.lostWords(carried.note.text);
   }
 });
 page.subscribe(() => { loaded = true; render(); });

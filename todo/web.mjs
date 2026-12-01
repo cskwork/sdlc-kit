@@ -8,7 +8,8 @@ import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import * as core from './core.mjs';
 import { defaultLanguage, isLanguage, languages, translator } from './i18n.mjs';
-import { shellWord, statusOf, visibleText } from './status.mjs';
+import { evidenceLinks, glanceOf, shellWord, statusOf, visibleText } from './status.mjs';
+import { TEXT_MAX } from './ask.mjs';
 
 const execute = promisify(execFile);
 const defaultKit = fileURLToPath(new URL('../', import.meta.url));
@@ -22,6 +23,7 @@ const assets = new Map([
   ['/app.css', ['page/app.css', 'text/css; charset=utf-8']],
   ['/markdown.js', ['page/markdown.js', js]],
   ['/board.js', ['page/board.js', js]],
+  ['/ask.js', ['page/ask.js', js]],
   ['/favicon.png', ['app/AppIcon.png', 'image/png']],
   ['/i18n.mjs', ['i18n.mjs', js]],
   ['/status.mjs', ['status.mjs', js]],
@@ -38,7 +40,7 @@ function itemFor(file, id) {
   if (!item) fail(404, 'item not found');
   return item;
 }
-const slugPattern = /^[a-z0-9][a-z0-9._-]{0,79}$/;
+const { slugPattern } = core;
 const gateIn = item => item.sdlc?.state === 'NEEDS-HUMAN' && item.sdlc.action.match(/\bapprove\s+(intent|plan)\b/)?.[1] || '';
 function approvalGate(item) {
   core.projectPath(item.project);
@@ -80,6 +82,20 @@ function briefDocument(item) {
   try { bytes = fs.readFileSync(item.brief); }
   catch (error) { fail(error.code === 'ENOENT' ? 404 : 409, `brief not readable: ${item.brief}`); }
   return { gate: '', file: item.brief, markdown: bytes.toString('utf8'), sha: createHash('sha256').update(bytes).digest('hex') };
+}
+// A picture the item's own brief names on its Evidence line. What the bytes are decides, not the name.
+const pictureMax = 10 * 1024 * 1024;
+const pictureOf = bytes => bytes.subarray(0, 8).equals(Buffer.from('\x89PNG\r\n\x1a\n', 'latin1')) ? 'image/png' : bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])) ? 'image/jpeg' :
+  /^GIF8[79]a$/.test(bytes.toString('latin1', 0, 6)) ? 'image/gif' : bytes.length > 12 && bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP' ? 'image/webp' : '';
+function evidence(item, target) {
+  let links = [], stat;
+  try { if (path.isAbsolute(item.brief)) links = evidenceLinks(glanceOf(fs.readFileSync(item.brief, 'utf8'))?.fields.evidence); } catch { /* no brief */ }
+  if (!links.some(link => link.target === target)) fail(404, 'no such picture');
+  const picture = path.isAbsolute(target) ? target : path.join(path.dirname(item.brief), target);
+  try { stat = fs.statSync(picture); } catch { fail(404, 'no such picture'); }
+  const bytes = stat.isFile() && stat.size <= pictureMax ? fs.readFileSync(picture) : Buffer.alloc(0), type = pictureOf(bytes);
+  if (!type) fail(409, 'not a picture of at most 10 MB');
+  return { type, bytes };
 }
 // The board's optional feed: JSON another tool writes. It is untrusted text; a missing file is no feed, and an
 // unreadable or invalid one says so instead of keeping stale data.
@@ -298,6 +314,42 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
   const canExec = execSupported(platform);
   const commandPath = !canExec ? '' : searchPath ?? await (defaultSearchPath ??= commandSearchPath());
   const childEnv = { ...process.env, PATH: commandPath };
+  // A question about a card is one ask.mjs process, as in the app's server (todo/app/server/src/ask.rs).
+  const askEnv = canExec ? childEnv : process.env;
+  const askScript = path.join(here, 'ask.mjs'), askings = new Set();
+  async function askOnce(what, id) {
+    const { stdout } = await execute(process.execPath, [askScript, what, '--file', file, '--id', text(id, 'id')], { env: askEnv, timeout: 20000, maxBuffer: 1024 * 1024 });
+    const value = JSON.parse(stdout);
+    if (value.status) fail(value.status, value.error);
+    return value;
+  }
+  function ask(body, res) {
+    const question = typeof body.text === 'string' ? body.text.trim() : '';
+    itemFor(file, body.id);
+    if (!question || question.length > TEXT_MAX) fail(400, 'invalid text');
+    if (typeof body.engine !== 'string') fail(400, 'invalid engine');
+    const child = spawn(process.execPath, [askScript, 'run', '--file', file], { env: askEnv, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+    askings.add(child);
+    child.stdin.on('error', () => { /* it ended first */ });
+    // Its input stays open: the end of it is how the question is stopped.
+    child.stdin.write(`${JSON.stringify({ id: body.id, engine: body.engine, text: body.text, lang: isLanguage(body.lang) ? body.lang : lang })}\n`);
+    res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' });
+    const beat = setInterval(() => res.write('\n'), 1000);
+    // Whole lines only: a heartbeat must not land inside one.
+    let rest = '', ending = false;
+    const pass = line => { ending ||= /^\{"(?:done|error)"/.test(line); res.write(`${line}\n`); };
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', chunk => { const whole = (rest + chunk).split('\n'); rest = whole.pop(); whole.forEach(pass); });
+    const ended = () => {
+      if (!askings.delete(child)) return;
+      clearInterval(beat);
+      if (!ending) res.write(`${JSON.stringify({ error: { code: closing ? 'closed' : 'engine', detail: closing ? '' : 'it ended without an answer' } })}\n`);
+      res.end();
+    };
+    child.once('close', ended);
+    child.once('error', ended);
+    res.on('close', () => { child.stdin.end(); setTimeout(() => child.kill('SIGKILL'), 5000).unref(); });
+  }
   // A run is recorded in todo.md before it starts and when it ends, so every server and tab sees it:
   // "exec started run=<id> pid=<server pid> server=<server nonce> — <command>" and "exec finished run=<id> — <result>".
   const serverId = randomBytes(4).toString('hex'), running = new Set();
@@ -409,7 +461,7 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
     // ("cannot reach the to-do list"). Answer each request on its own connection; /events stays open.
     res.shouldKeepAlive = false;
     if (pendingFinish.size) await flushFinishes();
-    res.setHeader('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Cache-Control', 'no-store');
@@ -450,6 +502,12 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
           let item = itemFor(file, url.searchParams.get('id'));
           if (!item.brief || item.sdlc) { await core.sync(file, { kit, only: item.id }); item = itemFor(file, url.searchParams.get('id')); }
           json(200, item.brief && !gateIn(item) ? briefDocument(item) : await artifact(item, documentGate(item), kit, statusRunner));
+        } else if (url.pathname === '/api/ask') {
+          json(200, await askOnce('show', url.searchParams.get('id')));
+        } else if (url.pathname === '/api/evidence') {
+          const { type, bytes } = evidence(itemFor(file, url.searchParams.get('id')), url.searchParams.get('src'));
+          res.writeHead(200, { 'Content-Type': type });
+          res.end(bytes);
         } else if (url.pathname === '/events') {
           const initial = payload();
           res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', Connection: 'keep-alive' });
@@ -463,6 +521,12 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
       const body = await readBody(req);
       if (req.method !== 'POST') { json(405, { error: 'method not allowed' }); return; }
       let launch;
+      if (url.pathname === '/api/ask') {
+        if (body.op === 'clear') json(200, await askOnce('clear', body.id));
+        else if (body.op !== undefined) fail(400, 'invalid operation');
+        else ask(body, res);
+        return;
+      }
       if (url.pathname === '/api/exec') {
         const result = await runItem(body.id, body.version ?? null, body.path);
         json(200, { ...payload(), exec: result });
@@ -536,6 +600,7 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
       if (session && readSession(session)?.token === token) fs.rmSync(session, { force: true });
       for (const res of clients) res.end();
       clients.clear();
+      for (const child of askings) child.stdin.end();
       closing = new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
       server.closeIdleConnections?.();
     }

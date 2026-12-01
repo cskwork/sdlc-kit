@@ -295,7 +295,6 @@ fn start() -> Result<(), String> {
             #[cfg(desktop)]
             let tray = tray::build(&handle, lang, |app, pick| match pick {
                 tray::Pick::Board => board::later(app, |app| board::show(app, View::Board)),
-                tray::Pick::List => board::later(app, |app| board::show(app, View::List)),
                 tray::Pick::Quit => quit::request(app),
             });
             #[cfg(desktop)]

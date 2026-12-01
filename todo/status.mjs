@@ -70,6 +70,68 @@ export function ticketGroups(items) {
   return entries;
 }
 
+// ---------- a conversation with the AI ----------
+// The ticket an item's link names, when it looks like one: WEB-123.
+export const ticketOf = item => /^[A-Z][A-Z0-9]+-\d+$/.test(item.link?.label || '') ? item.link.label : '';
+// A short name for an address; it tells addresses apart and protects nothing.
+function nameOf(text) {
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+  a = Math.imul(a ^ a >>> 16, 2246822507) ^ Math.imul(b ^ b >>> 13, 3266489909);
+  b = Math.imul(b ^ b >>> 16, 2246822507) ^ Math.imul(a ^ a >>> 13, 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+}
+// One conversation per card: the items that share a link's address (boardCards) share it, whatever they are called.
+export const conversationKey = item => item.link?.url ? `link-${nameOf(item.link.url)}` : `item-${item.id}`;
+
+// ---------- a work document ----------
+// One section of it: its `- **Name:** value` lines by lower-case name, and its text.
+export function readSummary(markdown, heading) {
+  const fields = {}, section = [];
+  let inside = false, closingFence = null;
+  for (const line of String(markdown ?? '').split(/\r?\n/)) {
+    const fence = line.match(/^ {0,3}(`{3,}|~{3,})/);
+    if (closingFence || fence) {
+      if (inside) section.push(line);
+      if (!closingFence) closingFence = new RegExp('^ {0,3}' + fence[1][0] + '{' + fence[1].length + ',}\\s*$');
+      else if (closingFence.test(line)) closingFence = null;
+      continue;
+    }
+    if (!inside) {
+      inside = heading.test(line);
+      continue;
+    }
+    if (/^#{1,2}\s/.test(line)) break;
+    section.push(line);
+    const field = line.match(/^\s*[-*]\s+\*\*([^*:]+):?\*\*:?\s*(.*)$/);
+    if (field) fields[field[1].trim().toLowerCase()] = field[2].trim();
+  }
+  return inside ? { fields, markdown: section.join('\n').trim() } : null;
+}
+export const glanceOf = markdown => readSummary(markdown, /^##\s+At a glance\s*$/i);
+// The pictures its Evidence line names: `[label](target) …`, six at most.
+export const evidenceLinks = value => [...String(value ?? '').matchAll(/\[([^\]]*)\]\(([^)]*)\)/g)]
+  .map(([, label, target]) => ({ label: label.trim(), target: target.trim() })).filter(link => link.target).slice(0, 6);
+
+// ---------- a question in the answer box ----------
+// An answer is recorded as the person's decision, so words that only ask something are offered to the AI first. The
+// guess is about how the text ends; wording that asks for work ("… 확인", "… 어떻게 했는지 기재") stays an answer.
+const asksKo = new RegExp(`(?:${[
+  '(?:뭐|뭔|뭡|뭘|무엇)(?:야|지요?|예요|에요|죠|냐|니|임|가요|데요?|니까|인가요?|인데요?|까요?)?',
+  '(?:인|는|은|던|한|된|건|운)가요?', '(?:됐|되|맞|있|없|했|였|었|았|겠|갔|왔|같)나', '나요', '[습입]니까', '어때요?', '왜(?:요|죠)?'].join('|')})$`);
+const asksEn = /^(?:what|why|how|who|where|which|when)(?:['’]s| (?:is|are|was|were|do|does|did|can|could|should|would|will|about))\b/i;
+const asksWord = /(?:뭐|뭘|무엇|무슨|왜|어떻|어떤|어디|언제|누가|누구|몇|어느)/;
+// 할까, 될까, 있을까: the syllable before 까 ends in ㄹ, unlike 아까 or 하니까.
+const asksKka = text => { const m = text.match(/([가-힣])까요?$/); return !!m && (m[1].charCodeAt(0) - 0xac00) % 28 === 8; };
+export function looksLikeQuestion(value) {
+  const text = String(value ?? '').replace(/\s+/g, ' ').replace(/[\s.!~…ㅠㅜㅋㅎ"'”’)]+$/u, '').trim();
+  if (/[?？]$/.test(text)) return true;
+  if (!text) return false;
+  if (asksKo.test(text) || asksKka(text) || asksEn.test(text)) return true;
+  if (/무슨 ?(?:말|뜻|소리|얘기|의미)/.test(text) && !/(?:기재|첨부|추가|작성|남겨|적어)/.test(text)) return true;
+  return asksWord.test(text) && /(?:거야|거지|거죠|거예요|건데|는데|냐)$/.test(text);
+}
+
 // ---------- board ----------
 // The board shows each sdlc phase as a column and who acts next as a lane. Open items that share one ticket
 // link are one card. An optional feed (untrusted, written by an outside tool) may move a card that waits on an
