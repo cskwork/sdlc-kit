@@ -17,6 +17,12 @@
 ## Bug proof
 <bug fixes only: before the fix at <base sha> → <failing line>; after → <passing line>; reported surface re-driven → <result>>
 
+## Reasoning review
+- Proves: <what checks prove>
+- Could miss: <gap or shared assumption>
+- Least sure: <weakest point>
+- Learned: <trap for next person | none>
+
 ## Shipping
 <!-- config.md stages: sdlc.sh ship records each -->
 - Ship to: <local | pr | deploy>

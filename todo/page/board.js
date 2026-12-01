@@ -37,6 +37,36 @@ function plain(text) {
     .replace(/(?:^|\s)--[\w-]+/g, ' ')
     .replace(/\s+/g, ' ').replace(/\s+([,.)])/g, '$1').trim();
 }
+// Strip markdown emphasis outside inline code spans without dropping technical tokens, for Dev details mode.
+function keepTechnical(text) {
+  return str(text)
+    .split(/(`[^`]*`)/g)
+    .map((part, i) => (i % 2 === 1 ? part : part.replace(/\[([^\]]+)\]\((?:[^)]+)\)/g, '$1').replace(/\*\*([^*\n]+)\*\*/g, '$1')))
+    .join('')
+    .replace(/\s+/g, ' ').trim();
+}
+// Split optional "## Developer details" / "## 개발자 상세" sections out of a work document for Plain mode.
+function splitDevSection(markdown) {
+  const out = [], dev = [];
+  let skipping = false, closingFence = null;
+  for (const line of str(markdown).split(/\r?\n/)) {
+    const fence = line.match(/^ {0,3}(`{3,}|~{3,})/);
+    if (closingFence || fence) {
+      (skipping ? dev : out).push(line);
+      if (!closingFence) closingFence = new RegExp('^ {0,3}' + fence[1][0] + '{' + fence[1].length + ',}\\s*$');
+      else if (closingFence.test(line)) closingFence = null;
+      continue;
+    }
+    if (/^##\s+(?:Developer details|개발자\s*상세)\s*$/i.test(line)) {
+      skipping = true;
+      continue;
+    }
+    if (skipping && /^#{1,2}\s/.test(line)) skipping = false;
+    (skipping ? dev : out).push(line);
+  }
+  const hasDevSection = dev.join('\n').replace(/<!--[\s\S]*?-->/g, '').trim().length > 0;
+  return { plainMarkdown: out.join('\n').trim(), hasDevSection };
+}
 function readSummary(markdown, heading) {
   const fields = {}, section = [];
   let inside = false, closingFence = null;
@@ -540,11 +570,29 @@ function documentOf(item) {
   return documents.get(key);
 }
 
+const detailModeKey = 'sdlc-todo.detailMode';
+let detailMode = 'plain';
+try { if (localStorage.getItem(detailModeKey) === 'dev') detailMode = 'dev'; } catch { /* private mode */ }
+function syncDetailModeButtons() {
+  $('panel-mode-plain').setAttribute('aria-pressed', String(detailMode === 'plain'));
+  $('panel-mode-dev').setAttribute('aria-pressed', String(detailMode === 'dev'));
+}
+function setDetailMode(mode) {
+  detailMode = mode === 'dev' ? 'dev' : 'plain';
+  try { localStorage.setItem(detailModeKey, detailMode); } catch { /* private mode */ }
+  syncDetailModeButtons();
+  panelSig = '';
+  renderPanel(Date.now());
+}
+$('panel-mode-plain').addEventListener('click', () => setDetailMode('plain'));
+$('panel-mode-dev').addEventListener('click', () => setDetailMode('dev'));
+
 function renderPanel(now) {
   const panel = $('panel');
   const card = cards.find(c => c.key === selectedKey);
   if (!selectedKey || currentView() !== 'board') { panel.hidden = true; panelSig = ''; panelTarget = panelCard = null; return; }
   panel.hidden = false;
+  syncDetailModeButtons();
   $('panel-gone').hidden = !!card;
   $('panel-content').hidden = !card;
   const queue = yourQueue(), at = card ? queue.findIndex(c => c.key === card.key) : -1;
@@ -555,7 +603,7 @@ function renderPanel(now) {
   // The command box keeps its own state (running, result), so it is drawn on every pass, not only on a new signature.
   page.renderRun($('panel-run'), item, 'X');
   const loading = !!doc?.pending && !!item.brief && Date.now() - doc.started < skeletonMs;
-  const sig = JSON.stringify([page.lang, !!page.own, card.key, card.members.map(m => [m.id, m.version, m.working?.what]), card.lane, card.entry, doc, loading, sending, showDetails]);
+  const sig = JSON.stringify([page.lang, !!page.own, card.key, card.members.map(m => [m.id, m.version, m.working?.what]), card.lane, card.entry, doc, loading, sending, showDetails, detailMode]);
   if (sig === panelSig) return;
   panelSig = sig;
   // The agent's suggested answer fills the reply field until the person edits it; a new suggestion replaces an unedited one.
@@ -582,17 +630,21 @@ function renderPanel(now) {
   if (sent) $('panel-sent').textContent = t('board.sentWhat', { text: lastReply(sent) || '…' });
   const label = { you: 'panel.ask', blocked: 'panel.problem', others: 'panel.waitingOn', agent: 'panel.state', done: 'panel.state' }[statusOf(item).actor];
   $('panel-ask-label').textContent = t(label);
+  const formatText = value => (detailMode === 'dev' ? keepTechnical(value) : plain(value));
   // An agent's own question is the ask: a work document's older "your call" does not replace it (a brief does).
   const asks = agentAsks(item);
-  const question = questionOf(card, item, status, asks && !item.brief ? {} : fields, now);
+  const question = questionOf(card, item, status, asks && !item.brief ? {} : fields, now, formatText);
   const ask = $('panel-question');
   ask.textContent = loading ? '' : question;
   ask.classList.toggle('skeleton', loading);
-  const pick = plain(str(fields['ai pick'])).replace(/^AI\s*(?:권장|pick)\s*[:：]\s*/i, '');
+  const pick = formatText(fields['ai pick']).replace(/^AI\s*(?:권장|pick)\s*[:：]\s*/i, '');
   $('panel-ai').hidden = !pick;
   $('panel-ai-text').textContent = pick;
+  const uncertain = formatText(fields['uncertain']);
+  $('panel-uncertain').hidden = !uncertain;
+  $('panel-uncertain-text').textContent = uncertain;
   for (const [id, name] of [['panel-background', 'background'], ['panel-changes', 'what changes'], ['panel-why', 'why']]) {
-    const value = plain(fields[name]);
+    const value = formatText(fields[name]);
     $(id).hidden = !value;
     $(id).replaceChildren(el('span', 'muted-label', t(`panel.${id.slice(6)}`)), document.createTextNode(value));
   }
@@ -619,13 +671,13 @@ function renderPanel(now) {
   renderDetails(card, item, doc);
 }
 // The brief's "your call" when it asks something; otherwise the item's own words for whoever acts next.
-function questionOf(card, item, status, fields, now) {
-  const yourCall = plain(fields['your call']);
+function questionOf(card, item, status, fields, now, format = plain) {
+  const yourCall = format(fields['your call']);
   if (yourCall && yourCall.toLowerCase() !== 'none') return yourCall;
-  if (status.actor === 'you') return plain(status.gate ? t(`next.${status.kind}`) : item.waiting || (item.exec ? t('run.ask') : '') || item.sdlc?.action || t(`next.${status.kind}`));
-  if (status.actor === 'blocked') return plain(item.error || item.sdlc?.action) || t('field.unknown');
-  if (status.actor === 'others') return plain(item.others || str(card.entry?.waitingText)) || statusLabel(t, item, now);
-  return [statusLabel(t, item, now), plain(str(card.entry?.waitingText))].filter(Boolean).join(' · ');
+  if (status.actor === 'you') return format(status.gate ? t(`next.${status.kind}`) : item.waiting || (item.exec ? t('run.ask') : '') || item.sdlc?.action || t(`next.${status.kind}`));
+  if (status.actor === 'blocked') return format(item.error || item.sdlc?.action) || t('field.unknown');
+  if (status.actor === 'others') return format(item.others || str(card.entry?.waitingText)) || statusLabel(t, item, now);
+  return [statusLabel(t, item, now), format(str(card.entry?.waitingText))].filter(Boolean).join(' · ');
 }
 // A command the person runs in a terminal (`run`), apart from one the board runs (`exec`).
 function renderTyped(item) {
@@ -721,7 +773,12 @@ function renderDetails(card, item, doc) {
   else if (doc.error) box.replaceChildren(el('p', 'field-error', t('artifact.failed', { message: doc.error })));
   else import('./markdown.js').then(({ renderMarkdown, addCopyButtons }) => {
     if (panelTarget?.id !== item.id) return;
-    box.innerHTML = renderMarkdown(doc.markdown);
+    const { plainMarkdown, hasDevSection } = splitDevSection(doc.markdown);
+    const shown = detailMode === 'plain' ? plainMarkdown : doc.markdown;
+    box.innerHTML = renderMarkdown(shown);
+    if (detailMode === 'plain' && hasDevSection) {
+      box.append(el('p', 'dev-hidden-note', t('panel.devHidden')));
+    }
     addCopyButtons(box, copyOptions);
   });
   const history = $('panel-history');

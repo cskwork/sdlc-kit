@@ -14,6 +14,10 @@
 |---|---|---|---|
 | <…> | <where it is written, with version | code | unknown> | <…> | <… | unchanged> |
 
+## Options considered
+- Chosen: <approach, why>
+- Rejected: <alternative — why not | none>
+
 ## Side effects
 - <another reader or writer, caller, existing record state or shared path> → <how it stays correct> (<scenario ID>)
 - Risk flags: migration no · data deletion no · public API no · security no · infra no
