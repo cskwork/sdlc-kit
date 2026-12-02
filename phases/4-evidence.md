@@ -48,7 +48,8 @@ record each stage with `sdlc.sh ship` (`next` names it). Then:
   (terms in `glossary.md`, `# Glossary` first), tagged `[verified: <path> @ <short sha>]`;
   list updated pages in Shipping's `Memory:`, or `none — <why>`;
 - add the saved scripts (`logs/scripts/`) worth keeping to the project's
-  `e2e` suite, or name them as a follow-up in Shipping;
+  `e2e` suite, or create a follow-up with `sdlc.sh new <slug> --from <parent>`.
+  Shipping's optional `Follow-ups:` lists comma-separated slugs or `none`;
 - `sdlc.sh close <slug> shipped "<one line>"` — refused if the shipped
   tree differs from the verified one, `Memory:` is missing, or the last stage
   is unrecorded (else `--at <stage>`).

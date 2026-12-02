@@ -791,7 +791,9 @@ test('S21: blocked legacy or unavailable projects stop before item two despite r
   const plain = join(root, 'plain');
   mkdirSync(plain);
   const legacy = join(dir, '.sdlc', 'work', 'legacy');
+  // A kit v0 unit: its own documents and no .state (an empty folder is a unit not started yet).
   mkdirSync(legacy);
+  writeFileSync(join(legacy, 'intent.md'), '# Intent\n');
   const cases = [
     { project: dir, slug: 'legacy', error: /legacy/i },
     { project: absent, slug: 'missing', error: /ENOENT|no such|not found|does not exist|missing|directory/i },
@@ -1324,6 +1326,8 @@ async function blockedItem(t) {
   const { root, file } = scratch(t);
   const dir = project(root);
   mkdirSync(join(dir, '.sdlc', 'work', 'legacy'));
+  // A kit v0 unit: its own documents and no .state (an empty folder is a unit not started yet).
+  writeFileSync(join(dir, '.sdlc', 'work', 'legacy', 'intent.md'), '# Intent\n');
   const item = await core.add(file, 'Blocked legacy', { project: dir, slug: 'legacy' });
   await core.add(file, 'Open second');
   await core.sync(file, { kit });

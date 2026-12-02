@@ -208,6 +208,8 @@ checkout에서 커밋을 확인하고, 커밋 객체가 없으면(브랜치 삭�
 거부하고 `next`는 고칠 차례를 에이전트에게 넘깁니다. 플래그가 모두 `no`인 plan에는 필요 없고, 이
 규칙 전에 승인된 plan은 승인이 유지됩니다. Undo가 플래그를 가리키면 Shipping의
 `Policy:` 줄에 그 플래그를 지우는 후속 작업을 적습니다.
+Shipping의 선택 항목인 `Follow-ups:`에는 후속 작업의 slug를 쉼표로 구분해 적거나
+`none`을 적습니다.
 
 ## 늘 지키는 규칙
 
@@ -233,6 +235,14 @@ Build는 [ponytail](https://github.com/DietrichGebert/ponytail) 방식(가장 �
 
 `sdlc.sh status --json`은 모든 기능의 단계, 상태, 점수, 경로와 `ageDays`(첫 이벤트와 폴더를 만든 때
 중 이른 쪽부터), `lastEventAt`, `stage`, `stages`를 보여 줍니다.
+작업 자료만 있는 폴더는 `intent` / `READY`로 표시하고 `not started` 안내를
+붙입니다. `sdlc.sh new <slug>`로 시작하면 그 폴더의 파일을 보존합니다.
+
+`sdlc.sh new <slug> --from <parent>`는 진행 중이거나 보관된 기능에 후속 작업을
+연결합니다. 후속 작업의 intent에 `Follows:`를 적고, 부모의 `Source:` 값이 있으면
+복사합니다. 상태는 텍스트와 JSON으로 관계를 보여 줍니다. JSON의 `parent`는
+slug 또는 null이고, `follow_ups`에는 보관된 후속 작업의 slug도 들어갑니다.
+
 `sdlc.sh stats [--json] [--since YYYY-MM-DD]`는 열린·보관된 기능의 `events.log`(상태가 바뀔 때마다
 UTC 시각, 명령, 바뀐 뒤 단계, 결과, 내용을 한 줄씩 덧붙이는 기록)를 모아 단계·상태별 수, 단계별
 소요 시간 중앙값과 p90, 채점 횟수, plan·build 복귀, BLOCKED 이유 상위, 주별 닫힘 수를 보여 줍니다.

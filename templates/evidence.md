@@ -31,4 +31,5 @@
 - Output: <the deciding output line, verbatim>
 - Allowed: <yes — "the human's words", when intent.md has none for this target>
 - Policy: <updated <where> | follow-up <what, owner>, an Undo flag's removal too | unchanged>
+- Follow-ups: <optional: comma-separated slugs | none>
 - Memory: <pages updated | none — why>
