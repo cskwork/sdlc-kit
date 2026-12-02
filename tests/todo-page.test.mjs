@@ -737,6 +737,28 @@ function boardPage(p, globals = {}) {
   return { context, nodes, docListeners, winListeners, opened, rootStyle, key };
 }
 const boardItems = (p, list) => { p.context.boardItems = list; vm.runInContext('items = boardItems', p.context); };
+
+test('strip: an app whose server is older than the kit folder asks to be reinstalled', () => {
+  const p = page();
+  const b = boardPage(p);
+  const strip = kit => {
+    vm.runInContext(`apply(${JSON.stringify({ items: [], file: '/tmp/todo.md', ...(kit === undefined ? {} : { kit }) })})`, p.context);
+    vm.runInContext('render()', b.context);
+    const box = b.nodes.get('feed-status');
+    // A hidden box keeps its last words, as for the feed; only what shows counts. The list's header says the same.
+    const list = p.nodes.get('kit-stale');
+    assert.equal(list.hidden ? '' : list.textContent, box.hidden ? '' : box.children.at(-1).textContent);
+    return box.hidden ? [true] : [false, box.children.map(node => node.textContent)];
+  };
+  assert.deepEqual(strip({ running: '3.12.1', disk: '3.12.1' }), [true]);
+  const words = p.context.todoPage.t('kit.stale', { running: '3.12.0', disk: '3.12.1' });
+  assert.deepEqual(strip({ running: '3.12.0', disk: '3.12.1' }), [false, [words]]);
+  assert.deepEqual(strip(undefined), [false, [words]], 'a snapshot without the field keeps the last one');
+  assert.deepEqual(strip({ running: '3.12.0', disk: '' }), [true], 'an unreadable kit folder says nothing');
+  assert.deepEqual(strip(null), [true], 'an older server sends nothing to compare');
+  const restart = p.context.todoPage.t('kit.staleServe', { running: '3.12.0', disk: '3.12.1' });
+  assert.deepEqual(strip({ running: '3.12.0', disk: '3.12.1', server: 'serve' }), [false, [restart]], '`serve` is restarted, not reinstalled');
+});
 const recentAt = () => {
   const d = new Date(Date.now() - 3600_000);
   const pad = n => String(n).padStart(2, '0');

@@ -29,6 +29,7 @@ function setLanguage(next) {
   const shown = ['error-text', 'approve-error', 'reply-error', 'live-text', 'artifact-title', 'approve-submit', 'approve-help'].map($);
   for (const node of [...shown, ...$('artifact').children]) if (node._message) node.textContent = say(node._message);
   detailVersion = '';
+  showKitStale();
 }
 
 // Token stays in page memory. Keep the terminal's fragment so a reload can read it again.
@@ -47,6 +48,19 @@ let token = '', appWindow = false;
 let items = [], file = '';
 // The board's optional feed (see web.mjs readFeed); untrusted text, shown with textContent only.
 let feed = null, feedError = '';
+// The kit version the server's code is from and the one in the kit folder now (see web.mjs payload).
+let kit = null;
+// A kit pulled to a new version while the app (its server) was not rebuilt: the pages are new, the server is not.
+// Written only when it changes: the line is a live region, and every snapshot would announce it again.
+function showKitStale() {
+  const words = kitStale(), node = $('kit-stale');
+  if (node.textContent !== words) node.textContent = words;
+  node.hidden = !words;
+}
+function kitStale() {
+  const running = typeof kit?.running === 'string' ? kit.running : '', disk = typeof kit?.disk === 'string' ? kit.disk : '';
+  return running && disk && running !== disk ? t(kit.server === 'serve' ? 'kit.staleServe' : 'kit.stale', { running, disk }) : '';
+}
 const listeners = []; // views that redraw after every snapshot (board.js)
 let seenSnapshot = false, changedAt = null;
 const drafts = new Map(); // item id -> {reply, words}
@@ -355,6 +369,8 @@ function apply(data) {
   items = Array.isArray(data.items) ? data.items : [];
   file = data.file || file;
   if ('feed' in data) { feed = data.feed && typeof data.feed === 'object' ? data.feed : null; feedError = data.feedError || ''; }
+  if ('kit' in data) kit = data.kit && typeof data.kit === 'object' ? data.kit : null;
+  showKitStale();
   // Pinned items (settings) stay on top, as in the app.
   const open = items.filter(i => !i.done).sort((a, b) => Number(!!b.pin) - Number(!!a.pin)), done = items.filter(i => i.done);
   queue = queueOf(items);
@@ -1377,7 +1393,7 @@ const busyChecks = [() => inFlight > 0 || adding || memoSaving.size > 0 || !!pen
   [...drafts.values()].some(draft => (draft.reply.trim() && draft.reply !== draft.seed) || draft.words.trim())];
 const busy = () => busyChecks.some(check => check());
 globalThis.todoPage = {
-  get items() { return items; }, get feed() { return feed; }, get feedError() { return feedError; },
+  get items() { return items; }, get feed() { return feed; }, get feedError() { return feedError; }, get kitStale() { return kitStale(); },
   get lang() { return lang; }, get t() { return t; }, get token() { return token; },
   api, raw, failure, tellUnsent, addWords, fillReply, apply, announce, showError, sourceOf, oneLine, say, seedDraft, renderRun, confirmRun, renderMemo, runCommandControl, busy, carry, askQuit, lostWords,
   get shell() { return shell; }, get own() { return own; },

@@ -290,6 +290,8 @@ export default {
     'feed.lanes': 'Working {busy}/{total}',
     'feed.next': 'Next run {time}',
     'feed.error': 'Could not read the automation status',
+    'kit.stale': 'Reinstall the app — app {running}, kit {disk}. Until then not every new feature and fix applies',
+    'kit.staleServe': 'Restart the to-do server — server {running}, kit {disk}. Until then not every new feature and fix applies',
     'feed.generated': 'Status written {time}',
     'panel.page': 'Your turn {n}/{total}',
     'panel.pageOther': 'Your turn: {total}',

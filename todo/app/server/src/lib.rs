@@ -26,6 +26,7 @@ use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 const LANGUAGES: [&str; 2] = ["en", "ko"];
+const RUNNING_KIT_VERSION: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../VERSION"));
 const KEEPALIVE: Duration = Duration::from_secs(15);
 /// Frames a stream may fall behind by before it is dropped; its page reconnects and gets the whole list.
 const BACKLOG: usize = 64;
@@ -56,6 +57,11 @@ pub struct Options {
 }
 
 fn setting(name: &str) -> Option<String> { js::env(name).filter(|v| !v.is_empty()) }
+fn disk_kit_version(kit: &Path) -> String {
+    std::fs::read(kit.join("VERSION"))
+        .map(|bytes| js::trim(&String::from_utf8_lossy(&bytes)).to_owned())
+        .unwrap_or_default()
+}
 /// The list and the session file, as core.todoPath and core.sessionPath name them.
 pub fn todo_path() -> String { setting("SDLC_TODO").unwrap_or_else(|| js::join(&js::home(), &[".sdlc", "todo.md"])) }
 pub fn session_path() -> PathBuf { setting("SDLC_TODO_SESSION").unwrap_or_else(|| js::join(&js::dirname(&todo_path()), &["todo-web.json"])).into() }
@@ -461,6 +467,12 @@ impl Server {
         out.push_str(",\"feed\":");
         out.push_str(&feed.json);
         if !feed.error.is_empty() { out.push_str(",\"feedError\":"); json::quote(feed.error, &mut out); }
+        out.push_str(",\"kit\":{\"running\":");
+        json::quote(js::trim(RUNNING_KIT_VERSION), &mut out);
+        out.push_str(",\"disk\":");
+        json::quote(&disk_kit_version(Path::new(&self.options.kit)), &mut out);
+        // Compiled into the app: a newer kit needs the app rebuilt, not just restarted.
+        out.push_str(",\"server\":\"app\"}");
         extra(&mut out);
         out.push('}');
         Ok(out)
@@ -879,6 +891,20 @@ mod tests {
         stream
     }
     fn status(mut stream: TcpStream) -> String { let mut text = String::new(); let _ = stream.read_to_string(&mut text); text.chars().skip(9).take(3).collect() }
+
+    #[test]
+    fn disk_kit_version_reads_the_current_file() {
+        let dir = std::env::temp_dir().join(format!("sdlc-todo-version-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let version = dir.join("VERSION");
+        std::fs::write(&version, "  3.12.1\r\n").unwrap();
+        assert_eq!(disk_kit_version(&dir), "3.12.1");
+        std::fs::write(&version, "\t3.12.2\n").unwrap();
+        assert_eq!(disk_kit_version(&dir), "3.12.2");
+        std::fs::remove_file(version).unwrap();
+        assert_eq!(disk_kit_version(&dir), "");
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn a_post_still_sending_its_body_writes_nothing_after_close() {

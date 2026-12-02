@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, renameSync, symlinkSync, realpathSync, statSync, existsSync, utimesSync } from 'node:fs';
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, renameSync, symlinkSync, realpathSync, statSync, existsSync, utimesSync } from 'node:fs';
 import { tmpdir, networkInterfaces } from 'node:os';
 import { dirname, join, resolve, relative as pathRelative } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { startWeb as startNodeWeb, liveSession, proofOf, runArgv, resolveCommand, commandSearchPath } from '../todo/web.mjs';
 import * as core from '../todo/core.mjs';
 import { rustServer, startRustWeb } from './rust-server.mjs';
@@ -42,13 +42,13 @@ const plan = `# Plan
 | S1 | operator | run real CLI | observable output | yes | O1 |
 `;
 
-async function web(t, options = {}) {
+async function web(t, options = {}, start = startWeb) {
   const root = mkdtempSync(join(tmpdir(), 'sdlc-todo-web-'));
   const file = join(root, 'todo.md');
   let opened;
   // A temp feed: no test reads or watches ~/.sdlc/todo-feed.json.
   // A fixed command PATH: no test starts the login shell to read its PATH.
-  const server = await startWeb({ file, kit, port: 0, open: false, onUrl(url) { opened = url; }, feed: join(root, 'feed.json'), searchPath: '/usr/bin:/bin', ...options });
+  const server = await start({ file, kit, port: 0, open: false, onUrl(url) { opened = url; }, feed: join(root, 'feed.json'), searchPath: '/usr/bin:/bin', ...options });
   t.after(async () => { await server.close(); rmSync(root, { recursive: true, force: true }); });
   const url = new URL(opened || server.url);
   const token = new URLSearchParams(url.hash.slice(1)).get('t');
@@ -243,6 +243,45 @@ function eventStream(ctx, t) {
     });
   };
 }
+
+test('kit version: items and stream keep the running version and read the current disk version', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'sdlc-todo-version-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const version = join(root, 'VERSION');
+  const running = readFileSync(join(kit, 'VERSION'), 'utf8').trim();
+  writeFileSync(version, `  ${running}\r\n`);
+  let start = startWeb;
+  if (!rustServer) {
+    const todo = join(kit, 'todo');
+    const app = join(todo, 'app');
+    cpSync(todo, join(root, 'todo'), { recursive: true, filter: source => source !== app });
+    const copy = await import(pathToFileURL(join(root, 'todo', 'web.mjs')).href);
+    start = copy.startWeb;
+  }
+  // Even a change before the server starts is later than the module load or the Rust build.
+  const server = rustServer ? 'app' : 'serve';
+  const initial = { running, disk: `${running}-test-initial`, server };
+  writeFileSync(version, `  ${initial.disk}\r\n`);
+  const ctx = await web(t, { kit: root }, start);
+  const getKit = async () => {
+    const response = await request(ctx, '/api/items');
+    assert.equal(response.status, 200, response.text);
+    return response.json.kit;
+  };
+  const waitFor = eventStream(ctx, t);
+  assert.deepEqual(await getKit(), initial);
+  assert.deepEqual((await waitFor(value => Array.isArray(value.items))).kit, initial);
+
+  const updated = { running, disk: `${running}-test-update`, server };
+  writeFileSync(version, `\t${updated.disk}\n`);
+  assert.deepEqual(await getKit(), updated);
+  // A normal feed change publishes another snapshot to the same stream.
+  writeFileSync(join(ctx.root, 'feed.json'), JSON.stringify({ source: 'kit version test' }));
+  assert.deepEqual((await waitFor(value => value.feed?.source === 'kit version test', 3000)).kit, updated);
+
+  rmSync(version);
+  assert.deepEqual(await getKit(), { running, disk: '', server });
+});
 
 test('working: SSE shows a marker at once and drops it when its heartbeat expires, with no further write', async t => {
   const ttl = process.env.SDLC_TODO_WORKING_TTL;
