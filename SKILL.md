@@ -23,7 +23,7 @@ governs phase order, gates and proof.
 
 - "Work the to-do" or a host loop → `todo/AGENT.md`; every slug, new or resumed, must have a to-do item.
 - A change or fix, and `.sdlc/` exists → `sdlc.sh new <slug>`, then phase 1.
-- A follow-up → `sdlc.sh new <slug> --from <parent>`, even after the parent closes.
+- A follow-up → `sdlc.sh new <slug> --from <parent>`.
 - No `.sdlc/` yet → `sdlc.sh init` (`--memory <folder>` keeps memory
   elsewhere); fill `.sdlc/config.md` from the repo
   (scripts, Makefile, CI) and run each command once; ask only what the repo
@@ -90,8 +90,6 @@ line `[verified: <path> @ <sha> | as-of: <date>]` or `[unconfirmed]`.
 
 A host can drive the loop: `sdlc.sh status --json` lists every feature, and
 `sdlc.sh next <slug>` exits 0 ready, 10 needs a human, 20 blocked, 30 done.
-Artifact-only folders show `intent` / `READY` with a `not started` action.
-`new` keeps their files. Status reports `parent` and `follow_ups` in JSON.
 An unattended run ships no further than the human's recorded words allow:
 a local commit unless they said more; config.md `stages:` ships by stage.
 On Windows run `sdlc.sh` through Git Bash
