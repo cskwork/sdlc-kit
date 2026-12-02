@@ -133,7 +133,14 @@ test('rust: the same requests give the same answers and leave the same files as 
       const side = sides[name], model = core.load(side.file);
       const body = make?.(model.items, item => core.itemVersion(item, model));
       const answer = await call(side.server.url, pathname, body);
-      out[name] = { status: answer.status, text: same(answer.text).replace(/"(since|beat)":"[^"]*"/g, '"$1":""') };
+      let text = same(answer.text).replace(/"(since|beat)":"[^"]*"/g, '"$1":""');
+      // The one intended difference: which server answered (the app is reinstalled for a newer kit, `serve` restarted).
+      const server = `,"server":"${name === 'rust' ? 'app' : 'serve'}"}`;
+      if (text.includes('"kit":{')) {
+        assert.ok(text.includes(server), `${name} names its server kind in kit`);
+        text = text.replace(server, ',"server":""}');
+      }
+      out[name] = { status: answer.status, text };
     }
     // A recorded fix whose program cannot start: Node throws for some codes after the write; here it is the launch's result.
     const thrown = make && out.node.status === 400 && JSON.parse(out.node.text).error.match(/^spawn (ENOEXEC|ENOTDIR)$/);

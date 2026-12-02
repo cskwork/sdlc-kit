@@ -400,6 +400,9 @@ body[data-view="list"] .counts { display: none; }
 }
 .alert { display: inline-block; padding: 0.05rem 0.6rem; border-radius: 999px; line-height: 1.6; font-size: 0.875rem; font-weight: 600; overflow-wrap: anywhere; }
 .feed-status .alert { white-space: nowrap; }
+/* A sentence, not a word: it wraps rather than pushing the strip wider. */
+.feed-status .alert.kit-stale { white-space: normal; }
+.kit-notice { margin: 0.5rem 0 0; padding: 0.4rem 0.75rem; border-radius: 8px; background: var(--warn-bg); color: var(--warn); font-size: 0.875rem; font-weight: 600; }
 .alert.bad { color: var(--bad); background: var(--bad-bg); }
 .alert.warn { color: var(--warn); background: var(--warn-bg); }
 .alert.info { color: var(--busy); background: var(--busy-bg); }
