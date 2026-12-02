@@ -413,6 +413,7 @@ export default {
     'ask.questions': 'Questions to ask',
     'ask.field': 'Your question',
     'ask.placeholder': 'Ask in your own words',
+    'ask.own': 'Ask in your own words',
     'ask.send': 'Ask',
     'ask.stop': 'Stop',
     'ask.clear': 'New conversation',
