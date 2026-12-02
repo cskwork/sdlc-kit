@@ -405,6 +405,7 @@ export default {
     'ask.questions': '고를 수 있는 질문',
     'ask.field': '질문',
     'ask.placeholder': '직접 물어보기',
+    'ask.own': '직접 물어보기',
     'ask.send': '물어보기',
     'ask.stop': '중지',
     'ask.clear': '새 대화',

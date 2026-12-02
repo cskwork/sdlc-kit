@@ -101,42 +101,6 @@
           <button type="button" id="panel-guard-send" class="secondary" data-i18n="guard.send">Send as an answer</button></div>
       </div>
       <p id="panel-error" class="field-error" role="alert" hidden></p>
-      <div id="panel-ask">
-        <section id="ask" class="ask-box" aria-labelledby="ask-toggle">
-          <button type="button" id="ask-toggle" class="ask-toggle" aria-expanded="false" aria-controls="ask-body" data-i18n="ask.title">Ask the AI</button>
-          <div id="ask-body" hidden>
-            <p id="ask-note" class="ask-note" hidden></p>
-            <details id="ask-how" class="ask-how" hidden>
-              <summary data-i18n="ask.how">How to set it up</summary>
-              <p data-i18n="ask.howText">Add this to todo-agent.json, next to your to-do file.</p>
-              <div id="ask-snippet" class="artifact"></div>
-            </details>
-            <button type="button" id="ask-retry" class="secondary" hidden data-i18n="ask.retry">Check again</button>
-            <div id="ask-on" hidden>
-              <div id="ask-engines" class="seg ask-engines" role="group" aria-label="Which AI answers" data-i18n-label="ask.engines" hidden></div>
-              <div id="ask-named" class="ask-named" role="group" aria-label="Questions to ask" data-i18n-label="ask.questions"></div>
-              <form id="ask-form" class="ask-form" novalidate>
-                <label for="ask-text" class="visually-hidden" data-i18n="ask.field">Your question</label>
-                <textarea id="ask-text" rows="1" maxlength="4000" enterkeyhint="send" placeholder="Ask in your own words" data-i18n-placeholder="ask.placeholder"></textarea>
-                <button type="submit" id="ask-send" class="secondary" data-i18n="ask.send">Ask</button>
-              </form>
-              <p id="ask-error" class="field-error" role="alert" hidden></p>
-            </div>
-            <div id="ask-again" class="ask-pair" hidden><p id="ask-again-text" class="ask-q"></p>
-              <button type="button" id="ask-again-send" class="secondary ask-move" data-i18n="ask.again">Ask this again</button>
-              <button type="button" id="ask-again-drop" class="quiet" data-i18n="ask.drop">Discard</button></div>
-            <div id="ask-pending" class="ask-pair" hidden>
-              <p id="ask-pending-q" class="ask-q"></p>
-              <div id="ask-partial" class="ask-a artifact"></div>
-              <div class="ask-wait"><p id="ask-steps" class="ask-meta"></p>
-                <button type="button" id="ask-stop" class="secondary" data-i18n="ask.stop">Stop</button></div>
-            </div>
-            <!-- Start and end are announced by script; the log itself stays quiet while an answer grows. -->
-            <div id="ask-log" role="log" aria-live="off" aria-label="Conversation about this card" data-i18n-label="ask.log"></div>
-            <button type="button" id="ask-clear" class="quiet ask-clear" hidden data-i18n="ask.clear">New conversation</button>
-          </div>
-        </section>
-      </div>
       <details id="panel-agent-next" class="agent-next" hidden>
         <summary data-i18n="panel.agentNext">What the agent does next</summary>
         <ul id="panel-agent-next-list"></ul>
@@ -159,6 +123,44 @@
         <section><h3 data-i18n="artifact.document">Work document</h3><div id="panel-doc" class="artifact"></div></section>
         <section><h3 data-i18n="history.title">History</h3><ol id="panel-history" class="history"></ol></section>
         <section id="panel-notes-box" hidden><h3 data-i18n="notes.title">Notes</h3><pre id="panel-notes" class="notes"></pre></section>
+      </div>
+      <!-- Under the card's own buttons and open unless the person closed it; More opens between them. -->
+      <div id="panel-ask">
+        <section id="ask" class="ask-box" aria-labelledby="ask-toggle">
+          <button type="button" id="ask-toggle" class="ask-toggle" aria-expanded="false" aria-controls="ask-body" data-i18n="ask.title">Ask the AI</button>
+          <div id="ask-body" hidden>
+            <p id="ask-note" class="ask-note" hidden></p>
+            <details id="ask-how" class="ask-how" hidden>
+              <summary data-i18n="ask.how">How to set it up</summary>
+              <p data-i18n="ask.howText">Add this to todo-agent.json, next to your to-do file.</p>
+              <div id="ask-snippet" class="artifact"></div>
+            </details>
+            <button type="button" id="ask-retry" class="secondary" hidden data-i18n="ask.retry">Check again</button>
+            <div id="ask-on" hidden>
+              <div id="ask-engines" class="seg ask-engines" role="group" aria-label="Which AI answers" data-i18n-label="ask.engines" hidden></div>
+              <div id="ask-named" class="ask-named" role="group" aria-label="Questions to ask" data-i18n-label="ask.questions"></div>
+              <button type="button" id="ask-own" class="secondary ask-own" aria-expanded="false" aria-controls="ask-form" data-i18n="ask.own">Ask in your own words</button>
+              <form id="ask-form" class="ask-form" novalidate hidden>
+                <label for="ask-text" class="visually-hidden" data-i18n="ask.field">Your question</label>
+                <textarea id="ask-text" rows="1" maxlength="4000" enterkeyhint="send" placeholder="Ask in your own words" data-i18n-placeholder="ask.placeholder"></textarea>
+                <button type="submit" id="ask-send" class="secondary" data-i18n="ask.send">Ask</button>
+              </form>
+              <p id="ask-error" class="field-error" role="alert" hidden></p>
+            </div>
+            <div id="ask-again" class="ask-pair" hidden><p id="ask-again-text" class="ask-q"></p>
+              <button type="button" id="ask-again-send" class="secondary ask-move" data-i18n="ask.again">Ask this again</button>
+              <button type="button" id="ask-again-drop" class="quiet" data-i18n="ask.drop">Discard</button></div>
+            <div id="ask-pending" class="ask-pair" hidden>
+              <p id="ask-pending-q" class="ask-q"></p>
+              <div id="ask-partial" class="ask-a artifact"></div>
+              <div class="ask-wait"><p id="ask-steps" class="ask-meta"></p>
+                <button type="button" id="ask-stop" class="secondary" data-i18n="ask.stop">Stop</button></div>
+            </div>
+            <!-- Start and end are announced by script; the log itself stays quiet while an answer grows. -->
+            <div id="ask-log" role="log" aria-live="off" aria-label="Conversation about this card" data-i18n-label="ask.log"></div>
+            <button type="button" id="ask-clear" class="quiet ask-clear" hidden data-i18n="ask.clear">New conversation</button>
+          </div>
+        </section>
       </div>
     </div>
   </aside>

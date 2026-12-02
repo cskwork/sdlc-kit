@@ -1857,7 +1857,7 @@ test('ask: the selected tab sets the detail for each question, and list details 
 
 test('ask: steps, text and the final message show; the field and the page stay the person\'s', async () => {
   const a = await askingBoard([askItem('aaaaaa', 'v1', '')]);
-  a.$('ask-toggle').click();
+  a.$('ask-own').click();
   await a.tick();
   typeIn(a.$('ask-text'), '무슨 일인가요');
   a.$('ask-form').requestSubmit();
@@ -1909,12 +1909,10 @@ test('ask: an error and a cut stream keep the question in the field; Stop aborts
   assert.equal(a.$('ask-error').hidden, true, 'stopping is not an error');
 });
 
-test('ask: a closed section reads nothing; an open one reads the card that is stopped on', async () => {
+test('ask: the section is open until closed and reads the card that is stopped on; a closed one reads nothing', async () => {
   const a = await askingBoard(['aaaaaa', 'bbbbbb', 'cccccc'].map(id => askItem(id, 'v1', '')));
   const reads = () => a.p.requests.filter(r => r.url.startsWith('/api/ask?')).map(r => r.url.slice(-6));
-  assert.deepEqual(reads(), []);
-  a.$('ask-toggle').click();
-  await a.tick();
+  assert.deepEqual([a.$('ask-body').hidden, a.$('ask-toggle').getAttribute('aria-expanded')], [false, 'true']);
   assert.deepEqual(reads(), ['aaaaaa']);
   for (const _ of 'bca') a.b.key('j');
   a.b.key('j');
@@ -1929,11 +1927,34 @@ test('ask: a closed section reads nothing; an open one reads the card that is st
   assert.deepEqual(reads().slice(2), ['cccccc']);
 });
 
+test('ask: the own-words field is folded until asked for; Q or words in it unfold it', async () => {
+  const a = await askingBoard([askItem('aaaaaa', 'v1', ''), askItem('bbbbbb', 'v1', '')]);
+  assert.deepEqual([a.$('ask-form').hidden, a.$('ask-own').hidden, a.$('ask-own').getAttribute('aria-expanded')], [true, false, 'false']);
+  a.$('ask-own').click();
+  assert.deepEqual([a.$('ask-form').hidden, a.$('ask-own').hidden], [false, true]);
+  assert.equal(a.b.context.document.activeElement, a.$('ask-text'));
+  a.b.key('j');
+  await a.tick();
+  assert.equal(a.$('ask-form').hidden, true, 'another card starts folded');
+  a.b.key('q');
+  assert.equal(a.$('ask-form').hidden, false, 'Q opens the field to type in');
+  assert.equal(a.b.context.document.activeElement, a.$('ask-text'));
+  // A ready question that fails comes back into the field, which unfolds; focus left on the folded button follows it.
+  const f = await askingBoard([askItem('aaaaaa', 'v1', '')]);
+  assert.equal(f.$('ask-form').hidden, true);
+  const [what] = f.$('ask-named').children;
+  what.click();
+  await f.tick();
+  f.$('ask-own').focus();
+  f.push('{"error":{"code":"login","detail":""}}\n');
+  await f.tick();
+  assert.deepEqual([f.$('ask-form').hidden, f.$('ask-own').hidden, f.$('ask-text').value], [false, true, what.textContent]);
+  assert.equal(f.b.context.document.activeElement, f.$('ask-text'));
+});
+
 test('ask: New conversation waits like an answer; undo restores it, otherwise it clears', async () => {
   const messages = [{ role: 'you', text: '질문' }, { role: 'ai', engine: 'codex', text: '답', read: [], where: '', seconds: 3 }];
   const a = await askingBoard([askItem('aaaaaa', 'v1', '')], { messages });
-  a.$('ask-toggle').click();
-  await a.tick();
   a.$('ask-clear').click();
   assert.equal(a.$('ask-log').children.length, 0);
   a.$('undo-button').click();

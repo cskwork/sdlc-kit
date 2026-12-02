@@ -484,8 +484,14 @@ body[data-view="list"] .counts { display: none; }
 /* Two lines of title before the ellipsis: a Korean title rarely says what it is in one narrow line. */
 .card-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .card-wait { overflow: hidden; color: var(--muted); font-size: 0.75rem; white-space: nowrap; text-overflow: ellipsis; }
-.card-meta { display: flex; align-items: center; gap: 0.5rem; min-height: 1.25rem; color: var(--muted); font-size: 0.75rem; }
-.card-chip { padding: 0 0.4rem; border-radius: 4px; background: var(--open-bg); color: var(--muted); font-weight: 600; white-space: nowrap; }
+/* A narrow card moves the age, "answer sent" and the dot to a second line together, so they stay inside it;
+   only a chip longer than the whole card is cut, with an ellipsis. */
+.card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.15rem 0.5rem; min-height: 1.25rem; color: var(--muted); font-size: 0.75rem; }
+.card-end { display: flex; flex: 1 0 auto; flex-wrap: wrap; align-items: center; gap: 0.15rem 0.5rem; }
+.card-chip {
+  max-width: 100%; overflow: hidden; padding: 0 0.4rem; border-radius: 4px; background: var(--open-bg); color: var(--muted); font-weight: 600;
+  white-space: nowrap; text-overflow: ellipsis;
+}
 .card-sent { color: var(--ok); font-weight: 600; white-space: nowrap; }
 .card-age { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .status-dot { flex-shrink: 0; width: 7px; height: 7px; margin-left: auto; border-radius: 50%; background: var(--ring); }
@@ -729,7 +735,7 @@ kbd {
 .run-confirm .actions { justify-content: flex-end; margin-top: 1.25rem; }
 
 /* ---------- asking the AI about a card (ask.js) ---------- */
-/* One quiet row until it is opened; a conversation without bubbles below it. */
+/* Open under the card's own buttons until the person closes it; the own-words field is folded; a conversation without bubbles below. */
 .ask-box { margin-top: 1.25rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .ask-toggle { display: flex; align-items: center; gap: 0.6rem; inline-size: 100%; padding: 0; color: var(--ink); font-weight: 600; text-align: start; }
 .ask-toggle::after {
@@ -749,7 +755,8 @@ kbd {
 .ask-engines { justify-self: start; }
 .ask-engines button { min-height: 44px; }
 .ask-named { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-.ask-named button, .ask-move { font-size: 1rem; white-space: normal; }
+.ask-named button, .ask-move, .ask-own { font-size: 1rem; white-space: normal; }
+.ask-own { justify-self: start; }
 .ask-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 0.5rem; }
 .ask-form textarea {
   field-sizing: content; min-block-size: 44px; max-block-size: 10rem; padding-block: 0.55rem; resize: none;
