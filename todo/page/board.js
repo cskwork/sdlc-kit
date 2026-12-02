@@ -206,7 +206,8 @@ function renderStrip() {
   if (working) parts.push(el('span', 'working-now', t('board.workingNow', { count: working })));
   counts.replaceChildren(...parts);
   const feed = record(page.feed), status = record(feed?.status), box = $('feed-status');
-  box.hidden = !feed && !page.feedError;
+  const oldApp = page.kitStale;
+  box.hidden = !feed && !page.feedError && !oldApp;
   if (!box.hidden) {
     const bits = [];
     if (feed) {
@@ -221,6 +222,7 @@ function renderStrip() {
       if (Number.isFinite(next)) bits.push(el('span', 'feed-bit', t('feed.next', { time: clock(next) })));
     } else box.dataset.state = 'off';
     if (page.feedError) bits.push(el('span', 'alert warn', t('feed.error')));
+    if (oldApp) bits.push(el('span', 'alert warn kit-stale', oldApp));
     box.replaceChildren(...bits);
   }
   const alerts = feedAlerts(feed);

@@ -283,6 +283,8 @@ export default {
     'feed.lanes': '동시 작업 {busy}/{total}',
     'feed.next': '다음 실행 {time}',
     'feed.error': '자동 작업 상태를 읽지 못했어요',
+    'kit.stale': '앱을 다시 설치해 주세요 — 앱 {running}, 키트 {disk}. 다시 설치해야 새 기능과 수정이 모두 적용돼요',
+    'kit.staleServe': '할 일 서버를 다시 시작해 주세요 — 서버 {running}, 키트 {disk}. 다시 시작해야 새 기능과 수정이 모두 적용돼요',
     'feed.generated': '상태 기록 {time}',
     'panel.page': '내 차례 {n}/{total}',
     'panel.pageOther': '내 차례 {total}건',
