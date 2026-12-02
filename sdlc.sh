@@ -6,13 +6,14 @@ err() { printf 'sdlc: %s\n' "$*" >&2; }
 die() { err "$1"; exit "${2:-1}"; }
 usage() {
   cat <<'USAGE'
-Usage: sdlc.sh init [--memory path] | new slug | status [slug] [--json]
+Usage: sdlc.sh init [--memory path] | new slug [--from parent] | status [slug] [--json]
        sdlc.sh next slug | check intent|plan|ship|shipping slug
        sdlc.sh approve intent|plan slug --human words|--agent review [--sha hex]
        sdlc.sh review slug pass|fail [--uncommitted] [--repos "path ..."] note
        sdlc.sh score slug | stats [--json] [--since YYYY-MM-DD]
        sdlc.sh ship slug stage sha [repo] --checked command --output line
        sdlc.sh close slug shipped [--at stage]|dropped reason | memory index | dream [--check|--done] | help | --version
+       Artifact-only work folders show as not started until initialized with new.
 USAGE
 }
 sha() {
@@ -243,7 +244,7 @@ qa_action() {
 derive() {
   STATE=READY; phase=intent; action=; exitcode=0
   if [ -n "$closed" ] || [ "$F" = "$STORE/archive/$slug" ]; then STATE=DONE; phase=done; action=$closed
-  elif [ ! -f "$F/.state" ]; then STATE=BLOCKED; phase=legacy; action="legacy v0 feature: finish it with kit v0.27.0, or sdlc.sh close $slug dropped"
+  elif [ ! -f "$F/.state" ]; then unstarted_status
   elif stopped; then STATE=NEEDS-HUMAN; phase=build; [ "$fails" -ge 3 ] || phase=evidence; action="stopped for the human: $stopreason; resume with approve plan --human"; read_plan; [ -z "$uproblems" ] || { STATE=READY; action="edit PLAN.md: $(joined "$uproblems"); stopped for the human: $stopreason; then approve plan --human $risks"; }
   else
     read_intent
@@ -464,12 +465,7 @@ find_store; case "$command" in approve|review|score|close|ship) LOCKING=1;; esac
 case "$command" in
   memory|dream) store_command "$command" "$@";;
   stats|ship) "${command}_command" "$@";;
-  new)
-    [ "$#" -eq 1 ] || die 'new <slug>' 2; slug=$1; valid_slug "$slug"
-    [ ! -e "$STORE/work/$slug" ] && [ ! -e "$STORE/archive/$slug" ] || die "feature already exists: $slug"
-    F=$STORE/work/$slug; mkdir -p "$F/refs" "$F/logs"
-    awk -v slug="$slug" -v today="$(date +%Y-%m-%d)" '{gsub(/<slug>/,slug);if($0~/^- Date:/)$0="- Date: " today;print}' "$KIT/templates/intent.md" > "$F/intent.md"
-    load_state; save_state; log_event new created; printf 'Created %s. Fill intent.md until How sure we are reaches 90%%, then approve intent.\n' "$slug";;
+  new) new_feature "$@";;
   status)
     selected=; asjson=0
     for arg in "$@"; do case "$arg" in --json) [ "$asjson" -eq 0 ] || die 'duplicate --json' 2; asjson=1;; *) [ -z "$selected" ] || die 'status [slug] [--json]' 2; selected=$arg; valid_slug "$selected";; esac; done
@@ -478,13 +474,13 @@ case "$command" in
     paths=(); if [ -n "$selected" ]; then feature "$selected"; paths[0]=$F; else for path in "$STORE"/work/*; do
       [ -d "$path" ] || continue; if is_slug "$(basename "$path")"; then paths[${#paths[@]}]=$path; else err "skipped $(basename "$path"): not a valid slug"; fi
     done; fi
-    sep=; [ "$asjson" -eq 0 ] || NOW=$(date +%s)
+    links=$(follow_links); sep=; [ "$asjson" -eq 0 ] || NOW=$(date +%s)
     for path in "${paths[@]}"; do
       feature "$(basename "$path")"; derive
-      if [ "$asjson" -eq 0 ]; then stage_now; printf '%s %s %s%s %s score=%s\n' "$slug" "$phase" "$STATE" "$stagenote" "$action" "${score:--}"
+      if [ "$asjson" -eq 0 ]; then stage_now; printf '%s %s %s%s %s score=%s' "$slug" "$phase" "$STATE" "$stagenote" "$action" "${score:--}"; status_links; printf '\n'
       else
         printf '%s{"slug":' "$sep"; json "$slug"; printf ',"phase":'; json "$phase"; printf ',"state":'; json "$STATE"; printf ',"action":'; json "$action"; printf ',"score":'; json "$score"; printf ',"route":'; json "$dest"
-        printf ',"returns_plan":%s,"returns_build":%s,"review_fails":%s' "$rp" "$rb" "$fails"; status_extra; printf '}'; sep=,
+        printf ',"returns_plan":%s,"returns_build":%s,"review_fails":%s' "$rp" "$rb" "$fails"; status_extra; status_links; printf '}'; sep=,
       fi
     done
     [ "$asjson" -eq 0 ] || printf ']}\n';;

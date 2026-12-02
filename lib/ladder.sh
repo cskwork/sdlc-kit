@@ -51,9 +51,9 @@ born() {
 status_extra() {
   local first= last= start= fcmd= bind=$rid:$entry age=null sep= name ssha sts sbind sid smatch srepo extra current
   if [ -f "$F/events.log" ]; then
-    IFS=$'\t' read -r first last start fcmd < <(awk -F'\t' "$EPOCH"'NR==1{f=$1;c=$2} {l=$1} END{if(NR)printf "%s\t%s\t%s\t%s\n", f, l, epoch(f), c}' "$F/events.log") || : # an empty log prints nothing
+    IFS=$'\t' read -r first last start fcmd < <(awk -F'\t' "$EPOCH"'NR==1{f=$1;c=$2;if(c=="new"&&$5~/^adopted(;|$)/)c="adopted"} {l=$1} END{if(NR)printf "%s\t%s\t%s\t%s\n", f, l, epoch(f), c}' "$F/events.log") || : # an empty log prints nothing
   fi
-  # Only a slug whose log does not start with new can be older than its first event.
+  # Only an adopted folder or one whose log starts mid-flight can be older than its first event.
   if [ "$fcmd" != new ]; then born "$F"; if [ -n "$btime" ] && { [ -z "$start" ] || [ "$btime" -lt "$start" ]; }; then start=$btime; fi; fi
   [ -z "$start" ] || age=$(( (${NOW:-$(date +%s)} - start) / 86400 ))
   # An ISO time needs no escaping.

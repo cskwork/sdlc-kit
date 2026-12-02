@@ -1,5 +1,5 @@
-# Store upkeep for sdlc.sh, sourced by it (not run alone): the .state lock, the memory index, the
-# close-time memory decision and log pruning, and the dream brief. Uses sdlc.sh's helpers and globals.
+# Store operations for sdlc.sh, sourced by it (not run alone): feature creation and links, the .state lock,
+# the memory index, the close-time memory decision and log pruning, and the dream brief.
 # A command that writes .state holds $F/.state.lock from load to save, so two runs on one slug cannot both
 # read the old state and the later write drop the earlier one. The lock is a file the shell creates with
 # noclobber (set -C: open with O_EXCL), holding a token unique to its holder ("<pid>.<random>"). Not mkdir:
@@ -59,6 +59,135 @@ lock_state() {
   done
   trap 'release_lock "$LOCK"' EXIT
 }
+
+# Recognize v0 feature documents and protect newer plans whose state was lost.
+has_unit_files() {
+  local file
+  for file in .state intent.md plan.md PLAN.md spec.md progress.md evidence.md summary.md \
+              map.md origin.md deviations.md harvest.md delivery.md qa-guide.md verify.md \
+              baseline.txt approvals scratch CLOSED checkpoint.md verify-receipt.md; do
+    if [ -e "$1/$file" ] || [ -L "$1/$file" ]; then return 0; fi
+  done
+  return 1
+}
+unstarted_status() {
+  if has_unit_files "$F"; then
+    STATE=BLOCKED; phase=legacy
+    action="legacy v0 feature: finish it with kit v0.27.0, or sdlc.sh close $slug dropped"
+  else
+    action="not started: sdlc.sh new $slug"
+  fi
+}
+check_new_slot() {
+  if [ -e "$STORE/archive/$slug" ] || [ -L "$STORE/archive/$slug" ] ||
+     [ -L "$F" ] || { [ -e "$F" ] && [ ! -d "$F" ]; } || has_unit_files "$F"; then
+    die "feature already exists: $slug"
+  fi
+}
+finish_new() {
+  if [ -n "$new_tmp" ]; then rm -f "$new_tmp/intent.md" || :; rmdir "$new_tmp" || :; fi
+  if [ -n "$new_intent" ] && [ ! -f "$F/.state" ]; then rm -f "$F/intent.md" || :; fi
+  release_lock "$LOCK"
+  if [ -n "$new_dir" ] && [ -d "$STORE/archive/$slug" ]; then rmdir "$F" 2>/dev/null || :; fi
+}
+# Metadata is above the first section heading and outside comments and examples.
+INTENT_METADATA='
+  FNR==1 {comment=fenced=body=found=0}
+  body || found {next}
+  {if(uncomment())next}
+  /^[ \t]*(```|~~~)/ {fenced=!fenced; next}
+  fenced {next}
+  /^##[ \t]/ {body=1; next}
+'
+new_feature() {
+  local name from= source= detail=
+  { [ "$#" -eq 1 ] || { [ "$#" -eq 3 ] && [ "$2" = --from ]; }; } || die 'new <slug> [--from <parent>]' 2
+  name=$1; valid_slug "$name"
+  slug=$name; F=$STORE/work/$slug; check_new_slot
+  if [ "$#" -eq 3 ]; then
+    from=$3; feature "$from"
+    [ "$name" != "$from" ] || die "feature cannot follow itself: $name"
+    if [ -f "$F/intent.md" ]; then
+      source=$(awk "$UNCOMMENT$INTENT_METADATA"'/^- Source:[ \t]*[^ \t]/{print;exit}' "$F/intent.md")
+    fi
+  fi
+  slug=$name; F=$STORE/work/$slug
+  new_dir=
+  if [ -d "$F" ]; then
+    detail=adopted
+  else
+    mkdir -p "$STORE/work"
+    if mkdir "$F" 2>/dev/null; then new_dir=1
+    elif [ -d "$F" ]; then detail=adopted
+    else die "cannot create feature folder: $F"; fi
+  fi
+  lock_state
+  new_tmp=; new_intent=; trap finish_new EXIT
+  check_new_slot; mkdir -p "$F/refs" "$F/logs"
+  new_tmp=$(mktemp -d "$F/.new.XXXXXX")
+  SDLC_PARENT_SOURCE=$source awk -v slug="$slug" -v today="$(date +%Y-%m-%d)" -v from="$from" '
+    {gsub(/<slug>/,slug)}
+    /^- Date:/{print "- Date: " today; next}
+    /^- Source:/ && from!="" {
+      print (ENVIRON["SDLC_PARENT_SOURCE"]!="" ? ENVIRON["SDLC_PARENT_SOURCE"] : $0)
+      print "- Follows: " from
+      next
+    }
+    {print}
+  ' "$KIT/templates/intent.md" > "$new_tmp/intent.md"
+  mv "$new_tmp/intent.md" "$F/intent.md"; new_intent=1
+  load_state; save_state
+  [ -z "$from" ] || detail="${detail}${detail:+; }Follows: $from"
+  log_event new created "$detail"
+  printf 'Created %s. Fill intent.md until How sure we are reaches 90%%, then approve intent.\n' "$slug"
+}
+
+# One grep per status call, including archived children. Check the metadata
+# only in the matching files, so prose and examples cannot create links.
+follow_links() (
+  cd "$STORE" || exit
+  local file child
+  local files=() matches=()
+  for file in work/*/intent.md archive/*/intent.md; do
+    [ -f "$file" ] || continue
+    child=${file#*/}; child=${child%/intent.md}
+    is_slug "$child" || continue
+    [ "${file%%/*}" = work ] || [ ! -d "work/$child" ] || continue
+    files[${#files[@]}]=$file
+  done
+  [ "${#files[@]}" -gt 0 ] || exit 0
+  while IFS= read -r file; do
+    # A close can move a matching intent to archive between the two reads.
+    [ -f "$file" ] || file=archive/${file#*/}
+    [ ! -f "$file" ] || matches[${#matches[@]}]=$file
+  done < <(grep -l 'Follows:' "${files[@]}" 2>/dev/null) # a close may move a file between the glob and the read
+  [ "${#matches[@]}" -gt 0 ] || exit 0
+  LC_ALL=C awk "$UNCOMMENT$INTENT_METADATA"'
+    /^(- )?Follows: [a-z0-9][a-z0-9._-]*[ \t]*$/ {
+      split(FILENAME, path, "/"); child=path[2]
+      sub(/^(- )?Follows: /,""); sub(/[ \t]+$/,"")
+      if (length($0)<=80 && $0!=child) {print child ":" $0; found=1}
+    }
+  ' "${matches[@]}" || :
+)
+status_links() {
+  local link child parent= follow_ups= sep=
+  for link in $links; do
+    child=${link%:*}
+    if [ "$child" = "$slug" ]; then parent=${link#*:}; fi
+    if [ "${link#*:}" = "$slug" ]; then follow_ups="${follow_ups}${follow_ups:+ }$child"; fi
+  done
+  if [ "$asjson" -eq 0 ]; then
+    [ -z "$parent" ] || printf ' · follows=%s' "$parent"
+    [ -z "$follow_ups" ] || printf ' · follow-ups=%s' "${follow_ups// /,}"
+  else
+    if [ -n "$parent" ]; then printf ',"parent":"%s"' "$parent"; else printf ',"parent":null'; fi
+    printf ',"follow_ups":['
+    for child in $follow_ups; do printf '%s"%s"' "$sep" "$child"; sep=,; done
+    printf ']'
+  fi
+}
+
 # A number from config.md key $1, else $2.
 setting() { local v; v=$(value "$STORE/config.md" "$1"); case "$v" in ''|*[!0-9]*) printf '%s' "$2";; *) printf '%s' "$v";; esac; }
 memdir() { case "$memory" in /*|[A-Za-z]:*) MEM=$memory;; *) MEM=$ROOT/$memory;; esac; }

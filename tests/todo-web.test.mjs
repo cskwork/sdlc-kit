@@ -877,6 +877,8 @@ printf '%s\\n' '{"features":[{"slug":"probe","phase":"plan","state":"READY"}]}'
 test('web fix records the request on a block and reports whether an agent started', async t => {
   const ctx = await web(t), dir = project(ctx.root);
   mkdirSync(join(dir, '.sdlc', 'work', 'legacy'));
+  // A kit v0 unit: its own documents and no .state (an empty folder is a unit not started yet).
+  writeFileSync(join(dir, '.sdlc', 'work', 'legacy', 'intent.md'), '# Intent\n');
   const blocked = await core.add(ctx.file, 'Blocked legacy', { project: dir, slug: 'legacy' });
   const open = await core.add(ctx.file, 'Workable');
   const refused = await post(ctx, '/api/item', { id: open.id, op: 'fix' });

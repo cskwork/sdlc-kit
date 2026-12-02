@@ -23,6 +23,7 @@ governs phase order, gates and proof.
 
 - "Work the to-do" or a host loop → `todo/AGENT.md`; every slug, new or resumed, must have a to-do item.
 - A change or fix, and `.sdlc/` exists → `sdlc.sh new <slug>`, then phase 1.
+- A follow-up → `sdlc.sh new <slug> --from <parent>`.
 - No `.sdlc/` yet → `sdlc.sh init` (`--memory <folder>` keeps memory
   elsewhere); fill `.sdlc/config.md` from the repo
   (scripts, Makefile, CI) and run each command once; ask only what the repo

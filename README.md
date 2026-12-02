@@ -277,6 +277,8 @@ a plan with every flag `no` needs none, and a plan approved before this rule
 stays approved.
 When Undo names a flag, Shipping's `Policy:` line carries its removal
 follow-up.
+Shipping's optional `Follow-ups:` line lists comma-separated unit slugs or
+`none`.
 
 ## Rules that never relax
 
@@ -305,7 +307,16 @@ other skill is needed.
 
 `sdlc.sh status --json` lists every feature with its phase, state, score and
 route, plus `ageDays` (since the earlier of its first event and the folder's creation),
-`lastEventAt`, `stage` and `stages`. `sdlc.sh next <slug>` exits `0` ready, `10` needs a human, `20`
+`lastEventAt`, `stage` and `stages`. An artifact-only work folder shows
+`intent` / `READY` with a `not started` action. `sdlc.sh new <slug>` starts
+the feature in that folder and keeps its files.
+
+`sdlc.sh new <slug> --from <parent>` creates a follow-up to a feature in work
+or archive. Its intent records `Follows:` and the parent's `Source:` when
+present. Status shows the links in text and in JSON as `parent` (slug or
+null) and `follow_ups` (array of slugs), including archived follow-ups.
+
+`sdlc.sh next <slug>` exits `0` ready, `10` needs a human, `20`
 blocked, `30` done. The scripts record and report; they never run a model. An
 unattended run ships no further than your recorded words allow — a local
 commit unless you said more. Windows: run `sdlc.sh` in Git Bash or WSL.

@@ -43,12 +43,19 @@ flowchart TB
   T["todo/ (optional)"] -->|status slug --json| SH
 ```
 
-One feature lives in `.sdlc/work/<slug>/`. The agent writes the artifacts;
-`sdlc.sh` only reads them, validates their structure, and records events in
-`.state`:
+One feature lives in `.sdlc/work/<slug>/`. `sdlc.sh` initializes the folder,
+validates the artifacts the agent writes, and records changes in `.state`
+and `events.log`.
 
-1. **Intent.** `sdlc.sh new <slug>` copies `templates/intent.md`. The parser
-   scores the "How sure we are" table (six areas, `clear` = 2, `assumed` = 1)
+1. **Intent.** `sdlc.sh new <slug>` copies `templates/intent.md` and keeps
+   existing artifacts in a work folder without kit files. `status` reports
+   such a folder as `intent` / `READY` with a `not started` action. Folders
+   with legacy feature documents but no state still show `legacy` / `BLOCKED`.
+   `sdlc.sh new <slug> --from <parent>` records `Follows:` and copies the
+   parent's `Source:` when present. The parent can be in work or archive.
+   Status scans intents in both locations for links. JSON exposes `parent`
+   (slug or null) and `follow_ups` (array of slugs).
+   The parser scores the "How sure we are" table (six areas, `clear` = 2, `assumed` = 1)
    and refuses approval below 90% or while "Questions for you" are open.
    `approve intent` stores `sha256(intent.md)`, who approved (`human` or
    `agent`), a sequence number, a timestamp and the note.
@@ -72,6 +79,7 @@ One feature lives in `.sdlc/work/<slug>/`. The agent writes the artifacts;
    route on the current evidence, refuses a `Shipped:` tree that differs from
    the verified `Commit:`, and for `pr`/`deploy` requires `Authorized: yes` and
    a commit present on a remote, and needs a `Memory:` decision in evidence.md.
+   The optional `Follow-ups:` line in Shipping records linked unit slugs.
    With config.md `stages:`, `ship <slug> <stage> <sha> [repo]` runs the same
    delivery checks per stage, refuses unknown, repeated and out-of-order stages,
    and records a `stage:` line in `.state` keyed by the shipped repository's git

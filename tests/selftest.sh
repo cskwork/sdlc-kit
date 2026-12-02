@@ -1428,6 +1428,7 @@ regression_events() {
     ok 'events: ageDays runs from the folder when it is older than the first event'
   else printf 'skip: this file system cannot move a folder creation time back\n'; fi
   mkdir -p .sdlc/work/old-legacy
+  printf '# Intent\n' > .sdlc/work/old-legacy/intent.md
   expect 0 status old-legacy --json
   printf '%s\n' "$OUTPUT" | python3 -c 'import json,sys; f=json.load(sys.stdin)["features"][0]; assert f["lastEventAt"] is None and f["stages"]==[] and (f["ageDays"] is None or f["ageDays"]==0), f' || fail "legacy status JSON: $OUTPUT"
   ok 'events: a legacy folder has no last event and its age from the folder'
@@ -1438,6 +1439,7 @@ regression_stats() {
   ready blocked-one 1; evidence S1:BLOCKED:; route human
   ready returned-one 2; evidence S2:FAIL:code; route build
   mkdir -p .sdlc/work/old-legacy
+  printf '# Intent\n' > .sdlc/work/old-legacy/intent.md
   # In flight when logging began: its log does not start with new, so it has no phase timings.
   ready partial-one 1; sed -i.bak 1d "$F/events.log"; rm -f "$F/events.log.bak"
   expect 0 stats
@@ -1746,6 +1748,72 @@ regression_artifacts() {
   case "$OUTPUT" in *'ignoring untracked'*) fail "warned without artifacts: $OUTPUT";; esac
   ok 'artifacts: without the key an untracked build output is dirty, as before'
 }
+regression_units() {
+  repo regression-units
+  expect 0 new first
+  mkdir -p .sdlc/work/factory-unit/jira/draft
+  printf 'keep this draft\n' > .sdlc/work/factory-unit/jira/draft/comment.md
+  expect 0 status factory-unit; contains 'factory-unit intent READY not started: sdlc.sh new factory-unit'
+  expect 0 status --json factory-unit
+  printf '%s\n' "$OUTPUT" | python3 -c '
+import json, sys
+f, = json.load(sys.stdin)["features"]
+assert (f["phase"], f["state"], f["action"]) == ("intent", "READY", "not started: sdlc.sh new factory-unit"), f
+assert f["parent"] is None and f["follow_ups"] == [], f
+  ' || fail "artifact-only status JSON: $OUTPUT"
+  expect 0 new factory-unit
+  for file in .state intent.md events.log; do assert_file ".sdlc/work/factory-unit/$file"; done
+  [ -d .sdlc/work/factory-unit/refs ] && [ -d .sdlc/work/factory-unit/logs ] || fail 'adopted unit missing kit directories'
+  [ "$(cat .sdlc/work/factory-unit/jira/draft/comment.md)" = 'keep this draft' ] || fail 'adoption changed the draft'
+  expect 0 status factory-unit; contains 'O1 line (done when)'; case "$OUTPUT" in *'not started'*) fail 'adopted unit still shows not started';; esac
+  ok 'new adopts an artifact-only folder without replacing files; text and JSON show it as not started before adoption'
+  for file in intent.md plan.md PLAN.md spec.md progress.md evidence.md summary.md \
+              map.md origin.md deviations.md harvest.md delivery.md qa-guide.md verify.md \
+              baseline.txt approvals scratch CLOSED checkpoint.md verify-receipt.md; do
+    mkdir -p .sdlc/work/legacy-doc
+    printf 'legacy contents\n' > ".sdlc/work/legacy-doc/$file"
+    expect 0 status legacy-doc; contains 'legacy-doc legacy BLOCKED legacy v0 feature'
+    expect 1 new legacy-doc; contains 'feature already exists: legacy-doc'
+    [ "$(cat ".sdlc/work/legacy-doc/$file")" = 'legacy contents' ] || fail 'new overwrote a legacy document'
+    rm ".sdlc/work/legacy-doc/$file"
+  done
+  rmdir .sdlc/work/legacy-doc
+  ok 'each legacy document still blocks new and status reports legacy'
+  expect 2 new follow-up --from absent-parent; contains 'feature not found: absent-parent'
+  [ ! -e .sdlc/work/follow-up ] || fail 'new with a missing parent created a folder'
+  expect 2 new follow-up --from
+  expect 1 new first --from absent-parent; contains 'feature already exists: first'
+  replace '/^- Source:/ {$0="- Source: [request](https://example.invalid/request#details)"} {print}' .sdlc/work/first/intent.md
+  mkdir -p .sdlc/work/follow-up/jira-ack-draft
+  expect 0 new follow-up --from first
+  [ -d .sdlc/work/follow-up/jira-ack-draft ] || fail 'follow-up adoption removed the draft directory'
+  grep -Fxq -- '- Follows: first' .sdlc/work/follow-up/intent.md || fail 'follow-up intent is missing parent'
+  grep -Fxq -- '- Source: [request](https://example.invalid/request#details)' .sdlc/work/follow-up/intent.md || fail 'follow-up intent is missing the parent Source'
+  grep -q $'\tnew\tintent\tcreated\tadopted; Follows: first$' .sdlc/work/follow-up/events.log || fail 'new event is missing the parent'
+  replace 'NR==2 {print "<!--\n- Follows: in-comment\n-->\n```md\n- Follows: in-fence\n```"} {print}' .sdlc/work/follow-up/intent.md
+  expect 0 status follow-up; contains 'follows=first'
+  expect 0 status first; contains 'follow-ups=follow-up'
+  expect 0 status --json
+  printf '%s\n' "$OUTPUT" | python3 -c '
+import json, sys
+f = {row["slug"]: row for row in json.load(sys.stdin)["features"]}
+assert f["first"]["parent"] is None and f["first"]["follow_ups"] == ["follow-up"], f
+assert f["follow-up"]["parent"] == "first" and f["follow-up"]["follow_ups"] == [], f
+  ' || fail "follow-up links in status JSON: $OUTPUT"
+  expect 0 close follow-up dropped 'follow-up recorded'
+  expect 1 new follow-up; contains 'feature already exists: follow-up'
+  replace '/^- Source:/ {$0="- Source: <https://example.invalid/follow-up>"} {print}' .sdlc/archive/follow-up/intent.md
+  expect 0 new next-follow-up --from follow-up
+  grep -Fxq -- '- Source: <https://example.invalid/follow-up>' .sdlc/work/next-follow-up/intent.md || fail 'follow-up intent is missing the archived parent Source'
+  expect 0 status first; contains 'follow-ups=follow-up'
+  expect 0 status follow-up --json
+  printf '%s\n' "$OUTPUT" | python3 -c '
+import json, sys
+f, = json.load(sys.stdin)["features"]
+assert f["state"] == "DONE" and f["parent"] == "first" and f["follow_ups"] == ["next-follow-up"], f
+  ' || fail "archived follow-up links in status JSON: $OUTPUT"
+  ok 'new --from rejects a missing parent, copies Source, logs the link, and reports links across work and archive'
+}
 run_regressions() {
   case "$1" in
     stop) regression_stop;; scenarios) regression_scenarios;; delivery) regression_delivery;; review) regression_review;; other) regression_other;;
@@ -1754,7 +1822,8 @@ run_regressions() {
     nested) regression_nested;; interrupt) regression_interrupt;; scoped) regression_scoped;; fingerprint) regression_fingerprint;; optin) regression_optin;;
     reposflag) regression_reposflag;; carry) regression_carry;; target) regression_target;; clarity) regression_clarity;; labels) regression_labels;; sha) regression_sha;; ship) regression_ship;; memory) regression_memory;;
     events) regression_events;; stats) regression_stats;; stages) regression_stages;; stagerepos) regression_stagerepos;; contains) regression_contains;; rootcommit) regression_rootcommit;; undo) regression_undo;; artifacts) regression_artifacts;;
-    all) regression_stop; regression_scenarios; regression_delivery; regression_review; regression_other; regression_init; regression_ultra
+    units) regression_units;;
+    all) regression_units; regression_stop; regression_scenarios; regression_delivery; regression_review; regression_other; regression_init; regression_ultra
       for round2 in a b c d e; do regression_round2 "$round2"; done; regression_round3
       regression_repos; regression_cells; regression_paths; regression_uncommitted; regression_nested; regression_interrupt; regression_scoped; regression_fingerprint; regression_optin
       regression_reposflag; regression_carry; regression_target; regression_clarity; regression_labels; regression_sha; regression_ship; regression_memory
@@ -1869,7 +1938,7 @@ assert_file "$F/intent.md"
 case "$(cat "$F/intent.md")" in *'<slug>'*) fail 'unreplaced slug';; esac
 expect 0 next first; contains 'O1 line (done when); Ship to (under Shipping) must be'
 [ "$(awk '/Date:/ {print $3}' "$F/intent.md")" = "$(date +%Y-%m-%d)" ] || fail 'new date'
-expect 1 new first
+expect 1 new first; contains 'feature already exists: first'
 for bad in '../escape' 'Bad' '-bad' 'bad space' ''; do expect 2 new "$bad"; done
 long=$(printf '%081d' 0); expect 2 new "$long"
 expect 0 next first; contains 'READY intent'
@@ -1941,11 +2010,12 @@ expect 1 review first fail fourth
 expect 1 review first pass bypass
 ok 'risk approval, upstream invalidation, review precondition and three-FAIL cap'
 mkdir -p .sdlc/work/legacy
+printf '# Intent\n' > .sdlc/work/legacy/intent.md
 expect 20 next legacy; contains 'legacy v0'
 expect 1 close legacy shipped 'cannot ship'
 expect 0 close legacy dropped 'retire old records'
 expect 30 next legacy; contains 'DONE'
-expect 1 new legacy
+expect 1 new legacy; contains 'feature already exists: legacy'
 ok 'legacy exit 20, dropped archive exit 30, archived duplicate refusal'
 repo lazy
 printf 'kit: %s # trailing comment\nlazymode: 4 # no human gate\n' "$KIT" > .sdlc/config.md
@@ -2202,6 +2272,7 @@ expect 0 close "$SLUG" shipped 'review branch on throwaway remote'
 assert_file .sdlc/archive/remote/.state
 ok 'PR requires authorization and remote containment; temp remote PR ships'
 mkdir -p .sdlc/work/old-v0
+printf '# Intent\n' > .sdlc/work/old-v0/intent.md
 expect 0 status; contains 'old-v0'; contains 'legacy'; contains 'threshold'
 expect 0 status --json
 printf '%s\n' "$OUTPUT" > "$TMP/status.json"
