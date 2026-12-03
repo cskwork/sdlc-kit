@@ -15,6 +15,7 @@
 <header class="strip">
   <div class="strip-main">
     <p id="board-counts" class="counts"></p>
+    <button type="button" id="next-answer" class="primary next-answer" hidden></button>
     <p id="feed-status" class="feed-status" hidden></p>
   </div>
   <div class="strip-side">
@@ -61,46 +62,51 @@
     <div id="panel-content">
       <h2 id="panel-title" tabindex="-1"></h2>
       <p id="panel-tags" class="tags"></p>
+      <p id="panel-meta-line" class="panel-meta-line" hidden></p>
       <p id="panel-sent" class="sent" role="status" hidden></p>
-      <section class="ask" aria-labelledby="panel-ask-label">
-        <p id="panel-ask-label" class="ask-label"></p>
-        <p id="panel-question" class="question"></p>
-        <div id="panel-evidence" class="evidence" role="group" aria-label="Evidence" data-i18n-label="evidence.label" hidden></div>
-        <div id="panel-ai" class="ai" hidden>
-          <span class="ai-badge" data-i18n="panel.ai">AI pick</span>
-          <p id="panel-ai-text"></p>
+      <div id="decision-surface" class="decision-surface">
+        <section class="ask" aria-labelledby="panel-ask-label">
+          <p id="panel-ask-label" class="ask-label"></p>
+          <p id="panel-question" class="question"></p>
+          <div id="panel-evidence" class="evidence" role="group" aria-label="Evidence" data-i18n-label="evidence.label" hidden></div>
+          <div id="panel-ai" class="ai" hidden>
+            <span class="ai-badge" data-i18n="panel.ai">AI pick</span>
+            <p id="panel-ai-text"></p>
+          </div>
+          <div id="panel-uncertain" class="uncertain" hidden>
+            <span class="uncertain-badge" data-i18n="panel.uncertain">Least sure</span>
+            <p id="panel-uncertain-text"></p>
+          </div>
+        </section>
+        <p id="panel-target" class="target" hidden></p>
+        <div id="panel-choices" class="choices board-choices" role="group" aria-label="Pick an answer" data-i18n-label="choices.label" hidden></div>
+        <section id="panel-typed" class="run-box" hidden aria-labelledby="panel-typed-title"><h3 id="panel-typed-title" data-i18n="field.run">Run in a terminal</h3><div id="panel-typed-body"></div></section>
+        <section id="panel-run" class="run-box" hidden aria-labelledby="panel-run-title"></section>
+        <section id="panel-gate" class="gate" hidden>
+          <div id="panel-glance" class="artifact glance"></div>
+          <label for="panel-note" class="visually-hidden" data-i18n="decide.words">Note (optional)</label>
+          <input id="panel-note" type="text" maxlength="500" placeholder="Note (optional)" data-i18n-placeholder="decide.words">
+          <div class="actions"><button type="button" id="panel-approve" class="primary">Approve</button></div>
+        </section>
+        <button type="button" id="panel-fix" class="secondary fix" hidden data-i18n="fix.button">Fix it</button>
+        <form id="panel-reply" class="reply" novalidate>
+          <label for="panel-reply-text" data-i18n="panel.reply">Answer in your own words</label>
+          <textarea id="panel-reply-text" rows="2" maxlength="2000" enterkeyhint="send" aria-describedby="panel-reply-help"></textarea>
+          <p id="panel-reply-help" class="hint" data-i18n="reply.help">A reply answers a question. It is not an approval.</p>
+          <div class="actions"><button type="submit" id="panel-send" class="secondary" data-i18n="panel.send">Send</button></div>
+        </form>
+        <div id="panel-guard" class="guard" role="group" aria-labelledby="panel-guard-text" hidden>
+          <p id="panel-guard-text" data-i18n="guard.text">This looks like a question. Sent as an answer, it is recorded as your decision.</p>
+          <div class="actions"><button type="button" id="panel-guard-ask" class="secondary" data-i18n="guard.ask">Ask the AI</button>
+            <button type="button" id="panel-guard-send" class="secondary" data-i18n="guard.send">Send as an answer</button></div>
         </div>
-        <div id="panel-uncertain" class="uncertain" hidden>
-          <span class="uncertain-badge" data-i18n="panel.uncertain">Least sure</span>
-          <p id="panel-uncertain-text"></p>
-        </div>
+        <p id="panel-error" class="field-error" role="alert" hidden></p>
+      </div>
+      <div id="panel-context" class="panel-context" hidden>
         <p id="panel-background" class="why" hidden></p>
         <p id="panel-changes" class="why" hidden></p>
         <p id="panel-why" class="why" hidden></p>
-      </section>
-      <p id="panel-target" class="target" hidden></p>
-      <div id="panel-choices" class="choices board-choices" role="group" aria-label="Pick an answer" data-i18n-label="choices.label" hidden></div>
-      <section id="panel-typed" class="run-box" hidden aria-labelledby="panel-typed-title"><h3 id="panel-typed-title" data-i18n="field.run">Run in a terminal</h3><div id="panel-typed-body"></div></section>
-      <section id="panel-run" class="run-box" hidden aria-labelledby="panel-run-title"></section>
-      <section id="panel-gate" class="gate" hidden>
-        <div id="panel-glance" class="artifact glance"></div>
-        <label for="panel-note" class="visually-hidden" data-i18n="decide.words">Note (optional)</label>
-        <input id="panel-note" type="text" maxlength="500" placeholder="Note (optional)" data-i18n-placeholder="decide.words">
-        <div class="actions"><button type="button" id="panel-approve" class="primary">Approve</button></div>
-      </section>
-      <button type="button" id="panel-fix" class="secondary fix" hidden data-i18n="fix.button">Fix it</button>
-      <form id="panel-reply" class="reply" novalidate>
-        <label for="panel-reply-text" data-i18n="panel.reply">Answer in your own words</label>
-        <textarea id="panel-reply-text" rows="2" maxlength="2000" enterkeyhint="send" aria-describedby="panel-reply-help"></textarea>
-        <p id="panel-reply-help" class="hint" data-i18n="reply.help">A reply answers a question. It is not an approval.</p>
-        <div class="actions"><button type="submit" id="panel-send" class="secondary" data-i18n="panel.send">Send</button></div>
-      </form>
-      <div id="panel-guard" class="guard" role="group" aria-labelledby="panel-guard-text" hidden>
-        <p id="panel-guard-text" data-i18n="guard.text">This looks like a question. Sent as an answer, it is recorded as your decision.</p>
-        <div class="actions"><button type="button" id="panel-guard-ask" class="secondary" data-i18n="guard.ask">Ask the AI</button>
-          <button type="button" id="panel-guard-send" class="secondary" data-i18n="guard.send">Send as an answer</button></div>
       </div>
-      <p id="panel-error" class="field-error" role="alert" hidden></p>
       <details id="panel-agent-next" class="agent-next" hidden>
         <summary data-i18n="panel.agentNext">What the agent does next</summary>
         <ul id="panel-agent-next-list"></ul>
@@ -368,7 +374,7 @@
 <dialog id="evidence-view" class="evidence-view" closedby="any" aria-labelledby="evidence-title">
   <div class="evidence-head"><h1 id="evidence-title"></h1>
     <form method="dialog"><button type="submit" class="secondary" autofocus data-i18n="keys.close">Close</button></form></div>
-  <div class="evidence-large"><img id="evidence-large" alt=""></div>
+  <div id="evidence-large-host" class="evidence-large"></div>
 </dialog>
 <div id="undo" class="toast ok undo" role="region" aria-label="Undo" data-i18n-label="undo.button" hidden>
   <p id="undo-text"></p><button type="button" id="undo-button" data-i18n="undo.button">Undo</button>

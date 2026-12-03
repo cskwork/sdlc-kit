@@ -157,3 +157,63 @@ test('board: cards quiet for over 14 days are stale unless pinned or needing you
   const fresh = boardCards(items, { items: { 'Old idea': {} } }, now).find(card => card.target.title === 'Old idea');
   assert.equal(fresh.stale, true, 'a feed entry that does not match keeps the card stale');
 });
+
+test('board: answered (handoff) card stays in agent lane even if feed still says turn=you, and answerMeta separates real answers from soft notices', t => {
+  const items = itemsOf(t, `- [ ] T-10 answered
+  - link: [T-10](https://tracker.invalid/browse/T-10)
+  - sdlc: t-10 · plan · READY — plan
+  - waiting: question?
+  - 2026-11-18 09:00 agent: waiting — question?
+  - 2026-11-18 09:10 human: reply — done
+
+- [ ] T-11 choose
+  - link: [T-11](https://tracker.invalid/browse/T-11)
+  - waiting: pick one
+  - choices: a | b
+  - 2026-11-18 09:00 agent: waiting — pick one
+
+- [ ] T-12 approve gate
+  - link: [T-12](https://tracker.invalid/browse/T-12)
+  - sdlc: t-12 · plan · NEEDS-HUMAN — approve plan --human
+  - 2026-11-18 09:00 agent: started t-12
+
+- [ ] [아침 점검] 3회 넘긴 조치 4건
+  - waiting: 고르지 않아도 막히는 것은 없습니다
+  - choices: 미룸 | 뺌
+  - 2026-11-18 09:00 agent: waiting — 고르지 않아도 막히는 것은 없습니다
+
+- [ ] [공장 알림] 프로젝트 라인
+  - waiting: 진행 가능 0건 · 사람 확인 2건
+  - suggest: 조치했어요
+  - 2026-11-18 09:00 agent: waiting — 진행 가능 0건`);
+  const feed = { items: { 'T-10': { turn: 'you', chip: 'handoff' } } };
+  const cards = boardCards(items, feed, now);
+  const byTitle = prefix => cards.find(card => card.target.title.startsWith(prefix));
+  assert.equal(byTitle('T-10').sent, true);
+  assert.equal(byTitle('T-10').lane, 'agent');
+  assert.equal(byTitle('T-10').needsAnswer, false);
+  assert.equal(byTitle('T-11').needsAnswer, true);
+  assert.equal(byTitle('T-11').answerKind, 'choose');
+  assert.equal(byTitle('T-12').needsAnswer, true);
+  assert.equal(byTitle('T-12').answerKind, 'approve');
+  assert.equal(byTitle('[아침 점검]').needsAnswer, false);
+  assert.equal(byTitle('[아침 점검]').answerKind, 'soft');
+  assert.equal(byTitle('[공장 알림]').needsAnswer, false);
+  assert.equal(byTitle('[공장 알림]').answerKind, 'soft');
+
+  const mixed = itemsOf(t, `- [ ] T-13 answered member
+  - link: [T-13](https://tracker.invalid/browse/T-13)
+  - waiting: first?
+  - 2026-11-18 09:00 agent: waiting — first?
+  - 2026-11-18 09:05 human: reply — ok
+
+- [ ] T-13 open decision
+  - link: [T-13](https://tracker.invalid/browse/T-13)
+  - waiting: second?
+  - choices: yes | no
+  - 2026-11-18 09:10 agent: waiting — second?`);
+  const [mixedCard] = boardCards(mixed, null, now);
+  assert.equal(mixedCard.lane, 'you');
+  assert.equal(mixedCard.needsAnswer, true);
+  assert.equal(mixedCard.answerKind, 'choose');
+});

@@ -173,6 +173,20 @@ export function targetOf(members) {
   return members.find(member => statusOf(member).actor === 'blocked') || members.find(member => member.sdlc) || members[0];
 }
 const own = (entry, name) => entry && typeof entry[name] === 'string' ? entry[name] : '';
+// Whether a card in the 'you' lane truly requires a human answer vs an optional/informational notice.
+export function answerMeta(target, status, { lane, sent } = {}) {
+  if (lane !== 'you' || !target || target.done || (sent && status?.actor !== 'you')) return { needsAnswer: false, answerKind: '' };
+  const waiting = String(target.waiting || '');
+  const title = String(target.title || '');
+  const hasChoices = Array.isArray(target.choices) && target.choices.length > 0;
+  const hasCommand = Boolean(target.exec || target.run);
+  const soft = /고르지 않아도 막히는 것은 없습니다|\b(?:optional|non-blocking)\b/i.test(waiting) ||
+    (/^\[(?:공장 알림|Notice)\]/i.test(title) && !hasChoices && !hasCommand && !status?.gate);
+  if (soft) return { needsAnswer: false, answerKind: 'soft' };
+  const answerKind = status?.gate ? 'approve' : hasChoices ? 'choose' : hasCommand ? 'run' : 'reply';
+  return { needsAnswer: true, answerKind };
+}
+
 // Cards in item order: open items grouped by link, then items done in the last DONE_DAYS days, one card each.
 export function boardCards(items, feed = null, now = Date.now()) {
   const groups = new Map(), sets = [];
@@ -186,8 +200,13 @@ export function boardCards(items, feed = null, now = Date.now()) {
   }
   const cards = sets.map(members => {
     const work = members.find(member => member.sdlc) || null, entry = feedEntryOf(feed, members);
+    const target = targetOf(members), targetStatus = statusOf(target);
     const actor = urgency.find(name => members.some(member => statusOf(member).actor === name));
-    const lane = ['agent', 'others'].includes(actor) && boardLanes.includes(entry?.turn) ? entry.turn : actor;
+    // A reply waits for an agent to read it: the human already answered this card.
+    const sent = members.some(member => member.status !== 'blocked' && statusOf(member).kind === 'handoff');
+    const envBlocked = actor === 'you' && entry?.turn === 'blocked' && !target.choices?.length && !targetStatus.gate &&
+      /\benv-human\b|환경 조치|VPN을 /i.test(target.waiting || '');
+    const lane = envBlocked ? 'blocked' : !sent && ['agent', 'others'].includes(actor) && boardLanes.includes(entry?.turn) ? entry.turn : actor;
     const phase = work?.sdlc?.phase;
     const needsHuman = actor === 'you' || actor === 'blocked';
     // The feed may move a card between work columns, never one the human must act on, and never an open card to Done.
@@ -195,13 +214,14 @@ export function boardCards(items, feed = null, now = Date.now()) {
       [...boardColumns, 'done', 'legacy'].includes(phase) ? phase : 'general';
     const times = [lastEventAt(members), timeOf(own(entry, 'updatedAt'))].filter(Number.isFinite);
     const last = times.length ? Math.max(...times) : NaN, pinned = members.some(member => member.pin);
+    const { needsAnswer, answerKind } = answerMeta(target, targetStatus, { lane, sent });
     return {
       key: members[0].link?.url ? `link:${members[0].link.url}` : `item:${members[0].id}`,
-      members, target: targetOf(members), work, link: members.find(member => member.link)?.link || null,
+      members, target, work, link: members.find(member => member.link)?.link || null,
       column, lane, actor, entry, chip: own(entry, 'chip'), last, pinned, needsHuman,
+      needsAnswer, answerKind,
       working: members.some(member => statusOf(member).kind === 'working'),
-      // A reply waits for an agent to read it: the human already answered this card.
-      sent: members.some(member => member.status !== 'blocked' && statusOf(member).kind === 'handoff'),
+      sent,
       stale: !needsHuman && !pinned && Number.isFinite(last) && now - last > STALE_DAYS * DAY_MS
     };
   });
@@ -210,7 +230,7 @@ export function boardCards(items, feed = null, now = Date.now()) {
     if (!Number.isFinite(at) || now - at > DONE_DAYS * DAY_MS) continue;
     cards.push({ key: `done:${item.id}`, members: [item], target: item, work: item.sdlc ? item : null, link: item.link || null,
       column: 'done', lane: 'done', actor: 'done', entry: null, chip: '', last: at, pinned: false, needsHuman: false,
-      working: false, sent: false, stale: false });
+      needsAnswer: false, answerKind: '', working: false, sent: false, stale: false });
   }
   return cards;
 }
