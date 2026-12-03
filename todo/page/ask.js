@@ -2,7 +2,12 @@
 // board's panel or the list's details. It imports nothing; board.js gives it the page, so tests can load it alone.
 // Every string from the server is shown with textContent; only renderMarkdown output (it escapes first) uses innerHTML.
 
-const named = { yours: ['what', 'why', 'then'], others: ['what', 'now'] };
+const named = {
+  yours: ['what', 'why', 'then'],
+  others: ['what', 'now'],
+  devYours: ['what', 'why', 'then', 'code'],
+  devOthers: ['what', 'now', 'code']
+};
 const errorCodes = ['busy', 'login', 'limit', 'timeout', 'engine', 'closed'];
 const stepKinds = ['context', 'read', 'search', 'list', 'think'];
 export const configSnippet = '{ "ask": { "engines": ["claude", "codex"] } }';
@@ -250,7 +255,13 @@ export function createAsk({ page, $, el, doc, hold, flush, moveToReply, getDetai
     })));
     const picked = engineOf(talk);
     for (const node of $('ask-engines').children) node.setAttribute('aria-pressed', String(node.dataset.engine === picked));
-    const kind = now.yours ? 'yours' : 'others';
+    const detail = getDetailMode?.() === 'dev' ? 'dev' : 'plain';
+    const modeHint = $('ask-mode-hint');
+    if (modeHint) {
+      modeHint.hidden = detail !== 'dev';
+      modeHint.textContent = detail === 'dev' ? t('ask.modeDev') : '';
+    }
+    const kind = now.yours ? (detail === 'dev' ? 'devYours' : 'yours') : (detail === 'dev' ? 'devOthers' : 'others');
     once($('ask-named'), [kind], () => $('ask-named').replaceChildren(...named[kind].map(name => {
       const text = t(`ask.named.${name}`);
       return button('secondary', text, () => send(now.key, now.item, text));

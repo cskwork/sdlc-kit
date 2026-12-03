@@ -550,15 +550,27 @@ body.resizing { cursor: col-resize; -webkit-user-select: none; user-select: none
   margin: 0 -1.5rem 0.5rem; padding: 0.4rem 0.75rem 0.4rem 1.25rem; background: var(--paper); border-bottom: 1px solid var(--line);
 }
 .panel-mode { display: inline-flex; flex-shrink: 0; gap: 0.2rem; padding: 0.25rem; border-radius: 10px; background: var(--open-bg); }
-.panel-mode button { min-height: 2.25rem; min-width: 0; padding: 0 0.55rem; white-space: nowrap; font-size: 0.875rem; font-weight: 600; color: var(--muted); }
+.panel-mode button { display: inline-flex; align-items: center; gap: 0.35rem; min-height: 2.25rem; min-width: 0; padding: 0 0.55rem; white-space: nowrap; font-size: 0.875rem; font-weight: 600; color: var(--muted); }
 .panel-mode button[aria-pressed="true"] { background: var(--paper); color: var(--ink); box-shadow: 0 1px 2px var(--shadow); }
+.panel-mode button[data-has-dev="true"]::after { content: ""; inline-size: 0.4rem; block-size: 0.4rem; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
 .panel-page { margin-right: auto; white-space: nowrap; color: var(--muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
 .panel-bar .icon { min-height: 36px; min-width: 36px; }
 #panel-title { margin-top: 1rem; font-size: 1.25rem; font-weight: 700; line-height: 1.35; letter-spacing: -0.02em; text-wrap: balance; }
 .tag.key-tag { background: transparent; padding-left: 0; color: var(--ink); }
 .panel-bar svg { display: block; }
-.tags { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.55rem; }
+.tags { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; margin-top: 0.55rem; }
+.tags-rest { display: contents; }
 .tag { padding: 0.05rem 0.55rem; border-radius: 999px; background: var(--open-bg); color: var(--muted); font-size: 0.875rem; font-weight: 600; line-height: 1.6; }
+.tag.ticket-link {
+  display: inline-flex; align-items: center; gap: 0.2rem; min-height: 2.25rem; min-width: 0;
+  padding: 0.1rem 0.6rem; border-radius: 999px;
+  border: 1px solid color-mix(in oklab, var(--accent) 32%, transparent);
+  background: transparent; color: var(--accent); font-size: 0.875rem; font-weight: 700; line-height: 1.4;
+  cursor: pointer; transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.tag.ticket-link:hover { background: var(--highlight); border-color: var(--accent); }
+.tag.ticket-link:active { background: color-mix(in oklab, var(--highlight) 82%, var(--accent)); }
+.tag.ticket-link.ticket-more { font-weight: 600; }
 .panel-meta-line { margin-top: 0.45rem; color: var(--muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
 .tag.tone-wait { color: var(--accent); background: var(--highlight); }
 .tag.tone-busy { color: var(--busy); background: var(--busy-bg); }
@@ -572,6 +584,14 @@ body.resizing { cursor: col-resize; -webkit-user-select: none; user-select: none
 }
 .panel[data-needs-answer="true"] .ask { margin-top: 0; }
 .panel-context { margin-top: 1rem; padding-top: 0.85rem; border-top: 1px solid var(--line); }
+.panel-dev { margin-top: 1rem; padding: 0.9rem 1rem; border-radius: 12px; background: var(--canvas); }
+.panel-dev-title { margin: 0 0 0.55rem; font-size: 0.875rem; font-weight: 700; color: var(--muted); }
+.panel-dev-meta { margin: 0; }
+.panel-dev-doc { margin-top: 0.65rem; font-size: 0.9375rem; }
+.panel-dev-meta[hidden] + .panel-dev-doc { margin-top: 0; }
+.panel-dev-doc > :first-child { margin-top: 0; }
+.panel-dev-empty { margin-top: 0.5rem; font-size: 0.875rem; color: var(--muted); }
+.panel-dev-meta[hidden] + .panel-dev-doc[hidden] + .panel-dev-empty { margin-top: 0; }
 .ask { margin-top: 1.25rem; }
 .ask-label { color: var(--muted); font-size: 0.875rem; font-weight: 600; }
 .panel[data-needs-answer="true"] .ask-label { color: var(--accent); }
@@ -787,6 +807,7 @@ kbd {
 .ask-how p { font-size: 1rem; }
 .ask-engines { justify-self: start; }
 .ask-engines button { min-height: 44px; }
+.ask-mode-hint { padding: 0.45rem 0.7rem; border-radius: 8px; background: var(--highlight); color: var(--accent); font-size: 0.875rem; font-weight: 600; }
 .ask-named { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .ask-named button, .ask-move, .ask-own { font-size: 1rem; white-space: normal; }
 .ask-own { justify-self: start; }
