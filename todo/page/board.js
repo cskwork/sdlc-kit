@@ -65,8 +65,9 @@ function splitDevSection(markdown) {
     if (skipping && /^#{1,2}\s/.test(line)) skipping = false;
     (skipping ? dev : out).push(line);
   }
-  const hasDevSection = dev.join('\n').replace(/<!--[\s\S]*?-->/g, '').trim().length > 0;
-  return { plainMarkdown: out.join('\n').trim(), hasDevSection };
+  const devMarkdown = dev.join('\n').trim();
+  const hasDevSection = devMarkdown.replace(/<!--[\s\S]*?-->/g, '').trim().length > 0;
+  return { plainMarkdown: out.join('\n').trim(), devMarkdown: hasDevSection ? devMarkdown : '', hasDevSection };
 }
 const tagOf = title => title.match(/^\[([^\]]+)\]\s*/);
 // Line 1 names the ticket (or the [tag] of a title); line 2 is the title without it.
@@ -644,6 +645,12 @@ function syncDetailModeButtons() {
   $('panel-mode-plain').setAttribute('aria-pressed', String(detailMode === 'plain'));
   $('panel-mode-dev').setAttribute('aria-pressed', String(detailMode === 'dev'));
 }
+function syncDevIndicator(hasDevSection) {
+  const button = $('panel-mode-dev');
+  button.dataset.hasDev = String(Boolean(hasDevSection));
+  if (hasDevSection) button.dataset.tip = t('panel.modeDevHas');
+  else delete button.dataset.tip;
+}
 function setDetailMode(mode) {
   detailMode = mode === 'dev' ? 'dev' : 'plain';
   try { localStorage.setItem(detailModeKey, detailMode); } catch { /* private mode */ }
@@ -665,7 +672,7 @@ function renderPanel(now) {
   const queue = yourQueue(), at = card ? queue.findIndex(c => c.key === card.key) : -1;
   $('panel-page').textContent = at >= 0 ? t('panel.page', { n: at + 1, total: queue.length }) : t('panel.pageOther', { total: queue.length });
   $('panel-prev').disabled = $('panel-next').disabled = !queue.length || (queue.length === 1 && at === 0);
-  if (!card) { dropEvidence(); return; }
+  if (!card) { panelSig = ''; syncDevIndicator(false); dropEvidence(); return; }
   const item = card.target;
   // Coming to a card whose brief may have changed reads it anew, so words and pictures are of one version.
   if (panelTarget?.id !== item.id && item.brief && ![undefined, item.version].includes(documents.get(docKey(item))?.version)) documents.delete(docKey(item));
@@ -690,13 +697,36 @@ function renderPanel(now) {
   panelCard = card;
   panel.dataset.needsAnswer = String(card.lane === 'you' && !!card.needsAnswer);
   const words = cardWords(card), status = statusOf(item), glance = doc && !doc.pending && !doc.error ? glanceOf(doc.markdown) : null;
+  const devSplit = doc && !doc.pending && !doc.error ? splitDevSection(doc.markdown) : null;
+  syncDevIndicator(Boolean(devSplit?.hasDevSection));
   const fields = glance?.fields || {};
   $('panel-title').textContent = words.key ? words.title : (card.work || item).title;
+  const url = card.link?.url, hasTicket = isHttp(url);
+  const ticketButton = $('panel-ticket');
+  ticketButton.hidden = !hasTicket;
+  if (hasTicket) {
+    const ticketLabel = words.key || card.link?.label || t('panel.ticket');
+    ticketButton.textContent = `${ticketLabel} ↗`;
+    const label = `${ticketLabel} · ${t('panel.ticket')}`;
+    ticketButton.setAttribute('aria-label', label);
+    ticketButton.dataset.tip = t('tip.withKeys', { name: label, keys: 'T' });
+  } else {
+    ticketButton.textContent = '';
+    ticketButton.removeAttribute?.('aria-label');
+    delete ticketButton.dataset.tip;
+  }
+  $('panel-tickets').replaceChildren(...moreTickets(card).map(ticket => {
+    const button = el('button', 'tag ticket-link ticket-more', `${ticket.label} ↗`);
+    button.type = 'button';
+    button.setAttribute('aria-label', `${ticket.label} · ${t('panel.ticket')}`);
+    button.addEventListener('click', () => openTicket(ticket.url));
+    return button;
+  }));
   // Core tags stay visible without creating a badge wall; secondary metadata sits on a quiet single line below.
   const hasSuggestion = item.pick != null || Boolean(item.suggest);
   const decisionTag = card.lane === 'you' && !item.done && !item.pin
     ? (mustDecide(item, status) ? t('decide.yours') : hasSuggestion ? t('decide.suggested') : '') : '';
-  const tags = [[words.key, 'tag key-tag'], [t(`board.lane.${card.lane}`), `tag tone-${toneOf(card)}`],
+  const tags = [[hasTicket ? '' : words.key, 'tag key-tag'], [t(`board.lane.${card.lane}`), `tag tone-${toneOf(card)}`],
     [t(`board.column.${card.column}`), 'tag'], [decisionTag, 'tag']];
   $('panel-tags').replaceChildren(...tags.filter(([text]) => text).map(([text, className]) => el('span', className, text)));
   const metaLine = [projectChip(card), card.work || !fields.phase ? '' : phaseLabel(t, fields.phase.toLowerCase()), card.chip, ageOf(card, now)]
@@ -733,6 +763,7 @@ function renderPanel(now) {
     $(id).replaceChildren(el('span', 'muted-label', t(`panel.${id.slice(6)}`)), document.createTextNode(value));
   }
   $('panel-context').hidden = !anyContext;
+  renderDevSurface(card, item, doc, devSplit);
   const target = $('panel-target');
   target.hidden = card.members.length < 2 || item.done;
   target.textContent = t('panel.target', { title: item.title });
@@ -749,15 +780,57 @@ function renderPanel(now) {
   $('panel-done').hidden = false;
   $('panel-done').disabled = locked(item);
   $('panel-done').textContent = t(item.done ? 'panel.reopen' : 'panel.done');
-  const url = card.link?.url;
-  $('panel-ticket').hidden = !isHttp(url);
-  $('panel-tickets').replaceChildren(...moreTickets(card).map(ticket => {
-    const button = el('button', 'secondary', `↗ ${ticket.label}`);
-    button.type = 'button';
-    button.addEventListener('click', () => openTicket(ticket.url));
-    return button;
-  }));
   renderDetails(card, item, doc);
+}
+let devDocRound = 0;
+function renderDevSurface(card, item, doc, devSplit) {
+  const round = ++devDocRound;
+  const box = $('panel-dev');
+  const show = detailMode === 'dev';
+  box.hidden = !show;
+  if (!show) return;
+  const dl = $('panel-dev-meta');
+  dl.replaceChildren();
+  const add = (name, value) => { if (!value) return; dl.append(el('dt', '', name), el('dd', '', value)); };
+  const repos = [...new Set(card.members.flatMap(member => member.repos || []))];
+  if (repos.length) add(t('field.repos'), repos.join(', '));
+  if (card.work) add(t('field.work'), `${card.work.sdlc.slug} · ${phaseLabel(t, card.work.sdlc.phase)} · ${card.work.sdlc.state}`);
+  add(t('field.project'), item.project);
+  const hasDev = Boolean(devSplit?.hasDevSection);
+  if (!hasDev) {
+    const latest = card.members.flatMap(member => member.events || []).sort((a, b) => b.at.localeCompare(a.at))[0];
+    if (latest) add(t('panel.latestEvent'), `${latest.at} · ${latest.who} · ${latest.what}`);
+  }
+  const hasMeta = dl.children.length > 0;
+  dl.hidden = !hasMeta;
+  const docBox = $('panel-dev-doc'), empty = $('panel-dev-empty');
+  if (doc?.pending) {
+    docBox.hidden = false;
+    docBox.replaceChildren(el('p', 'hint', t('artifact.loading')));
+    empty.hidden = true;
+    return;
+  }
+  if (doc?.error) {
+    docBox.hidden = false;
+    docBox.replaceChildren(el('p', 'field-error', t('artifact.failed', { message: doc.error })));
+    empty.hidden = true;
+    return;
+  }
+  if (hasDev) {
+    docBox.hidden = false;
+    docBox.replaceChildren();
+    empty.hidden = true;
+    import('./markdown.js').then(({ renderMarkdown, addCopyButtons }) => {
+      if (round !== devDocRound) return;
+      docBox.innerHTML = renderMarkdown(devSplit.devMarkdown);
+      addCopyButtons(docBox, copyOptions);
+    });
+    return;
+  }
+  docBox.hidden = true;
+  docBox.replaceChildren();
+  empty.hidden = false;
+  empty.textContent = t(hasMeta ? 'panel.devMetaOnly' : 'panel.devEmpty');
 }
 // The brief's "your call" when it asks something; otherwise the item's own words for whoever acts next.
 function questionOf(card, item, status, fields, now, format = plain) {

@@ -61,7 +61,11 @@
     <p id="panel-gone" class="notice" hidden data-i18n="panel.gone">This card changed or went away.</p>
     <div id="panel-content">
       <h2 id="panel-title" tabindex="-1"></h2>
-      <p id="panel-tags" class="tags"></p>
+      <div class="tags" id="panel-tag-bar">
+        <button type="button" id="panel-ticket" class="tag ticket-link" hidden></button>
+        <span id="panel-tickets" class="more-tickets"></span>
+        <span id="panel-tags" class="tags-rest"></span>
+      </div>
       <p id="panel-meta-line" class="panel-meta-line" hidden></p>
       <p id="panel-sent" class="sent" role="status" hidden></p>
       <div id="decision-surface" class="decision-surface">
@@ -107,6 +111,12 @@
         <p id="panel-changes" class="why" hidden></p>
         <p id="panel-why" class="why" hidden></p>
       </div>
+      <section id="panel-dev" class="panel-dev" hidden aria-labelledby="panel-dev-title">
+        <h3 id="panel-dev-title" class="panel-dev-title" data-i18n="panel.modeDev">Dev details</h3>
+        <dl id="panel-dev-meta" class="fields panel-dev-meta" hidden></dl>
+        <div id="panel-dev-doc" class="artifact panel-dev-doc" hidden></div>
+        <p id="panel-dev-empty" class="hint panel-dev-empty" hidden></p>
+      </section>
       <details id="panel-agent-next" class="agent-next" hidden>
         <summary data-i18n="panel.agentNext">What the agent does next</summary>
         <ul id="panel-agent-next-list"></ul>
@@ -118,8 +128,6 @@
         <p id="panel-memo-help" class="hint" data-i18n="memo.help">Only you see this; it is not sent to agents.</p>
       </details>
       <div class="panel-actions">
-        <button type="button" id="panel-ticket" class="secondary" data-i18n="panel.ticket">Open ticket</button>
-        <span id="panel-tickets" class="more-tickets"></span>
         <button type="button" id="panel-done" class="secondary" hidden>Move to Done</button>
         <button type="button" id="panel-more" class="quiet" aria-expanded="false" aria-controls="panel-details">More</button>
       </div>
@@ -144,6 +152,7 @@
             <button type="button" id="ask-retry" class="secondary" hidden data-i18n="ask.retry">Check again</button>
             <div id="ask-on" hidden>
               <div id="ask-engines" class="seg ask-engines" role="group" aria-label="Which AI answers" data-i18n-label="ask.engines" hidden></div>
+              <p id="ask-mode-hint" class="ask-mode-hint" hidden></p>
               <div id="ask-named" class="ask-named" role="group" aria-label="Questions to ask" data-i18n-label="ask.questions"></div>
               <button type="button" id="ask-own" class="secondary ask-own" aria-expanded="false" aria-controls="ask-form" data-i18n="ask.own">Ask in your own words</button>
               <form id="ask-form" class="ask-form" novalidate hidden>

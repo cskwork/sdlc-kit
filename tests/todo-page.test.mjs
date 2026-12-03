@@ -728,7 +728,12 @@ function boardPage(p, globals = {}) {
     ...i18n, ...status, ...askModule, ...globals
   });
   context.window = context;
-  vm.runInContext(boardSource.replace(/^import .* from '\.\/(?:i18n|status|ask)\.m?js';$/gm, ''), context);
+  vm.runInContext(
+    boardSource
+      .replace(/^import .* from '\.\/(?:i18n|status|ask)\.m?js';$/gm, '')
+      .replaceAll("import('./markdown.js')", 'Promise.resolve({ renderMarkdown: text => text, addCopyButtons() {} })'),
+    context
+  );
   const key = (name, extra = {}) => {
     const event = { key: name, target: context.document.body, prevented: false, preventDefault() { this.prevented = true; }, stopPropagation() {}, ...extra };
     for (const fn of docListeners.keydown || []) fn(event);
@@ -938,6 +943,30 @@ test('ticket: the app\'s shell (todoApp) is asked before window.ipc, and opens n
   b.key('j');
   assert.deepEqual(asks, [['T-aaaaaa', false], ['T-9', false], ['T-bbbbbb', true]], 'the link, another ticket in the question, then the selection');
   assert.equal(b.opened.length, 0);
+});
+
+test('ticket: top ticket label opens the ticket without duplicating it in tags, while unlinked [tag] stays static', () => {
+  const { b } = selectedBoard([
+    linked('aaaaaa', { waiting: 'see https://tracker.invalid/browse/T-9, then pick' }),
+    askItem('cccccc', 'v1', '', { title: '[설정] 테스트' })
+  ]);
+  const asks = [];
+  b.context.todoApp = { ticket: async (url, follow) => { asks.push([url.split('/').pop(), follow]); } };
+  const primary = b.nodes.get('panel-ticket');
+  assert.equal(primary.hidden, false);
+  assert.equal(primary.textContent, 'T-aaaaaa ↗');
+  assert.ok(primary.attributes['aria-label']?.includes('T-aaaaaa'));
+  assert.ok(vm.runInContext(`tipText(document.getElementById('panel-ticket'))`, b.context).includes('(T)'), 'tooltip keeps (T) even when key contains T');
+  assert.ok(!b.nodes.get('panel-tags').children.some(child => child.textContent === 'T-aaaaaa'), 'no duplicate static key tag');
+  primary.click();
+  const extra = b.nodes.get('panel-tickets').children[0];
+  assert.equal(extra.textContent, 'T-9 ↗');
+  extra.click();
+  assert.deepEqual(asks, [['T-aaaaaa', false], ['T-9', false]]);
+  b.key('j');
+  assert.equal(primary.hidden, true);
+  assert.equal(primary.attributes['aria-label'], undefined);
+  assert.equal(b.nodes.get('panel-tags').children[0].textContent, '설정');
 });
 
 test('fix: a request whose agent did not start shows one notice, on the board and in the list', async () => {
@@ -1743,6 +1772,54 @@ test('board reasoning: Uncertain renders below AI pick and Plain/Dev toggle cont
   assert.equal(b.nodes.get('panel-mode-dev').attributes['aria-pressed'], 'false');
 });
 
+test('dev mode: surfaces ## 개발자 상세 inline with tab indicator, and explains when a card has none', async () => {
+  const withDevMd = '# Decision\n## At a glance\n- **Your call:** Proceed?\n\n## 개발자 상세\n- Commit `abc1234` in `src/player.ts:42`\n';
+  const plainMd = '# Decision\n## At a glance\n- **Your call:** Keep counting?\n';
+  const p = page('#t=test-token', { fetch: async url => {
+    if (url.includes('id=aa1111')) return { ok: true, text: async () => JSON.stringify({ markdown: withDevMd, gate: '', sha: 'a' }) };
+    if (url.includes('id=bb2222')) return { ok: true, text: async () => JSON.stringify({ markdown: plainMd, gate: '', sha: 'b' }) };
+    return new Promise(() => {});
+  } });
+  boardItems(p, [
+    askItem('aa1111', 'v1', '', { brief: '/tmp/a.brief.md', repos: ['web-app'], project: '/abs/project' }),
+    askItem('bb2222', 'v1', '', { brief: '/tmp/b.brief.md', project: '/abs/project' }),
+    askItem('cc3333', 'v1', '', { project: '', events: [] })
+  ]);
+  const b = boardPage(p);
+  const selectId = id => vm.runInContext(`select(cards.find(c => c.target.id === '${id}').key, false)`, b.context);
+  vm.runInContext('render()', b.context);
+  selectId('aa1111');
+  for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(b.nodes.get('panel-dev').hidden, true, 'hidden in Plain mode');
+  assert.equal(b.nodes.get('panel-mode-dev').dataset.hasDev, 'true');
+  assert.ok(b.nodes.get('panel-mode-dev').dataset.tip);
+  b.nodes.get('panel-mode-dev').click();
+  for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(b.nodes.get('panel-dev').hidden, false, 'shown immediately in Dev mode');
+  assert.equal(b.nodes.get('panel-dev-meta').hidden, false);
+  assert.ok(b.nodes.get('panel-dev-meta').children.some(n => n.textContent.includes('web-app')));
+  assert.equal(b.nodes.get('panel-dev-doc').hidden, false);
+  assert.match(b.nodes.get('panel-dev-doc').innerHTML, /abc1234/);
+  assert.equal(b.nodes.get('panel-dev-empty').hidden, true);
+  // Card without ## 개발자 상세 but with metadata -> shows metadata + devMetaOnly hint.
+  selectId('bb2222');
+  for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(b.nodes.get('panel-mode-dev').dataset.hasDev, 'false');
+  assert.equal(b.nodes.get('panel-mode-dev').dataset.tip, undefined);
+  assert.equal(b.nodes.get('panel-dev').hidden, false);
+  assert.equal(b.nodes.get('panel-dev-doc').hidden, true);
+  assert.equal(b.nodes.get('panel-dev-empty').hidden, false);
+  assert.equal(b.nodes.get('panel-dev-empty').textContent, p.context.todoPage.t('panel.devMetaOnly'));
+  // Bare card without metadata or dev section -> shows devEmpty hint.
+  selectId('cc3333');
+  assert.equal(b.nodes.get('panel-dev-meta').hidden, true);
+  assert.equal(b.nodes.get('panel-dev-empty').hidden, false);
+  assert.equal(b.nodes.get('panel-dev-empty').textContent, p.context.todoPage.t('panel.devEmpty'));
+  // Switching back to Plain hides #panel-dev again.
+  b.nodes.get('panel-mode-plain').click();
+  assert.equal(b.nodes.get('panel-dev').hidden, true);
+});
+
 // ---------- asking the AI, the undo hold and the question check ----------
 // A board whose timers are run by hand and whose /api/ask streams what the test writes.
 async function askingBoard(list, { engines = [{ id: 'claude', label: 'Claude' }, { id: 'codex', label: 'Codex' }], messages = [], failing = false, narrow = false, storedMode } = {}) {
@@ -1867,7 +1944,11 @@ test('ask: the selected tab sets the detail for each question, and list details 
     await a.tick();
   };
   await submit(board);
+  assert.equal(board.$('ask-mode-hint').hidden, true);
+  assert.ok(!board.$('ask-named').children.some(b => b.textContent === board.words('ask.named.code')));
   board.$('panel-mode-dev').click();
+  assert.equal(board.$('ask-mode-hint').hidden, false);
+  assert.equal(board.$('ask-named').children.at(-1).textContent, board.words('ask.named.code'));
   await submit(board);
   assert.deepEqual(board.asked().map(body => body.detail), ['plain', 'dev']);
   const storedMode = board.p.context.localStorage.getItem('sdlc-todo.detailMode');
