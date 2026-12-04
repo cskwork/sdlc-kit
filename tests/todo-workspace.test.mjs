@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, wri
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { startWeb } from '../todo/web.mjs';
+import { buildDecisionModel } from '../todo/workspace/decision-view.mjs';
 import { discoverQuotas, readWorkspaceState, writeWorkspaceState } from '../todo/workspace-store.mjs';
 
 function tempDir(t) {
@@ -200,4 +201,157 @@ test('/legacy serves the original page with the exact restrictive policy', async
   const html = await response.text();
   assert.equal(html, readFileSync(new URL('../todo/page/index.html', import.meta.url), 'utf8'));
   assert.ok(!html.includes(ctx.token));
+});
+
+test('decision view model strips machine prefixes, separates terminal steps, previews message drafts, and avoids fake recommendations', async t => {
+  const ctx = await web(t);
+  const asset = await ctx.request('/workspace/decision-view.mjs', { authenticated: false });
+  assert.equal(asset.status, 200);
+  assert.match(asset.headers.get('content-type'), /text\/javascript/);
+
+  // 1. env-human VPN card with exec/run + suggest should prioritize terminal action and never show suggest as summary or AI pick
+  const vpnModel = buildDecisionModel({
+    item: {
+      id: '217580',
+      title: 'PROJ-101 [Backend][API] Overview response timeout',
+      waiting: '공장 대기 — env-human: 할 일: VPN을 staging으로 전환하고 터미널에서 OTP를 입력한 뒤 다시 확인하세요. · 조치하면 다음 점검에서 확인해요. ‘조치했어요’를 보내면 그때까지 내 차례에서 내려가요',
+      suggest: '조치했어요',
+      run: 'open -a Terminal /tmp/staging.command',
+      exec: { argv: ['open', '-a', 'Terminal', '/tmp/staging.command'], cwd: '/tmp', why: 'VPN을 staging(으)로 연결' },
+      choices: [],
+    },
+    ticketLabel: 'PROJ-101',
+    lang: 'ko',
+  });
+  assert.equal(vpnModel.kind, 'command');
+  assert.equal(vpnModel.headline, '[Backend][API] Overview response timeout');
+  assert.doesNotMatch(vpnModel.askText, /공장 대기|env-human|내 차례에서 내려가요/);
+  assert.equal(vpnModel.recommendation, null);
+  assert.equal(vpnModel.suggestButtonLabel, "'조치했어요' 보내기");
+  assert.ok(!vpnModel.contextFacts.some(f => f.text === '조치했어요'));
+
+  // 2. Teams 1:1 draft brief produces message preview card, context facts, and agent-send label while keeping '승인' value
+  const dmBrief = [
+    '# [결정 D150] PROJ-102 · Teams 1:1 메시지를 보낼까요? (김민수 님)',
+    '',
+    '## At a glance',
+    '- **Your call:** Teams 1:1 메시지를 보낼까요? (김민수 님)',
+    '- **What changes:** 하려는 것(TO-BE): 승인하면 아래 본문을 내 계정으로 김민수 님과의 Teams 1:1 대화로 한 번 보냅니다.',
+    '- **Background:** 지금(AS-IS): 프론트 수정 요청 초안이 준비되어 있습니다.',
+    '',
+    '## 받는 사람',
+    '김민수 님 (Teams 1:1)',
+    '',
+    '## 보낼 본문',
+    '민수님, PROJ-102 빈 목록 차단 화면 수정 부탁드립니다.',
+    '',
+    '## 포함되는 링크',
+    '- PROJ-102 → https://example.atlassian.net/browse/PROJ-102',
+  ].join('\n');
+  const msgModel = buildDecisionModel({
+    item: { id: 'dm1', brief: '/tmp/dm1.brief.md', title: '[결정 D150] PROJ-102 · Teams 1:1 메시지를 보낼까요? (김민수 님)', choices: ['승인', '보류'], pick: 1 },
+    art: { markdown: dmBrief },
+    ticketLabel: 'PROJ-102',
+    lang: 'ko',
+  });
+  assert.equal(msgModel.kind, 'message');
+  assert.equal(msgModel.messageDraft?.recipient, '김민수 님 (Teams 1:1)');
+  assert.match(msgModel.messageDraft?.body || '', /PROJ-102 빈 목록/);
+  assert.equal(msgModel.messageDraft?.links.length, 1);
+  assert.ok(msgModel.contextFacts.some(f => f.text.includes('프론트 수정 요청 초안')));
+  assert.equal(msgModel.choiceButtons[0].value, '승인');
+  assert.equal(msgModel.choiceButtons[0].label, '이대로 에이전트가 보내기');
+  assert.equal(msgModel.choiceButtons[0].isPrimary, true);
+
+  // 3. Legacy manual Teams sideAction detects delegation option and does not force primary highlight when pick is null
+  const legacyMsg = buildDecisionModel({
+    item: {
+      id: '8578a4',
+      title: 'PROJ-102 빈 목록 배포 차단 정책 결정',
+      waiting: '공장 대기 — 병행 할 일: Teams 1:1로 김민수 님께 PROJ-102 빈 목록 차단 수정 요청 보내기 · 하신 뒤 했다고 답해 주세요',
+      choices: ['했어요', '아직이에요'],
+      pick: null,
+    },
+    ticketLabel: 'PROJ-102',
+    lang: 'ko',
+  });
+  assert.equal(legacyMsg.manualMessage?.recipient, '김민수');
+  assert.ok(legacyMsg.choiceButtons.every(c => !c.isPrimary));
+  assert.equal(legacyMsg.recommendation, null);
+
+  // 4. Factory fix card surfaces real subject in headline and cleans raw jargon
+  const fixModel = buildDecisionModel({
+    item: {
+      id: '8d6f89',
+      title: '[공장 수정] 스테이징 클러스터 연결 금지 티켓에서 환경 대기가 안 풀림',
+      waiting: '공장 수정 필요 — 결정 D149 fix-now. 수정 에이전트에게 맡기거나 보류해 주세요.',
+      choices: ['에이전트에게 맡기기', '보류'],
+      pick: 1,
+      notes: ['서명 0123456789abcdef0123456789abcdef · 3회 · 날짜: 2026-12-01, 2026-12-04 · 근거: /tmp/a.json'],
+    },
+    lang: 'ko',
+  });
+  assert.equal(fixModel.kind, 'delegate');
+  assert.equal(fixModel.headline, '스테이징 클러스터 연결 금지 티켓에서 환경 대기가 안 풀림');
+  assert.doesNotMatch(fixModel.askText, /D149|fix-now|공장 수정 필요/);
+  assert.equal(fixModel.contextFacts.length, 1);
+  assert.doesNotMatch(fixModel.contextFacts[0].text, /0123456789abcdef/);
+
+  // 5. Stale intent.md Your call never overwrites live item.waiting when item.brief is absent
+  const staleIntent = buildDecisionModel({
+    item: {
+      id: 'st1',
+      title: 'PROJ-103 Deploy pipeline',
+      waiting: 'Staging deploy failed — retry or skip?',
+      choices: ['Retry', 'Skip'],
+      pick: null,
+    },
+    art: { markdown: '# Intent\n\n## At a glance\n- **Your call:** none\n' },
+    ticketLabel: 'PROJ-103',
+    lang: 'en',
+  });
+  assert.equal(staleIntent.askText, 'Staging deploy failed — retry or skip?');
+
+  // 6. Identical headline/askText preserves askHint + calloutText, and English delegation avoids Korean channel label
+  const sameHeadline = buildDecisionModel({
+    item: {
+      id: 'eq1',
+      title: 'PROJ-104 VPN을 staging으로 전환하세요',
+      waiting: '공장 대기 — env-human: 할 일: VPN을 staging으로 전환하세요 · 조치하면 다음 점검에서 확인해요. ‘조치했어요’를 보내면 그때까지 내 차례에서 내려가요',
+    },
+    ticketLabel: 'PROJ-104',
+    lang: 'ko',
+  });
+  assert.equal(sameHeadline.askText, '');
+  assert.equal(sameHeadline.calloutText, 'VPN을 staging으로 전환하세요');
+  assert.ok(sameHeadline.askHint.length > 0);
+  const enMsg = buildDecisionModel({
+    item: { id: 'en1', title: 'Notify', waiting: '메신저로 Alex 님께 배포 완료 알려주세요' },
+    lang: 'en',
+  });
+  assert.equal(enMsg.manualMessage?.channel, 'messenger');
+  assert.equal(enMsg.manualMessage?.recipient, 'Alex');
+  const teamsParticle = buildDecisionModel({
+    item: { id: 'tp1', title: 'Notify', waiting: 'Teams 1:1에서 김민수 님께 수정 요청 보내기' },
+    lang: 'ko',
+  });
+  assert.equal(teamsParticle.manualMessage?.recipient, '김민수');
+  const nonTermExec = buildDecisionModel({
+    item: { id: 'ex1', title: 'Rebuild', exec: { argv: ['npm', 'run', 'build'], cwd: '/tmp', why: 'Rebuild bundle' } },
+    lang: 'en',
+  });
+  assert.equal(nonTermExec.kindLabel, 'Run command');
+  assert.doesNotMatch(nonTermExec.askHint, /Terminal/i);
+  const nonDraftTeamsTask = buildDecisionModel({
+    item: {
+      id: 'tm1',
+      title: 'PROJ-200 Teams 알림 발송 실패 원인 수정',
+      waiting: 'VPN을 staging으로 전환하고 다시 실행하세요.',
+      run: 'open -a Terminal /tmp/vpn.command',
+    },
+    ticketLabel: 'PROJ-200',
+    lang: 'ko',
+  });
+  assert.equal(nonDraftTeamsTask.kind, 'command');
+  assert.equal(nonDraftTeamsTask.askText, 'VPN을 staging으로 전환하고 다시 실행하세요.');
 });

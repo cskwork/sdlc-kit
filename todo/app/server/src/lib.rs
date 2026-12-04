@@ -686,6 +686,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static str)> {
         "/workspace/app.js" => ("workspace/app.js", JS),
         "/workspace/icons.js" => ("workspace/icons.js", JS),
         "/workspace/i18n.js" => ("workspace/i18n.js", JS),
+        "/workspace/decision-view.mjs" => ("workspace/decision-view.mjs", JS),
         "/workspace/defaults.js" => ("workspace/defaults.js", JS),
         "/workspace/plannotator.js" => ("workspace/plannotator.js", JS),
         "/workspace/markdown.js" => ("page/markdown.js", JS),

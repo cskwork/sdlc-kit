@@ -16,6 +16,7 @@ import {
 } from './i18n.js';
 import { icon } from './icons.js';
 import { parseDoc, viewerHtml, exportMarkdown, replyLine } from './plannotator.js';
+import { buildDecisionModel } from './decision-view.mjs';
 import { renderMarkdown, addCopyButtons } from './markdown.js';
 import { gateOf, statusOf, ticketOf, glanceOf, evidenceLinks, feedEntryOf, displayCommand, shellWord, visibleText } from '../status.mjs';
 
@@ -177,7 +178,7 @@ const S = {
   artifacts: new Map(), // itemId -> { loading, error, data }
   asks: new Map(), // itemId -> { loaded, loading, streaming, engines, engine, messages, text, step, error, abort }
   advisorChats: new Map(), // threadKey -> { loaded, loading, engines, engineOverride, off, loadError, messages, session, summary, sending, abort, pendingUser, liveReplies, activeSpeaker, error, lastQuestion }
-  inbox: { id: '', dev: false, tab: 'metrics', mode: 'reply', composerLine: null, composerKind: 'comment', goalFeedback: '' },
+  inbox: { id: '', dev: false, tab: 'overview', mode: 'reply', composerLine: null, composerKind: 'comment', goalFeedback: '' },
   board: { composer: false, newIds: new Set(), confirmDelete: null, phaseFilter: 'all', kanbanGroup: 'status' },
   layer: { kind: '', id: '', subId: '', confirmPause: null, editingTitle: false },
   chat: { room: GOAL_ROOM_ID, dm: null, advisorId: WINDOW_KIND === 'bot' && WINDOW_ID ? WINDOW_ID : 'ceo' },
@@ -723,91 +724,6 @@ function ensureArtifact(itemId) {
     });
 }
 
-function deriveRecommendation(item, artData) {
-  const en = L() === 'en';
-  const goal = goalForItem(item.id);
-  if (goal && goal.stage === 'prototype_gate') {
-    return {
-      confidence: 88,
-      label: en ? `Approve prototype v${goal.revision} · Start full-auto ship` : `프로토타입 v${goal.revision} 승인 · 풀 자동 출시 시작`,
-      rationale: en
-        ? 'Phase 1 strategy/research and Phase 2 prototype QA are done. Approving starts automated implementation, QA, release, and marketing.'
-        : '1차 전략·조사와 2차 프로토타입 1차 점검이 끝났어요. 승인하시면 완전 구현·검증·출시·마케팅까지 자동으로 이어가요.',
-      counter: en
-        ? `If flows or scope need changes, request revisions below to generate v${goal.revision + 1}.`
-        : '화면 동선이나 범위를 더 다듬어야 한다면 아래에서 보완 요청을 남기고 v' + (goal.revision + 1) + '로 다시 받을 수 있어요.',
-      leastSure: en
-        ? 'Confirm whether the prototype interactions match your expected user flow.'
-        : '운영자께서 기대하신 세부 인터랙션과 프로토타입 동작이 일치하는지 최종 확인이 필요해요.',
-      source: en ? '#goals full-auto gate' : '#목표 풀 자동 게이트',
-    };
-  }
-  const glance = artData?.markdown ? glanceOf(artData.markdown) : null;
-  const fields = glance?.fields || {};
-  const gate = gateOf(item);
-  const pickIdx = Number.isInteger(item.pick) && item.pick >= 1 && item.pick <= (item.choices?.length || 0) ? item.pick - 1 : -1;
-  if (item.choices?.length && pickIdx >= 0) {
-    return {
-      confidence: 90,
-      label: item.choices[pickIdx],
-      rationale: fields.why || fields['what changes'] || (en ? 'Agent-recommended choice based on measured evidence and trade-offs.' : '에이전트가 실측 근거와 대안을 비교해 권장한 선택지예요.'),
-      counter: en ? 'Pick another option or click document lines below to request scope adjustments.' : '다른 선택지를 고르거나 아래 플랜 줄에 직접 의견을 달아 범위를 조정할 수 있어요.',
-      leastSure: fields['least sure'] || (en ? 'Unstated operator constraints may not yet be reflected.' : '운영자 판단 기준에 추가 제약이 있는지 아직 확인되지 않았어요.'),
-      source: en ? 'Agent pick' : '에이전트 권장 선택지 (pick)',
-    };
-  }
-  if (fields['ai pick']) {
-    return {
-      confidence: 86,
-      label: fields['ai pick'],
-      rationale: fields.why || fields['what changes'] || (en ? 'Recommended option recorded in At a glance.' : '문서 요약(At a glance)에 기록된 권장안이에요.'),
-      counter: en ? 'Compare alternatives and add line comments if anything should change.' : '대안과 비교한 뒤 필요하면 줄 의견으로 수정을 요청할 수 있어요.',
-      leastSure: fields['least sure'] || (en ? 'External environment factors outside the brief need separate verification.' : '문서 밖 환경 변수는 별도 확인이 필요해요.'),
-      source: en ? 'At a glance summary' : '문서 요약 (At a glance)',
-    };
-  }
-  if (item.suggest) {
-    return {
-      confidence: 82,
-      label: item.suggest,
-      rationale: en ? 'Next step suggested by the agent from current context.' : '에이전트가 현재 진행 맥락에서 제안한 다음 조치예요.',
-      counter: en ? 'Reply directly or add line notes if you prefer another direction.' : '다른 방향을 원하시면 직접 답변하거나 줄 의견을 남겨 수정할 수 있어요.',
-      leastSure: en ? 'Exact outcome is verified after applying the change.' : '세부 실행 결과는 적용 뒤 검증에서 다시 확인해요.',
-      source: en ? 'Agent suggestion' : '에이전트 제안 (suggest)',
-    };
-  }
-  if (gate) {
-    return {
-      confidence: 84,
-      label: en ? `Review & approve ${gate === 'plan' ? 'PLAN' : 'intent'} document` : `${gate === 'plan' ? '계획(PLAN)' : '의도(intent)'} 문서 검토 후 승인`,
-      rationale: en ? 'Approval gate is open. If the document looks right, approve to advance to the next phase.' : '승인 게이트가 열려 있어요. 문서 줄을 눌러 수정 사항이 없으면 바로 승인해 다음 단계를 시작할 수 있어요.',
-      counter: en ? 'If scope or acceptance criteria need edits, send line notes instead of approving.' : '범위나 성공 기준을 고쳐야 한다면 승인 대신 줄 의견으로 수정 요청을 보내세요.',
-      leastSure: en ? 'Verify the document hash (SHA) matches the version you reviewed.' : '승인 기준과 현재 문서 버전(SHA)의 일치 여부를 확인해 주세요.',
-      source: en ? `SDLC ${gate} gate` : `SDLC ${gate} 게이트`,
-    };
-  }
-  if (item.status === 'blocked') {
-    return {
-      confidence: 78,
-      label: item.error
-        ? (en ? 'Fix configuration/path error and retry' : '설정·경로 오류 확인 후 재시도')
-        : (en ? 'Send fix request to agent' : '에이전트에게 수정 지시 보내기'),
-      rationale: item.error || item.sdlc?.action || (en ? 'This task is blocked and needs root-cause inspection before retrying.' : '작업이 막혀 있어 원인을 확인한 뒤 다시 실행해야 해요.'),
-      counter: en ? 'Check logs first to verify whether the blocker is an external environment issue.' : '바로 재시도하기 전에 로그에서 실패 원인이 환경 문제인지 확인하세요.',
-      leastSure: en ? 'Whether external environment or permission blockers are resolved is unknown until rerun.' : '외부 환경·권한 오류가 이미 해소됐는지는 재실행 전까지 알 수 없어요.',
-      source: en ? 'Blocked state analysis' : '막힘 상태 분석',
-    };
-  }
-  return {
-    confidence: 75,
-    label: en ? 'Send a brief answer to unblock the next step' : '현재 질문에 짧게 답해 다음 단계로 넘기기',
-    rationale: item.waiting || (en ? 'The agent is waiting for your direction.' : '에이전트가 운영자의 방향 확인을 기다리고 있어요.'),
-    counter: en ? 'Use the Ask AI tab first if you want code or context verification before replying.' : '근거가 부족하면 AI 질문 탭에서 먼저 확인한 뒤 결정할 수 있어요.',
-    leastSure: en ? 'Additional scope or priority constraints have not been confirmed yet.' : '추가 요구사항이나 우선순위 변경 여부가 아직 확정되지 않았어요.',
-    source: en ? 'Default waiting guidance' : '대기 항목 기본 권장',
-  };
-}
-
 /* ───────────── Navigation ───────────── */
 const BRAND = `<svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true" focusable="false"><rect x="9" y="3" width="10" height="22" rx="2.5" fill="currentColor"/><rect x="4" y="24" width="20" height="1.5" rx=".75" fill="currentColor" opacity=".45"/></svg>`;
 
@@ -858,7 +774,7 @@ function viewHead(id, title, sub, actions = '') {
 }
 
 /* ───────────── Tab 1: Decisions (Plannotator Decision Inbox) ───────────── */
-const evTabs = () => [['metrics', tr('inbox.ev.metrics')], ['diff', tr('inbox.ev.diff')], ['logs', tr('inbox.ev.logs')], ['checks', tr('inbox.ev.checks')]];
+const evTabs = () => [['overview', tr('inbox.ev.overview')], ['diff', tr('inbox.ev.diff')], ['logs', tr('inbox.ev.logs')], ['metrics', tr('inbox.ev.metrics')]];
 
 function renderInbox() {
   const panel = $('#panel-inbox');
@@ -900,6 +816,16 @@ function renderInbox() {
   renderDecisionDetail(current);
 }
 
+function decisionModelFor(item, { art = null, goal = null, gate = '', ticketLabel = '' } = {}) {
+  const canOpenTerminal = Boolean(window.todoApp?.openTerminal && S.appState.terminal);
+  const escapedWarn = Boolean(item?.exec && (
+    displayCommand(Array.isArray(item.exec?.argv) ? item.exec.argv : []).escaped
+    || shellWord(item.exec?.cwd || '').escaped
+    || visibleText(item.exec?.why || '').escaped
+  ));
+  return buildDecisionModel({ item, art, goal, gate, ticketLabel, lang: L(), embeddedCmd: embeddedCommandOf(item), canOpenTerminal, escapedWarn });
+}
+
 function renderDecisionList(pending, held) {
   const host = $('#dlist');
   if (!host) return;
@@ -908,13 +834,12 @@ function renderDecisionList(pending, held) {
     const ti = ticketInfoOf(it);
     const goal = goalForItem(it.id);
     const gate = gateOf(it);
-    const badge = goal?.stage === 'prototype_gate' ? tr('inbox.badgeProto', { rev: goal.revision })
-      : gate ? tr('inbox.badgeGate', { gate: phaseLabelOf(gate) })
-      : it.status === 'blocked' ? tr('inbox.badgeBlocked') : tr('inbox.badgeAnswer');
+    const art = S.artifacts.get(it.id)?.data || null;
+    const dm = decisionModelFor(it, { art, goal, gate, ticketLabel: ti?.label || '' });
     return `<li><button type="button" class="dl-item${cur ? ' is-selected' : ''}${heldFlag ? ' is-done' : ''}" data-action="select-decision" data-id="${h(it.id)}" ${cur ? 'aria-current="true"' : ''}>
       ${ti ? `<span class="dl-key">${h(ti.label)}</span>` : ''}
-      <span class="dl-title">${h(it.title)}</span>
-      <span class="dl-meta">${h(badge)}</span>
+      <span class="dl-title">${h(dm.listTitle)}</span>
+      <span class="dl-meta">${h(dm.kindLabel)}</span>
     </button></li>`;
   };
   preserve(host, () => {
@@ -927,6 +852,78 @@ function renderDecisionList(pending, held) {
   });
 }
 
+function renderMessageDraftCard(draft) {
+  if (!draft) return '';
+  const linksHtml = draft.links?.length
+    ? `<div class="draft-links"><span class="meta">${h(tr('inbox.draftLinks'))}</span><ul>${draft.links.map(l => `<li><a class="ticket-link mono" href="${h(l.url)}" target="sdlc-ticket" rel="noopener" data-action="open-ticket" data-url="${h(l.url)}">${h(l.label)} ↗</a></li>`).join('')}</ul></div>`
+    : '';
+  return `<div class="draft-card" data-testid="message-draft-card">
+    <div class="draft-head">
+      <div>
+        <p class="draft-kicker">${h(tr('inbox.draftTitle'))}</p>
+        ${draft.recipient ? `<p class="draft-to">${h(tr('inbox.draftTo'))} · <strong>${h(draft.recipient)}</strong>${/teams|1:1/i.test(draft.recipient) ? '' : ` <span class="meta">(${h(draft.channel)})</span>`}</p>` : `<p class="draft-to">${h(draft.channel)}</p>`}
+      </div>
+      <button type="button" class="btn btn-quiet" data-testid="btn-copy-draft" data-action="copy-draft" data-draft="${h(draft.body)}">${icon('copy', 16)}<span>${h(tr('inbox.draftCopy'))}</span></button>
+    </div>
+    ${draft.incoming ? `<div class="draft-incoming"><p class="meta">${h(draft.incoming.heading)}</p><p>${h(draft.incoming.text)}</p></div>` : ''}
+    <pre class="draft-body">${h(draft.body)}</pre>
+    ${linksHtml}
+  </div>`;
+}
+
+function renderTerminalCard(item, { stepped = false, primary = true } = {}) {
+  const hasExec = Boolean(item?.exec);
+  const hasRun = Boolean(item?.run);
+  if (!hasExec && !hasRun) return renderEmbeddedCmdBox(item);
+
+  const canOpenTerminal = Boolean(window.todoApp?.openTerminal && S.appState.terminal);
+  const argv = hasExec && Array.isArray(item.exec?.argv) ? item.exec.argv : [];
+  const execCmd = hasExec ? displayCommand(argv) : null;
+  const cwd = hasExec ? shellWord(item.exec?.cwd || '') : null;
+  const why = hasExec ? visibleText(item.exec?.why || tr('cmd.execDefaultWhy')) : null;
+  const resolved = hasExec && item.execPath ? visibleText(item.execPath).text : '';
+  const canRunExec = Boolean(hasExec && S.canExec && resolved && !item.execUnsupported);
+  const escapedWarn = Boolean(execCmd?.escaped || cwd?.escaped || why?.escaped);
+  const titleText = why?.text || tr('cmd.runTitle');
+
+  // Avoid duplicate terminal boxes when both `exec` and `run` exist on one item:
+  // In the macOS app with `run`, prefer opening Terminal unless `exec` triggered an escape warning;
+  // in web or exec-only (or escaped warning), preview/copy the active `exec` command itself.
+  const preferRun = hasRun && (canOpenTerminal || !hasExec) && !escapedWarn;
+  const shownCmd = preferRun ? item.run : (execCmd?.text || item.run || '');
+  const isTerminalExec = hasExec && argv[0] === 'open' && argv.includes('Terminal');
+  const execOpenLabel = isTerminalExec ? tr('cmd.execOpenTerminal') : tr('cmd.execOpen');
+  const step1Label = (preferRun || isTerminalExec) ? tr('inbox.step1') : tr('inbox.step1Cmd');
+  const primaryCls = primary ? ' btn-primary btn-lg' : '';
+  const detailsKey = `cmd:${item.id}`;
+
+  return `<div class="cmd cmd-primary" data-testid="${hasExec ? 'exec-cmd-box' : 'run-cmd-box'}">
+    ${stepped ? `<p class="step-kicker">${h(step1Label)}</p>` : ''}
+    <p class="cmd-heading">${h(titleText)}</p>
+    ${escapedWarn ? `<p class="field-error">${h(tr('cmd.execEscapedWarn'))}</p>` : ''}
+    <div class="controls">
+      ${preferRun ? `
+        <button type="button" class="btn${primaryCls}" data-testid="btn-open-terminal" data-action="open-terminal" data-id="${h(item.id)}" data-cmd="${h(item.run)}" title="${h(tr('cmd.openTerminalHelp'))}">${icon('terminal', 18)}<span>${h(tr('cmd.openTerminal'))}</span></button>
+        ${hasExec ? `<button type="button" class="btn" data-testid="btn-exec-open" data-action="exec-open" data-id="${h(item.id)}" ${canRunExec ? '' : 'aria-disabled="true"'}><span>${h(tr('cmd.runInApp'))}</span></button>` : ''}
+      ` : `
+        <button type="button" class="btn${primaryCls}" data-testid="btn-exec-open" data-action="exec-open" data-id="${h(item.id)}" ${canRunExec ? '' : 'aria-disabled="true"'}>${icon('terminal', 18)}<span>${h(execOpenLabel)}</span></button>
+        ${hasRun && canOpenTerminal ? `<button type="button" class="btn" data-testid="btn-open-terminal" data-action="open-terminal" data-id="${h(item.id)}" data-cmd="${h(item.run)}"><span>${h(tr('cmd.openTerminal'))}</span></button>` : ''}
+      `}
+      ${shownCmd ? `<button type="button" class="btn btn-quiet" data-testid="btn-copy-cmd" data-action="copy-cmd" data-cmd="${h(shownCmd)}">${icon('copy', 16)}<span>${h(tr('cmd.copyCmd'))}</span></button>` : ''}
+    </div>
+    ${preferRun && canOpenTerminal ? `<p class="meta">${h(tr('cmd.openTerminalHelp'))}</p>` : ''}
+    <details class="fold cmd-details" data-keep="${h(detailsKey)}" ${escapedWarn || S.open.has(detailsKey) ? 'open' : ''}>
+      <summary><span>${h(tr('cmd.detailsToggle'))}</span>${icon('down', 16, 'chev')}</summary>
+      <div class="cmd-detail-body">
+        <code>${h(shownCmd)}</code>
+        ${hasRun && hasExec && execCmd?.text && item.run !== execCmd.text ? `<p class="meta mono">${h(preferRun ? execCmd.text : item.run)}</p>` : ''}
+        ${hasExec ? `<p class="meta">${h(tr('cmd.execBin'))} · <span class="mono">${h(resolved || (item.execUnsupported ? tr('cmd.execUnsupported') : tr('cmd.execNotFound')))}</span></p>
+        <p class="meta">${h(tr('cmd.execCwd'))} · <span class="mono">${h(cwd.text)}</span></p>` : ''}
+      </div>
+    </details>
+  </div>`;
+}
+
 function renderDecisionDetail(item) {
   const host = $('#decision');
   if (!host || !item) return;
@@ -936,16 +933,20 @@ function renderDecisionDetail(item) {
   const artEntry = S.artifacts.get(item.id);
   const art = artEntry?.data || null;
   const split = art?.markdown ? splitDevSection(art.markdown) : { plain: '', dev: '', hasDev: false };
-  const rec = deriveRecommendation(item, art);
   const anns = S.ws.annotationsByItemId[item.id] || [];
   const docLines = art?.markdown ? parseDoc(art.markdown) : [];
   const feedEntry = feedEntryOf(S.feed, [item]);
-  const gateLabel = gate === 'plan' ? `${phaseLabelOf('plan')} (PLAN.md)` : `${phaseLabelOf('intent')} (intent.md)`;
-  const questionText = goal?.stage === 'prototype_gate'
-    ? tr('inbox.protoQ', { rev: goal.revision })
-    : item.waiting || (gate ? tr('inbox.gateQ', { gate: gateLabel }) : item.error || item.sdlc?.action || item.title);
-  const plainSummary = item.suggest || glanceOf(art?.markdown || '')?.fields?.['what changes'] || item.sdlc?.action || item.notes?.[0] || tr('inbox.plainFallback');
+  const dm = decisionModelFor(item, { art, goal, gate, ticketLabel: ti?.label || '' });
   const heldFlag = isHeld(item.id);
+  const activeTab = evTabs().some(([id]) => id === S.inbox.tab) ? S.inbox.tab : 'overview';
+  S.inbox.tab = activeTab;
+  const hasDevInfo = Boolean(split.hasDev || item.sdlc || item.error || (dm.rawWaiting && dm.rawWaiting !== dm.askText));
+  const hasStep2 = Boolean(dm.hasCommand && (dm.suggestButtonLabel || dm.choiceButtons.length));
+  const isGateAction = Boolean(goal?.stage === 'prototype_gate' || (gate && art?.sha));
+  const showFixBtn = !isGateAction && !dm.choiceButtons.length && item.status === 'blocked' && !item.error;
+  const hasHigherPrimary = Boolean(isGateAction || dm.hasCommand || dm.manualMessage || dm.choiceButtons.some(c => c.isPrimary));
+  const fixIsPrimary = showFixBtn && !hasHigherPrimary;
+  const suggestIsPrimary = !hasHigherPrimary && !showFixBtn;
 
   preserve(host, () => {
     host.innerHTML = `
@@ -953,48 +954,63 @@ function renderDecisionDetail(item) {
         ${ti ? ticketAnchorHtml(ti, 'ticket-inline') : `<span class="mono">${h(item.id)}</span>`}
         ${item.project ? `<span class="sep">${h(item.project.split(/[\\/]/).pop())}</span>` : ''}
         ${item.sdlc?.phase ? `<span class="sep">${h(tr('task.stageSuffix', { phase: phaseLabelOf(item.sdlc.phase) }))}</span>` : ''}
-        ${feedEntry?.chip ? `<span class="sep">${h(feedEntry.chip)}</span>` : ''}
+        <span class="sep">${h(dm.modeTag || dm.kindLabel)}</span>
+        ${feedEntry?.chip && feedEntry.chip !== dm.modeTag ? `<span class="sep">${h(feedEntry.chip)}</span>` : ''}
         <button type="button" class="btn btn-quiet btn-inline" data-action="open-task" data-id="${h(item.id)}">${h(tr('inbox.openTask'))}</button>
       </div>
-      <h2 class="question" id="decision-q" tabindex="-1">${h(questionText)}</h2>
-      <p class="lede">${h(plainSummary)}</p>
-      ${split.hasDev || item.sdlc || item.error ? `
-        <button type="button" class="btn btn-quiet btn-inline" data-action="dev-toggle" aria-expanded="${S.inbox.dev}" aria-controls="dev-doc">${h(tr('inbox.devBtn'))} ${icon(S.inbox.dev ? 'up' : 'down', 16)}</button>
-        <div class="dev-doc doc" id="dev-doc" ${S.inbox.dev ? '' : 'hidden'}>
-          ${split.hasDev ? renderMarkdown(split.dev) : `<p class="mono">${h(item.error || item.sdlc?.action || tr('inbox.devEmpty'))}</p>`}
+      <h2 class="question" id="decision-q" tabindex="-1">${h(dm.headline)}</h2>
+
+      ${dm.askText || dm.askHint ? `
+        <div class="decision-ask">
+          <p class="decision-ask-kicker">${h(tr('inbox.askKicker'))}</p>
+          ${dm.askText ? `<p class="decision-ask-body">${h(dm.askText)}</p>` : ''}
+          ${dm.askHint ? `<p class="meta">${h(dm.askHint)}</p>` : ''}
         </div>` : ''}
 
-      <section class="pick" aria-labelledby="pick-label">
-        <p class="pick-kicker">${h(tr('inbox.aiPick', { pct: rec.confidence }))}</p>
-        <h3 class="pick-label" id="pick-label">${h(rec.label)}</h3>
-        <p class="pick-why">${h(rec.rationale)}</p>
-        <p class="pick-source">${h(tr('inbox.aiSource', { source: rec.source }))}</p>
-        <details class="fold" data-keep="why" ${S.open.has('why') ? 'open' : ''}>
-          <summary><span>${h(tr('inbox.aiWhy'))}</span>${icon('down', 18, 'chev')}</summary>
-          <dl class="why">
-            <div><dt>${h(tr('inbox.aiCounterDt'))}</dt><dd>${h(rec.counter)}</dd></div>
-            <div><dt>${h(tr('inbox.aiUnsureDt'))}</dt><dd>${h(rec.leastSure)}</dd></div>
-          </dl>
-        </details>
-      </section>
+      ${dm.contextFacts.length ? `
+        <dl class="decision-facts">
+          ${dm.contextFacts.map(f => `<div class="decision-fact"><dt>${h(f.label)}</dt><dd>${h(f.text)}</dd></div>`).join('')}
+        </dl>` : ''}
 
-      ${item.exec ? renderExecBox(item) : ''}
-      ${item.run ? renderRunBox(item) : (!item.exec ? renderEmbeddedCmdBox(item) : '')}
+      ${dm.messageDraft ? renderMessageDraftCard(dm.messageDraft) : ''}
+      ${dm.manualMessage ? `<p class="meta delegate-hint">${h(tr('inbox.delegateMsgHint'))}</p>` : ''}
 
+      ${dm.recommendation ? `
+        <div class="pick" data-testid="recommendation-box">
+          <p class="pick-kicker">${h(tr('inbox.aiPick'))}</p>
+          <h3 class="pick-label" id="pick-label">${h(dm.recommendation.label)}</h3>
+          ${dm.recommendation.rationale ? `<p class="pick-why">${h(dm.recommendation.rationale)}</p>` : ''}
+          ${dm.recommendation.uncertain ? `
+            <details class="fold" data-keep="why" ${S.open.has('why') ? 'open' : ''}>
+              <summary><span>${h(tr('inbox.aiWhy'))}</span>${icon('down', 18, 'chev')}</summary>
+              <dl class="why">
+                <div><dt>${h(tr('inbox.aiUnsureDt'))}</dt><dd>${h(dm.recommendation.uncertain)}</dd></div>
+              </dl>
+            </details>` : ''}
+        </div>` : ''}
+
+      ${renderTerminalCard(item, { stepped: hasStep2, primary: !isGateAction })}
+
+      ${hasStep2 ? `<p class="step-kicker step-kicker-after">${h(tr('inbox.step2'))}</p>` : ''}
       <div class="actions" role="group" aria-label="${h(tr('inbox.actionsAria'))}">
         ${goal?.stage === 'prototype_gate' ? `
           <button type="button" class="btn btn-primary btn-lg" data-action="goal-approve" data-id="${h(goal.id)}">${icon('check', 18)}<span>${h(tr('inbox.approveProto'))}</span></button>
           <button type="button" class="btn" data-action="goal-revise-inbox" data-id="${h(goal.id)}">${h(tr('inbox.reviseProto'))}</button>
         ` : gate && art?.sha ? `
           <button type="button" class="btn btn-primary btn-lg" data-action="approve-gate" data-id="${h(item.id)}" data-gate="${h(gate)}" data-sha="${h(art.sha)}">${icon('check', 18)}<span>${h(tr('inbox.approveGate', { gate: phaseLabelOf(gate) }))}</span></button>
-        ` : item.choices?.length ? item.choices.map((c, idx) => {
-          const picked = (Number.isInteger(item.pick) && item.pick >= 1 ? item.pick - 1 : 0) === idx;
-          return `<button type="button" class="btn${picked ? ' btn-primary btn-lg' : ''}" data-action="pick-choice" data-id="${h(item.id)}" data-opt="${h(c)}">${picked ? icon('check', 18) : ''}<span>${h(c)}</span></button>`;
-        }).join('')
-        : item.status === 'blocked' && !item.error ? `
-          <button type="button" class="btn btn-primary btn-lg" data-action="fix-item" data-id="${h(item.id)}">${icon('play', 18)}<span>${h(tr('inbox.fix'))}</span></button>
-        ` : item.suggest ? `
-          <button type="button" class="btn btn-primary btn-lg" data-action="pick-choice" data-id="${h(item.id)}" data-opt="${h(item.suggest)}">${icon('check', 18)}<span>${h(tr('inbox.pickSuggested'))}</span></button>
+        ` : ''}
+        ${dm.manualMessage ? `
+          <button type="button" class="btn${!isGateAction && !dm.hasCommand ? ' btn-primary btn-lg' : ''}" data-testid="btn-delegate-message" data-action="delegate-message" data-id="${h(item.id)}" data-recipient="${h(dm.manualMessage.recipient)}" data-channel="${h(dm.manualMessage.channel)}">${icon('send', 18)}<span>${h(tr('inbox.delegateMsgBtn'))}</span></button>
+        ` : ''}
+        ${!isGateAction && dm.choiceButtons.length ? dm.choiceButtons.map(c => {
+          const primary = c.isPrimary && !dm.hasCommand && !dm.manualMessage;
+          return `<button type="button" class="btn${primary ? ' btn-primary btn-lg' : ''}" data-action="pick-choice" data-id="${h(item.id)}" data-opt="${h(c.value)}">${primary ? icon('check', 18) : ''}<span>${h(c.label)}</span></button>`;
+        }).join('') : ''}
+        ${showFixBtn ? `
+          <button type="button" class="btn${fixIsPrimary ? ' btn-primary btn-lg' : ''}" data-action="fix-item" data-id="${h(item.id)}">${icon('play', 18)}<span>${h(tr('inbox.fix'))}</span></button>
+        ` : ''}
+        ${!isGateAction && !dm.choiceButtons.length && dm.suggestButtonLabel ? `
+          <button type="button" class="btn${suggestIsPrimary ? ' btn-primary btn-lg' : ''}" data-testid="btn-suggest-reply" data-action="pick-choice" data-id="${h(item.id)}" data-opt="${h(dm.suggestText)}">${suggestIsPrimary ? icon('check', 18) : icon('check', 16)}<span>${h(dm.suggestButtonLabel)}</span></button>
         ` : ''}
         ${anns.length ? `<button type="button" class="btn" data-action="send-annotations" data-id="${h(item.id)}">${h(tr('inbox.diff.sendNotes', { n: anns.length }))}</button>` : ''}
         ${heldFlag
@@ -1006,8 +1022,8 @@ function renderDecisionDetail(item) {
 
       <div class="composer-box">
         <div class="tabs" role="tablist" aria-label="${h(tr('inbox.inputModeAria'))}">
-          <button type="button" role="tab" class="tab" data-action="inbox-mode" data-id="reply" aria-selected="${S.inbox.mode === 'reply'}">${h(tr('inbox.replyTab'))}</button>
-          <button type="button" role="tab" class="tab" data-action="inbox-mode" data-id="ask" aria-selected="${S.inbox.mode === 'ask'}">${h(tr('inbox.askTab'))}</button>
+          <button type="button" role="tab" class="tab" data-action="inbox-mode" data-id="reply" aria-selected="${S.inbox.mode === 'reply'}" tabindex="${S.inbox.mode === 'reply' ? 0 : -1}">${h(tr('inbox.replyTab'))}</button>
+          <button type="button" role="tab" class="tab" data-action="inbox-mode" data-id="ask" aria-selected="${S.inbox.mode === 'ask'}" tabindex="${S.inbox.mode === 'ask' ? 0 : -1}">${h(tr('inbox.askTab'))}</button>
         </div>
         ${S.inbox.mode === 'reply' ? `
           <form class="field-row" data-form="inbox-reply" data-id="${h(item.id)}" novalidate>
@@ -1017,10 +1033,17 @@ function renderDecisionDetail(item) {
           </form>` : renderAskBox(item)}
       </div>
 
+      ${hasDevInfo ? `
+        <button type="button" class="btn btn-quiet btn-inline" data-action="dev-toggle" aria-expanded="${S.inbox.dev}" aria-controls="dev-doc">${h(tr('inbox.devBtn'))} ${icon(S.inbox.dev ? 'up' : 'down', 16)}</button>
+        <div class="dev-doc doc" id="dev-doc" ${S.inbox.dev ? '' : 'hidden'}>
+          ${dm.rawWaiting ? `<p class="meta mono">${h(dm.rawWaiting)}</p>` : ''}
+          ${split.hasDev ? renderMarkdown(split.dev) : (item.error || item.sdlc?.action ? `<p class="mono">${h(item.error || item.sdlc.action)}</p>` : (!dm.rawWaiting ? `<p class="mono">${h(tr('inbox.devEmpty'))}</p>` : ''))}
+        </div>` : ''}
+
       <div class="tabs" role="tablist" aria-label="${h(tr('inbox.evAria'))}">
-        ${evTabs().map(([id, label]) => `<button type="button" role="tab" class="tab" id="evtab-${id}" data-action="ev-tab" data-id="${id}" aria-selected="${S.inbox.tab === id}" aria-controls="ev-panel" tabindex="${S.inbox.tab === id ? 0 : -1}">${h(label)}${id === 'diff' && anns.length ? ` <span class="count">${anns.length}</span>` : ''}</button>`).join('')}
+        ${evTabs().map(([id, label]) => `<button type="button" role="tab" class="tab" id="evtab-${id}" data-action="ev-tab" data-id="${id}" aria-selected="${activeTab === id}" aria-controls="ev-panel" tabindex="${activeTab === id ? 0 : -1}">${h(label)}${id === 'diff' && anns.length ? ` <span class="count">${anns.length}</span>` : ''}</button>`).join('')}
       </div>
-      <div class="ev-panel" id="ev-panel" role="tabpanel" aria-labelledby="evtab-${S.inbox.tab}">${renderEvidencePanel(item, art, docLines, anns)}</div>`;
+      <div class="ev-panel" id="ev-panel" role="tabpanel" aria-labelledby="evtab-${activeTab}">${renderEvidencePanel(item, art, docLines, anns)}</div>`;
   });
   addCopyButtons(host, COPY_OPTS);
   hydrateEvidenceImages(host);
@@ -1045,20 +1068,6 @@ function hydrateEvidenceImages(host) {
   }
 }
 
-function renderRunBox(item) {
-  if (!item?.run) return '';
-  const canOpen = Boolean(window.todoApp?.openTerminal && S.appState.terminal);
-  return `<div class="cmd" data-testid="run-cmd-box">
-    <p class="meta">${h(tr('cmd.runTitle'))}</p>
-    <code>${h(item.run)}</code>
-    <div class="controls">
-      <button type="button" class="btn btn-primary" data-testid="btn-open-terminal" data-action="open-terminal" data-id="${h(item.id)}" data-cmd="${h(item.run)}" title="${h(tr('cmd.openTerminalHelp'))}">${icon('terminal', 18)}<span>${h(tr('cmd.openTerminal'))}</span></button>
-      <button type="button" class="btn" data-testid="btn-copy-cmd" data-action="copy-cmd" data-cmd="${h(item.run)}">${icon('copy', 18)}<span>${h(tr('cmd.copyCmd'))}</span></button>
-    </div>
-    ${canOpen ? `<p class="meta">${h(tr('cmd.openTerminalHelp'))}</p>` : ''}
-  </div>`;
-}
-
 function renderEmbeddedCmdBox(item) {
   const cmd = embeddedCommandOf(item);
   if (!cmd) return '';
@@ -1067,26 +1076,6 @@ function renderEmbeddedCmdBox(item) {
     <code>${h(cmd)}</code>
     <div class="controls">
       <button type="button" class="btn" data-testid="btn-copy-cmd" data-action="copy-cmd" data-cmd="${h(cmd)}">${icon('copy', 18)}<span>${h(tr('cmd.copyCmd'))}</span></button>
-    </div>
-  </div>`;
-}
-
-function renderExecBox(item) {
-  const argv = Array.isArray(item.exec?.argv) ? item.exec.argv : [];
-  const cmd = displayCommand(argv);
-  const cwd = shellWord(item.exec?.cwd || '');
-  const why = visibleText(item.exec?.why || tr('cmd.execDefaultWhy'));
-  const resolved = item.execPath ? visibleText(item.execPath).text : '';
-  const canRun = Boolean(S.canExec && resolved && !item.execUnsupported);
-  return `<div class="cmd" data-testid="exec-cmd-box">
-    <p class="meta">${h(tr('cmd.execTitle', { why: why.text }))}</p>
-    <code>${h(cmd.text)}</code>
-    <p class="meta">${h(tr('cmd.execBin'))} · <span class="mono">${h(resolved || (item.execUnsupported ? tr('cmd.execUnsupported') : tr('cmd.execNotFound')))}</span></p>
-    <p class="meta">${h(tr('cmd.execCwd'))} · <span class="mono">${h(cwd.text)}</span></p>
-    ${cmd.escaped || cwd.escaped || why.escaped ? `<p class="field-error">${h(tr('cmd.execEscapedWarn'))}</p>` : ''}
-    <div class="controls">
-      <button type="button" class="btn btn-primary" data-testid="btn-exec-open" data-action="exec-open" data-id="${h(item.id)}" ${canRun ? '' : 'aria-disabled="true"'}>${icon('terminal', 18)}<span>${h(tr('cmd.execOpen'))}</span></button>
-      <button type="button" class="btn" data-testid="btn-copy-cmd" data-action="copy-cmd" data-cmd="${h(cmd.text)}">${icon('copy', 18)}<span>${h(tr('cmd.copyCmd'))}</span></button>
     </div>
   </div>`;
 }
@@ -1184,11 +1173,19 @@ function renderEvidencePanel(item, art, docLines, anns) {
         <pre class="term mono">${evLogs.map(e => `[${h(e.at || '')}] ${h(e.who || '')}: ${h(e.what || '')}`).join('\n') || h(tr('inbox.logs.empty'))}</pre>
       </div>`;
     }
+    case 'overview':
     case 'checks': {
       const imgs = art?.markdown ? evidenceLinks(glanceOf(art.markdown)?.fields?.evidence) : [];
-      return `
-        ${imgs.length ? `<div class="evidence-grid">${imgs.map(img => `<figure><img data-ev-id="${h(item.id)}" data-ev-src="${h(img.target)}" alt="${h(img.label)}"><figcaption>${h(img.label)}</figcaption></figure>`).join('')}</div>` : ''}
-        ${art?.markdown ? `<div class="doc">${renderMarkdown(splitDevSection(art.markdown).plain)}</div>` : `<p class="empty-line">${h(tr('inbox.checks.empty'))}</p>`}`;
+      if (art?.markdown) {
+        return `
+          ${imgs.length ? `<div class="evidence-grid">${imgs.map(img => `<figure><img data-ev-id="${h(item.id)}" data-ev-src="${h(img.target)}" alt="${h(img.label)}"><figcaption>${h(img.label)}</figcaption></figure>`).join('')}</div>` : ''}
+          <div class="doc">${renderMarkdown(splitDevSection(art.markdown).plain)}</div>`;
+      }
+      const notes = Array.isArray(item.notes) ? item.notes.filter(Boolean) : [];
+      if (notes.length) {
+        return `<ul class="list">${notes.slice(-6).reverse().map(n => `<li class="li"><span class="li-main"><span>${h(n)}</span></span></li>`).join('')}</ul>`;
+      }
+      return `<p class="empty-line">${h(tr('inbox.overview.empty'))}</p>`;
     }
     default: return '';
   }
@@ -1971,12 +1968,11 @@ function renderTaskDetail(host, id) {
       <div class="drawer-body">
         ${needsHuman(item) ? `<div class="callout">
           <p class="callout-kicker">${h(tr('task.needsCallout'))}</p>
-          <p class="callout-text">${h(item.waiting || item.sdlc?.action || tr('task.needsFallback'))}</p>
+          <p class="callout-text">${h(decisionModelFor(item, { art: S.artifacts.get(item.id)?.data || null, goal: goalForItem(item.id), gate: gateOf(item), ticketLabel: ti?.label || '' }).calloutText || item.sdlc?.action || tr('task.needsFallback'))}</p>
           ${WINDOW_KIND ? '' : `<button type="button" class="btn btn-primary" data-action="goto-decision" data-id="${h(item.id)}">${h(tr('task.openInbox'))}</button>`}
         </div>` : ''}
 
-        ${item.exec ? renderExecBox(item) : ''}
-        ${item.run ? renderRunBox(item) : (!item.exec ? renderEmbeddedCmdBox(item) : '')}
+        ${renderTerminalCard(item)}
 
         ${subs.length ? `
           <section aria-labelledby="lanes-title">
@@ -2457,7 +2453,12 @@ const ACTIONS = {
     $('#decision-q')?.focus({ preventScroll: true });
   },
   'dev-toggle': () => { S.inbox.dev = !S.inbox.dev; renderInbox(); },
-  'ev-tab': el => { S.inbox.tab = el.dataset.id; S.inbox.composerLine = null; renderInbox(); },
+  'ev-tab': el => {
+    S.inbox.tab = el.dataset.id;
+    S.inbox.composerLine = null;
+    renderInbox();
+    $(`#evtab-${CSS.escape(S.inbox.tab)}`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  },
   'inbox-mode': el => {
     S.inbox.mode = el.dataset.id;
     if (S.inbox.mode === 'ask' && S.inbox.id) void ensureAsk(S.inbox.id);
@@ -2501,6 +2502,19 @@ const ACTIONS = {
     persistWorkspace(true); renderAll();
   },
   'copy-cmd': el => { void copyCommandText(el.dataset.cmd || ''); },
+  'copy-draft': async el => {
+    const ok = await copyCommandText(el.dataset.draft || '', { silent: true });
+    toast(ok ? tr('inbox.draftCopied') : tr('toast.copyBlocked'));
+  },
+  'delegate-message': async el => {
+    const item = itemById(el.dataset.id);
+    if (!item) return;
+    const text = tr('inbox.delegateMsgReply', { recipient: el.dataset.recipient || '', channel: el.dataset.channel || 'Teams' });
+    try {
+      await sendItemOp('reply', item, { text });
+      toast(tr('toast.choiceSent', { opt: tr('inbox.delegateMsgBtn') }));
+    } catch (err) { toast(tr('toast.choiceFail', { err: err.message })); }
+  },
   'open-terminal': el => {
     const cmd = el.dataset.cmd || '';
     if (!cmd) return;
@@ -2942,8 +2956,15 @@ document.addEventListener('keydown', e => {
     let i = tabs.indexOf(tab);
     i = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
     e.preventDefault();
-    ACTIONS[tabs[i].dataset.action]?.(tabs[i]);
-    tabs[i].focus();
+    const target = tabs[i];
+    const action = target.dataset.action || '';
+    const targetId = target.dataset.id || '';
+    const domId = target.id || '';
+    ACTIONS[action]?.(target);
+    const live = (domId && document.getElementById(domId))
+      || (action ? $(`[role="tab"][data-action="${CSS.escape(action)}"][data-id="${CSS.escape(targetId)}"]`) : null)
+      || target;
+    live?.focus();
   }
 });
 
