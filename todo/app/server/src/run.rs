@@ -90,19 +90,22 @@ pub struct Captured { pub status: Option<ExitStatus>, pub out: Vec<u8>, pub err:
 /// Runs a child to its end, reading at most MAX_BUFFER of each stream: past that, or past `timeout`, it is stopped, as
 /// Node's execFile does. A process it left behind holding a pipe is not waited for then.
 pub fn capture(command: &mut Command, input: Option<Vec<u8>>, timeout: Option<Duration>) -> std::io::Result<Captured> {
+    capture_limit(command, input, timeout, MAX_BUFFER)
+}
+pub fn capture_limit(command: &mut Command, input: Option<Vec<u8>>, timeout: Option<Duration>, limit: usize) -> std::io::Result<Captured> {
     command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn()?;
     let stop = Arc::new(AtomicBool::new(false));
-    let result = follow(&mut child, input, timeout, &stop);
+    let result = follow(&mut child, input, timeout, &stop, limit);
     stop.store(true, Ordering::SeqCst);
     if !matches!(&result, Ok(Captured { status: Some(_), over: None, .. })) { end(&mut child); }
     result
 }
-fn follow(child: &mut Child, input: Option<Vec<u8>>, timeout: Option<Duration>, stop: &Arc<AtomicBool>) -> std::io::Result<Captured> {
+fn follow(child: &mut Child, input: Option<Vec<u8>>, timeout: Option<Duration>, stop: &Arc<AtomicBool>, limit: usize) -> std::io::Result<Captured> {
     let until = timeout.map(|t| Instant::now() + t);
     let (tell, events) = mpsc::channel();
-    let out = collect(child.stdout.take().map(file), "stdout", stop.clone(), tell.clone())?;
-    let err = collect(child.stderr.take().map(file), "stderr", stop.clone(), tell.clone())?;
+    let out = collect(child.stdout.take().map(file), "stdout", stop.clone(), tell.clone(), limit)?;
+    let err = collect(child.stderr.take().map(file), "stderr", stop.clone(), tell.clone(), limit)?;
     if let (Some(input), Some(mut pipe)) = (input, child.stdin.take()) {
         std::thread::Builder::new().spawn(move || { use std::io::Write; let _ = pipe.write_all(&input); })?;
     }
@@ -163,7 +166,7 @@ fn read_some(pipe: &mut Pipe, buffer: &mut [u8], stop: &AtomicBool) -> usize {
     }
 }
 type Collected = Arc<Mutex<Vec<u8>>>;
-fn collect(pipe: Option<Pipe>, name: &'static str, stop: Arc<AtomicBool>, tell: mpsc::Sender<Option<&'static str>>) -> std::io::Result<Collected> {
+fn collect(pipe: Option<Pipe>, name: &'static str, stop: Arc<AtomicBool>, tell: mpsc::Sender<Option<&'static str>>, limit: usize) -> std::io::Result<Collected> {
     let bytes = Collected::default();
     let Some(mut pipe) = pipe else { let _ = tell.send(None); return Ok(bytes) };
     let kept = bytes.clone();
@@ -173,7 +176,7 @@ fn collect(pipe: Option<Pipe>, name: &'static str, stop: Arc<AtomicBool>, tell: 
             let n = read_some(&mut pipe, &mut buffer, &stop);
             if n == 0 { break; }
             let mut kept = super::locked(&kept);
-            let room = (MAX_BUFFER - kept.len()).min(n);
+            let room = (limit - kept.len()).min(n);
             kept.extend_from_slice(&buffer[..room]);
             if n > room { let _ = tell.send(Some(name)); return; }
         }

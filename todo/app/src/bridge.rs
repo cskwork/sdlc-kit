@@ -1,5 +1,5 @@
 //! What the board page may ask of the shell (`window.todoApp`, board.rs). The capability lets only the current
-//! server's origin in the board window call these; each call checks that again, because an earlier server's origin
+//! server's origin in the board and detail windows call these; each call checks that again, because an earlier server's origin
 //! stays allowed for the life of the process.
 use crate::model::Model;
 use crate::{board, fonts, links, lock, prefs, system, Shell};
@@ -7,7 +7,7 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use tauri::{AppHandle, State, WebviewWindow};
 
-pub const COMMANDS: [&str; 7] = ["ticket", "app_state", "save_memo", "save_view", "open_terminal", "unsent", "quit"];
+pub const COMMANDS: [&str; 8] = ["ticket", "app_state", "save_memo", "save_view", "open_terminal", "open_window", "unsent", "quit"];
 
 /// A memo's longest text, in bytes.
 const MEMO_LIMIT: usize = 64 * 1024;
@@ -25,8 +25,28 @@ fn check(window: &WebviewWindow, shell: &Shell, proof: &str, trust: Trust) -> Re
     // A page that asks has come up, so the window has an address.
     let here = window.url().map_err(|e| e.to_string())?;
     let shared = lock(&shell.shared);
-    let ok = match trust { Trust::Page => shared.is_page(here.as_str(), proof), Trust::Granted => shared.is_granted(here.as_str(), proof) };
-    if window.label() == board::LABEL && ok { Ok(()) } else { Err("not the board".into()) }
+    let ok = match (window.label(), trust) {
+        (board::LABEL, Trust::Page) => shared.is_page(here.as_str(), proof),
+        (board::LABEL | board::DETAIL_LABEL, _) => shared.is_granted(here.as_str(), proof),
+        _ => false,
+    };
+    if ok { Ok(()) } else { Err("not the board".into()) }
+}
+
+fn validate_detail_window(kind: &str, id: Option<&str>) -> Result<(), String> {
+    if !matches!(kind, "task" | "bot" | "org" | "settings") { return Err("invalid window kind".into()); }
+    if id.is_some_and(|id| id.len() > 128 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))) {
+        return Err("invalid window id".into());
+    }
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn open_window(app: AppHandle, window: WebviewWindow, shell: State<'_, Shell>, proof: String, kind: String, id: Option<String>) -> Result<(), String> {
+    check(&window, &shell, &proof, Trust::Granted)?;
+    validate_detail_window(&kind, id.as_deref())?;
+    board::open_detail(&app, &kind, id.as_deref().unwrap_or(""));
+    Ok(())
 }
 
 /// Shows a ticket beside the board (`follow`: moves only an open ticket window).
@@ -64,13 +84,15 @@ pub struct AppState {
 #[tauri::command(async)]
 pub fn app_state(window: WebviewWindow, shell: State<'_, Shell>, proof: String) -> Result<AppState, String> {
     check(&window, &shell, &proof, Trust::Granted)?;
+    let is_board = window.label() == board::LABEL;
     let fonts: Vec<Font> = fonts::installed().into_iter().map(|(name, file)| Font { name, file }).collect();
     let prefs = lock(&shell.prefs).clone();
     // Only a font found on this machine leads; a file that is gone falls back to the board's own order.
     let font = if fonts.iter().any(|font| font.file == prefs.font) { prefs.font.clone() } else { String::new() };
     Ok(AppState { memos: prefs.memos.clone(), size: prefs.size(), sizes: prefs::SIZE, font, fonts,
         terminal: system::has_terminal(), follows: cfg!(target_os = "macos"), error: lock(&shell.prefs_error).clone(),
-        carried: lock(&shell.carried).take(), view: lock(&shell.picked).take().map(board::View::name) })
+        carried: is_board.then(|| lock(&shell.carried).take()).flatten(),
+        view: is_board.then(|| lock(&shell.picked).take().map(board::View::name)).flatten() })
 }
 
 /// Keeps the person's memo on an item in the app's own file; an empty one is dropped.
@@ -124,8 +146,10 @@ pub fn open_terminal(window: WebviewWindow, shell: State<'_, Shell>, proof: Stri
 #[tauri::command(async)]
 pub fn unsent(window: WebviewWindow, shell: State<'_, Shell>, proof: String, unsent: bool) -> Result<(), String> {
     check(&window, &shell, &proof, Trust::Page)?;
-    lock(&shell.shared).unsent = unsent;
-    crate::quit::answered();
+    if window.label() == board::LABEL {
+        lock(&shell.shared).unsent = unsent;
+        crate::quit::answered();
+    }
     Ok(())
 }
 
@@ -140,6 +164,19 @@ pub fn quit(app: AppHandle, window: WebviewWindow, shell: State<'_, Shell>, proo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detail_window_accepts_only_known_kinds_and_literal_ids() {
+        for kind in ["task", "bot", "org", "settings"] {
+            for id in [None, Some(""), Some("A-z_09.:")] { assert_eq!(validate_detail_window(kind, id), Ok(())); }
+        }
+        for kind in ["", "Task", "board", "task&other=1"] { assert!(validate_detail_window(kind, None).is_err()); }
+        assert!(validate_detail_window("task", Some(&"a".repeat(128))).is_ok());
+        assert!(validate_detail_window("task", Some(&"a".repeat(129))).is_err());
+        for id in ["a b", "a/b", "a#b", "a&b", "a%3Ab", "a\nb", "한글"] {
+            assert!(validate_detail_window("task", Some(id)).is_err(), "{id:?}");
+        }
+    }
 
     #[test]
     fn only_the_command_on_screen_is_typed() {

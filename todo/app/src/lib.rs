@@ -287,7 +287,7 @@ fn start() -> Result<(), String> {
     }
     let app = builder
         .manage(shell)
-        .invoke_handler(tauri::generate_handler![bridge::ticket, bridge::app_state, bridge::save_memo, bridge::save_view, bridge::open_terminal, bridge::unsent, bridge::quit])
+        .invoke_handler(tauri::generate_handler![bridge::ticket, bridge::app_state, bridge::save_memo, bridge::save_view, bridge::open_terminal, bridge::open_window, bridge::unsent, bridge::quit])
         .setup(move |app| {
             let handle = app.handle().clone();
             // Without a tray (a desktop that has none) the window is the only way in: it opens now, and closing it
