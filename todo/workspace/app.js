@@ -3,19 +3,23 @@
 // /api/artifact, /api/evidence, /api/item, /api/approve, /api/exec, /api/ask, /api/workspace)
 // and the Tauri desktop bridge (window.todoApp). Strict CSP: zero inline styles or scripts.
 import {
-  MENU_IDS, PINNED_MENUS, MENU_LABEL, MENU_ICON,
+  MENU_IDS, PINNED_MENUS, MENU_ICON, ADVISORS, COMMON_SKILLS, SCHEDULES,
   MODELS, MODEL_SHORT, PROVIDERS, EFFORTS,
   DEFAULT_PREFS, PREF_CHOICES, GOAL_ROOM_ID, ROOMS, DECOMPOSE_PRESETS,
   GOAL_TRACK, AUTO_STAGES, stageById, defaultState,
   createAutoGoalRecord, advanceGoalStep, requestPrototypeRevision, approvePrototypeAndLaunch, prototypePlan,
   decomposeGoal,
 } from './defaults.js';
+import {
+  t, normalizeLang, LANG_CHOICES, LANG_LABELS,
+  EN_ROOMS, EN_ADVISORS, EN_PRESETS, EN_COMMON_SKILLS, EN_SCHEDULES, EN_GOAL_STAGES,
+} from './i18n.js';
 import { icon } from './icons.js';
 import { parseDoc, viewerHtml, exportMarkdown, replyLine } from './plannotator.js';
 import { renderMarkdown, addCopyButtons } from './markdown.js';
 import { gateOf, statusOf, ticketOf, glanceOf, evidenceLinks, feedEntryOf, displayCommand, shellWord, visibleText } from '../status.mjs';
 
-/* ───────────── Utilities ───────────── */
+/* ───────────── Utilities & Localization ───────────── */
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -25,24 +29,122 @@ const uid = (() => { let n = 0; return p => `${p}-${Date.now().toString(36)}-${+
 const modelTag = (model, effort) => `${MODEL_SHORT[model] || model || 'Opus 5.5'} ${effort || 'medium'}`;
 const isHttp = url => typeof url === 'string' && /^https?:\/\//i.test(url.trim());
 const timeShort = (date = new Date()) => `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
-const PHASE_LABEL = { intent: '의도', plan: '계획', build: '구현', evidence: '근거', deliver: '전달', done: '완료', general: '일반' };
-const SUB_STATUS = { working: '작업 중', done: '완료', blocked: '막힘', queued: '대기', paused: '일시 중지' };
 const SUB_TONE = { working: 'live', blocked: 'risk', paused: 'warn' };
 
+const L = () => normalizeLang(S.ws?.prefs?.lang);
+const tr = (key, vars) => t(L(), key, vars);
+const menuLabel = id => tr(`menu.${id}`);
+const phaseLabelOf = p => tr(`phase.${p}`);
+const subStatusLabel = s => tr(`sub.${s}`);
+
+const DEFAULT_ADVISOR_MAP = new Map(ADVISORS.map(a => [a.id, a]));
+const DEFAULT_ROOM_MAP = new Map(ROOMS.map(r => [r.id, r]));
+const DEFAULT_COMMON_MAP = new Map(COMMON_SKILLS.map(s => [s.id, s]));
+const DEFAULT_SCHED_MAP = new Map(SCHEDULES.map(j => [j.id, j]));
+
+function advName(a) {
+  if (!a) return '';
+  const def = DEFAULT_ADVISOR_MAP.get(a.id);
+  if (L() === 'en' && EN_ADVISORS[a.id] && (!def || a.name === def.name)) return EN_ADVISORS[a.id].name;
+  return a.name;
+}
+function advSpec(a) {
+  if (!a) return '';
+  const def = DEFAULT_ADVISOR_MAP.get(a.id);
+  if (L() === 'en' && EN_ADVISORS[a.id] && (!def || a.specialty === def.specialty)) return EN_ADVISORS[a.id].specialty;
+  return a.specialty || '';
+}
+function advDiv(a) {
+  if (!a) return '';
+  const def = DEFAULT_ADVISOR_MAP.get(a.id);
+  if (L() === 'en' && EN_ADVISORS[a.id] && (!def || a.division === def.division)) return EN_ADVISORS[a.id].division;
+  return a.division || '';
+}
+function roomDisplay(r) {
+  if (!r) return { name: '', purpose: '' };
+  const def = DEFAULT_ROOM_MAP.get(r.id);
+  const en = EN_ROOMS[r.id];
+  if (L() === 'en' && en) {
+    return {
+      name: !def || r.name === def.name ? en.name : r.name,
+      purpose: !def || r.purpose === def.purpose || r.purpose === '우선순위와 예산을 조율해요.' ? en.purpose : r.purpose,
+    };
+  }
+  return { name: r.name, purpose: r.purpose };
+}
+function commonSkillDisplay(s) {
+  const def = DEFAULT_COMMON_MAP.get(s.id);
+  const en = EN_COMMON_SKILLS[s.id];
+  if (L() === 'en' && en && (!def || s.name === def.name)) return { name: en.name, summary: en.summary };
+  return { name: s.name, summary: s.summary };
+}
+function schedDisplay(j) {
+  const def = DEFAULT_SCHED_MAP.get(j.id);
+  const en = EN_SCHEDULES[j.id];
+  if (L() === 'en' && en && (!def || j.name === def.name)) return { name: en.name, cadence: en.cadence };
+  return { name: j.name, cadence: j.cadence };
+}
+function stageDisplay(id) {
+  const st = stageById(id);
+  const en = EN_GOAL_STAGES[st.id];
+  if (L() === 'en' && en) return { ...st, label: en.label, shortLabel: en.shortLabel, mode: en.mode, who: en.who };
+  return st;
+}
+function activePresets() { return L() === 'en' ? EN_PRESETS : DECOMPOSE_PRESETS; }
+
 function fmtTokens(n) {
-  if (n == null || Number.isNaN(Number(n))) return '미수집';
+  if (n == null || Number.isNaN(Number(n))) return tr('inbox.notCollected');
   const v = Number(n);
   if (v >= 1e6) return (v / 1e6).toFixed(2) + 'M';
   if (v >= 1e3) return (v / 1e3).toFixed(1) + 'k';
   return String(v);
 }
-const fmtCost = v => (v == null || Number.isNaN(Number(v)) ? '비용 미수집' : '$' + Number(v).toFixed(2));
+const fmtCost = v => (v == null || Number.isNaN(Number(v)) ? tr('inbox.metrics.noCost') : '$' + Number(v).toFixed(2));
 const parseRatio = text => { const [a, b] = String(text || '0/3').split('/').map(Number); return [a || 0, Math.max(1, b || 3)]; };
 
 const COPY_OPTS = {
-  t: k => ({ 'copy.label': '복사', 'copy.done': '복사됨', 'copy.failed': '복사 실패' }[k] || k),
+  t: k => ({ 'copy.label': tr('copy'), 'copy.done': tr('copied'), 'copy.failed': tr('copy.failed') }[k] || k),
   announce: msg => toast(msg),
 };
+
+async function copyCommandText(cmd, { silent = false } = {}) {
+  const text = String(cmd || '');
+  if (!text) return false;
+  try {
+    await navigator.clipboard.writeText(text);
+    if (!silent) toast(tr('cmd.copied'));
+    return true;
+  } catch {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.className = 'vh';
+      document.body.append(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      if (!silent) toast(ok ? tr('cmd.copied') : tr('toast.copyBlocked'));
+      return ok;
+    } catch {
+      if (!silent) toast(tr('toast.copyBlocked'));
+      return false;
+    }
+  }
+}
+
+// Extract an explicit command snippet embedded in a waiting note (read-only Copy button only; never sent to open_terminal).
+function embeddedCommandOf(item) {
+  if (!item || item.run || item.exec) return '';
+  const src = String(item.waiting || item.error || '');
+  const backtick = src.match(/`([^`\r\n]{4,240})`/);
+  if (backtick) {
+    const cand = backtick[1].trim();
+    if (/^(?:[a-z0-9_./~-]+(?:\s+|$))/i.test(cand) && (/\s/.test(cand) || /[/.~-]/.test(cand))) return cand;
+  }
+  const openCmd = src.match(/\b((?:open -a Terminal|bash|sh|ssh|kubectl|npm|npx|git|gh|vpn|ncvpn|tailscale)\s+[^\r\n]{2,180})/);
+  if (openCmd) return openCmd[1].trim();
+  return '';
+}
 
 /* ───────────── Auth Token & Standalone Window Params ───────────── */
 const params = new URLSearchParams(location.search);
@@ -116,7 +218,16 @@ function mergeWorkspace(saved) {
     .map(s => ({ ...s, enabled: Boolean(s?.enabled), locked: Boolean(s?.locked) }));
   const cleanSchedules = (Array.isArray(saved.schedules) && saved.schedules.length ? saved.schedules : base.schedules)
     .map(j => ({ ...j, enabled: Boolean(j?.enabled) }));
-  const cleanRooms = rooms.map(r => ({ ...r, unread: Math.max(0, Number(r?.unread) || 0) }));
+  const legacyRoundtableMembers = 'ceo,rnd,pm,finops,hr';
+  const fullRoundtable = base.rooms.find(r => r.id === 'roundtable');
+  const cleanRooms = rooms.map(r => {
+    const next = { ...r, unread: Math.max(0, Number(r?.unread) || 0) };
+    if (next.id === 'roundtable' && fullRoundtable && Array.isArray(next.members) && next.members.join(',') === legacyRoundtableMembers) {
+      next.members = [...fullRoundtable.members];
+      if (next.purpose === '우선순위와 예산을 조율해요.') next.purpose = fullRoundtable.purpose;
+    }
+    return next;
+  });
 
   return {
     ...base,
@@ -139,16 +250,23 @@ function mergeWorkspace(saved) {
 }
 
 function cacheDisplayPrefs() {
-  const { theme, dock, form, density, detailMode, boardView } = S.ws.prefs;
+  const { lang, theme, dock, form, density, detailMode, boardView } = S.ws.prefs;
+  const code = normalizeLang(lang);
+  root.lang = code;
   root.dataset.theme = theme;
   root.dataset.dock = dock;
   root.dataset.form = form;
   root.dataset.density = density;
+  document.title = t(code, 'app.title');
+  const skip = $('.skip-link');
+  if (skip) skip.textContent = t(code, 'skip.main');
+  const nav = $('#nav');
+  if (nav) nav.setAttribute('aria-label', t(code, 'nav.aria'));
   const schemes = { bone: 'light', obsidian: 'dark', system: 'light dark' };
   const meta = $('meta[name="color-scheme"]');
   if (meta) meta.setAttribute('content', schemes[theme] || 'light');
   try {
-    localStorage.setItem('sdlc-workspace-view', JSON.stringify({ theme, dock, form, density, detailMode, boardView }));
+    localStorage.setItem('sdlc-workspace-view', JSON.stringify({ lang: code, theme, dock, form, density, detailMode, boardView }));
   } catch { /* storage unavailable */ }
 }
 
@@ -159,7 +277,7 @@ let lastLocalWsAt = 0;
 function persistWorkspace(immediate = false) {
   cacheDisplayPrefs();
   if (S.wsReadOnlyError) {
-    toast(`기존 workspace.json을 보호하기 위해 저장을 보류했어요: ${S.wsReadOnlyError}`);
+    toast(tr('toast.wsSaveHeld', { err: S.wsReadOnlyError }));
     return;
   }
   const enqueue = () => {
@@ -172,7 +290,7 @@ function persistWorkspace(immediate = false) {
         lastLocalWsAt = Date.now();
         CHANNEL?.postMessage({ type: 'workspace-updated', at: lastLocalWsAt });
       } catch (err) {
-        toast(`워크스페이스 저장 실패: ${err.message}`);
+        toast(tr('toast.wsSaveFail', { err: err.message }));
       } finally {
         wsSavePending = Math.max(0, wsSavePending - 1);
       }
@@ -220,27 +338,27 @@ async function readNdjsonStream(response, onEvent) {
 }
 
 function stepLabel(step) {
-  if (!step) return '생각하는 중…';
-  const name = step.name ? `${step.name} ` : '';
+  if (!step) return tr('step.think');
+  const name = step.name || '';
   switch (step.kind) {
-    case 'context': return '티켓 맥락을 읽고 있어요…';
-    case 'read': return `${name}읽는 중…`;
-    case 'search': return `${name}검색 중…`;
-    case 'list': return `${name}목록 확인 중…`;
-    default: return '답변을 정리하고 있어요…';
+    case 'context': return tr('step.context');
+    case 'read': return name ? tr('step.read', { name }) : tr('step.think');
+    case 'search': return name ? tr('step.search', { name }) : tr('step.think');
+    case 'list': return name ? tr('step.list', { name }) : tr('step.think');
+    default: return tr('step.think');
   }
 }
 
 function chatErrorText(err) {
   const code = err?.code || '';
   const detail = err?.detail || err?.message || '';
-  if (code === 'login') return `에이전트 CLI 로그인이 만료됐어요. 터미널에서 다시 로그인한 뒤 시도해 주세요.${detail ? ` (${detail})` : ''}`;
-  if (code === 'limit') return `모델 사용 한도에 도달했어요. 다른 엔진으로 바꾸거나 잠시 뒤 다시 시도해 주세요.${detail ? ` (${detail})` : ''}`;
-  if (code === 'timeout') return '응답 시간이 초과됐어요. 질문을 조금 더 좁혀서 다시 물어봐 주세요.';
-  if (code === 'busy') return '이 대화방에서 다른 답변이 진행 중이에요. 잠시 뒤 다시 보내 주세요.';
-  if (code === 'missing') return '설치된 Claude Code 또는 Codex CLI를 찾지 못했어요.';
-  if (code === 'closed') return '요청이 중단됐어요.';
-  return detail || '답변 생성 중 오류가 났어요.';
+  if (code === 'login') return `${tr('err.login')}${detail ? ` (${detail})` : ''}`;
+  if (code === 'limit') return `${tr('err.limit')}${detail ? ` (${detail})` : ''}`;
+  if (code === 'timeout') return tr('err.timeout');
+  if (code === 'busy') return tr('err.busy');
+  if (code === 'missing') return tr('err.missing');
+  if (code === 'closed') return tr('err.closed');
+  return detail || tr('err.generic');
 }
 
 /* ───────────── HTTP API & Live SSE ───────────── */
@@ -264,7 +382,7 @@ async function loadWorkspace(silent = false) {
     if (data.capabilities) S.canExec = Boolean(data.capabilities.canExec);
     if (data.error && !data.state) {
       S.wsReadOnlyError = String(data.error);
-      toast(`워크스페이스 읽기 오류로 자동 덮어쓰기를 중지했어요: ${S.wsReadOnlyError}`);
+      toast(tr('toast.wsReadOnly', { err: S.wsReadOnlyError }));
       renderAll();
       return;
     }
@@ -273,7 +391,7 @@ async function loadWorkspace(silent = false) {
     cacheDisplayPrefs();
     renderAll();
   } catch (err) {
-    if (!silent) toast(`워크스페이스 불러오기 실패: ${err.message}`);
+    if (!silent) toast(tr('toast.wsLoadFail', { err: err.message }));
   }
 }
 
@@ -319,7 +437,7 @@ function renderConn() {
   if (!el) return;
   if (S.conn === 'offline') {
     el.hidden = false;
-    el.textContent = '서버 연결이 끊겼어요. 자동으로 다시 연결하고 있어요.';
+    el.textContent = tr('conn.offline');
   } else {
     el.hidden = true;
     el.textContent = '';
@@ -342,9 +460,9 @@ function isExternalTicket(url) {
 function openTicket(url) {
   if (!isHttp(url)) return;
   if (window.todoApp?.ticket) {
-    if (!isExternalTicket(url)) { toast('외부 티켓 주소만 팝업으로 열 수 있어요.'); return; }
+    if (!isExternalTicket(url)) { toast(tr('toast.ticketExternalOnly')); return; }
     ticketUrl = url;
-    window.todoApp.ticket(url, false).catch(err => toast(`티켓 열기 실패: ${err?.message || err}`));
+    window.todoApp.ticket(url, false).catch(err => toast(tr('toast.ticketOpenFail', { err: err?.message || err })));
     return;
   }
   if (ticketWindow && !ticketWindow.closed) {
@@ -357,7 +475,7 @@ function openTicket(url) {
   const left = screen.availLeft || 0;
   const top = screen.availTop || 0;
   const opened = window.open(url, 'sdlc-ticket', `popup=yes,width=${width},height=${height},left=${left},top=${top}`);
-  if (!opened) { toast('브라우저에서 팝업이 차단됐어요. 이 주소의 팝업을 허용해 주세요.'); return; }
+  if (!opened) { toast(tr('toast.popupBlocked')); return; }
   ticketWindow = opened;
   ticketUrl = url;
   opened.focus();
@@ -380,7 +498,7 @@ function followTicket(url) {
 function ticketInfoOf(item) {
   if (!item) return null;
   if (item.link?.url && isHttp(item.link.url)) {
-    const label = ticketOf(item) || item.link.label || item.link.url.split('/').pop() || '티켓';
+    const label = ticketOf(item) || item.link.label || item.link.url.split('/').pop() || tr('toast.ticketFallback');
     return { label, url: item.link.url };
   }
   const scanText = [item.title, ...(item.notes || []), ...(item.events || []).map(e => e.what)].join(' ');
@@ -397,7 +515,7 @@ function ticketUrlByKey(key) {
 
 function ticketAnchorHtml(info, extraClass = '') {
   if (!info?.url) return '';
-  return `<a class="ticket-link mono${extraClass ? ' ' + extraClass : ''}" href="${h(info.url)}" target="sdlc-ticket" rel="noopener" data-action="open-ticket" data-url="${h(info.url)}" title="티켓 팝업 열기 (T)">${h(info.label)} ↗</a>`;
+  return `<a class="ticket-link mono${extraClass ? ' ' + extraClass : ''}" href="${h(info.url)}" target="sdlc-ticket" rel="noopener" data-action="open-ticket" data-url="${h(info.url)}" title="${h(tr('inbox.ticketTitle'))}">${h(info.label)} ↗</a>`;
 }
 
 /* ───────────── Detail Open Mode: Sidebar / Popup / New Window ───────────── */
@@ -408,7 +526,7 @@ function openDetailLayer(kind, id = '') {
   if (mode === 'window' && !WINDOW_KIND) {
     if (window.todoApp?.openWindow) {
       window.todoApp.openWindow(kind, id).catch(err => {
-        toast(`새 창 열기 실패: ${err?.message || err}`);
+        toast(tr('toast.windowOpenFail', { err: err?.message || err }));
         openLayerDialog('sheet', kind, id);
       });
       return;
@@ -425,7 +543,7 @@ function openDetailLayer(kind, id = '') {
       win.focus();
       return;
     }
-    toast('팝업이 차단돼 화면 안 팝업으로 열었어요.');
+    toast(tr('toast.popupFallback'));
     openLayerDialog('sheet', kind, id);
     return;
   }
@@ -524,14 +642,14 @@ function toast(message, action) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'btn btn-quiet';
-    btn.textContent = action.label || '되돌리기';
+    btn.textContent = action.label || tr('undo');
     btn.addEventListener('click', () => { action.run(); el.remove(); });
     el.append(btn);
   }
   const close = document.createElement('button');
   close.type = 'button';
   close.className = 'icon-btn';
-  close.setAttribute('aria-label', '알림 닫기');
+  close.setAttribute('aria-label', tr('toast.closeNotice'));
   close.innerHTML = icon('x', 18);
   close.addEventListener('click', () => el.remove());
   el.append(close);
@@ -606,15 +724,22 @@ function ensureArtifact(itemId) {
 }
 
 function deriveRecommendation(item, artData) {
+  const en = L() === 'en';
   const goal = goalForItem(item.id);
   if (goal && goal.stage === 'prototype_gate') {
     return {
       confidence: 88,
-      label: `프로토타입 v${goal.revision} 승인 · 풀 자동 출시 시작`,
-      rationale: '1차 전략·조사와 2차 프로토타입 1차 점검이 끝났어요. 승인하시면 완전 구현·검증·출시·마케팅까지 자동으로 이어가요.',
-      counter: '화면 동선이나 범위를 더 다듬어야 한다면 아래에서 보완 요청을 남기고 v' + (goal.revision + 1) + '로 다시 받을 수 있어요.',
-      leastSure: '운영자께서 기대하신 세부 인터랙션과 프로토타입 동작이 일치하는지 최종 확인이 필요해요.',
-      source: '#목표 풀 자동 게이트',
+      label: en ? `Approve prototype v${goal.revision} · Start full-auto ship` : `프로토타입 v${goal.revision} 승인 · 풀 자동 출시 시작`,
+      rationale: en
+        ? 'Phase 1 strategy/research and Phase 2 prototype QA are done. Approving starts automated implementation, QA, release, and marketing.'
+        : '1차 전략·조사와 2차 프로토타입 1차 점검이 끝났어요. 승인하시면 완전 구현·검증·출시·마케팅까지 자동으로 이어가요.',
+      counter: en
+        ? `If flows or scope need changes, request revisions below to generate v${goal.revision + 1}.`
+        : '화면 동선이나 범위를 더 다듬어야 한다면 아래에서 보완 요청을 남기고 v' + (goal.revision + 1) + '로 다시 받을 수 있어요.',
+      leastSure: en
+        ? 'Confirm whether the prototype interactions match your expected user flow.'
+        : '운영자께서 기대하신 세부 인터랙션과 프로토타입 동작이 일치하는지 최종 확인이 필요해요.',
+      source: en ? '#goals full-auto gate' : '#목표 풀 자동 게이트',
     };
   }
   const glance = artData?.markdown ? glanceOf(artData.markdown) : null;
@@ -625,59 +750,61 @@ function deriveRecommendation(item, artData) {
     return {
       confidence: 90,
       label: item.choices[pickIdx],
-      rationale: fields.why || fields['what changes'] || '에이전트가 실측 근거와 대안을 비교해 권장한 선택지예요.',
-      counter: '다른 선택지를 고르거나 아래 플랜 줄에 직접 의견을 달아 범위를 조정할 수 있어요.',
-      leastSure: fields['least sure'] || '운영자 판단 기준에 추가 제약이 있는지 아직 확인되지 않았어요.',
-      source: '에이전트 권장 선택지 (pick)',
+      rationale: fields.why || fields['what changes'] || (en ? 'Agent-recommended choice based on measured evidence and trade-offs.' : '에이전트가 실측 근거와 대안을 비교해 권장한 선택지예요.'),
+      counter: en ? 'Pick another option or click document lines below to request scope adjustments.' : '다른 선택지를 고르거나 아래 플랜 줄에 직접 의견을 달아 범위를 조정할 수 있어요.',
+      leastSure: fields['least sure'] || (en ? 'Unstated operator constraints may not yet be reflected.' : '운영자 판단 기준에 추가 제약이 있는지 아직 확인되지 않았어요.'),
+      source: en ? 'Agent pick' : '에이전트 권장 선택지 (pick)',
     };
   }
   if (fields['ai pick']) {
     return {
       confidence: 86,
       label: fields['ai pick'],
-      rationale: fields.why || fields['what changes'] || '문서 요약(At a glance)에 기록된 권장안이에요.',
-      counter: '대안과 비교한 뒤 필요하면 줄 의견으로 수정을 요청할 수 있어요.',
-      leastSure: fields['least sure'] || '문서 밖 환경 변수는 별도 확인이 필요해요.',
-      source: '문서 요약 (At a glance)',
+      rationale: fields.why || fields['what changes'] || (en ? 'Recommended option recorded in At a glance.' : '문서 요약(At a glance)에 기록된 권장안이에요.'),
+      counter: en ? 'Compare alternatives and add line comments if anything should change.' : '대안과 비교한 뒤 필요하면 줄 의견으로 수정을 요청할 수 있어요.',
+      leastSure: fields['least sure'] || (en ? 'External environment factors outside the brief need separate verification.' : '문서 밖 환경 변수는 별도 확인이 필요해요.'),
+      source: en ? 'At a glance summary' : '문서 요약 (At a glance)',
     };
   }
   if (item.suggest) {
     return {
       confidence: 82,
       label: item.suggest,
-      rationale: '에이전트가 현재 진행 맥락에서 제안한 다음 조치예요.',
-      counter: '다른 방향을 원하시면 직접 답변하거나 줄 의견을 남겨 수정할 수 있어요.',
-      leastSure: '세부 실행 결과는 적용 뒤 검증에서 다시 확인해요.',
-      source: '에이전트 제안 (suggest)',
+      rationale: en ? 'Next step suggested by the agent from current context.' : '에이전트가 현재 진행 맥락에서 제안한 다음 조치예요.',
+      counter: en ? 'Reply directly or add line notes if you prefer another direction.' : '다른 방향을 원하시면 직접 답변하거나 줄 의견을 남겨 수정할 수 있어요.',
+      leastSure: en ? 'Exact outcome is verified after applying the change.' : '세부 실행 결과는 적용 뒤 검증에서 다시 확인해요.',
+      source: en ? 'Agent suggestion' : '에이전트 제안 (suggest)',
     };
   }
   if (gate) {
     return {
       confidence: 84,
-      label: `${gate === 'plan' ? '계획(PLAN)' : '의도(intent)'} 문서 검토 후 승인`,
-      rationale: '승인 게이트가 열려 있어요. 문서 줄을 눌러 수정 사항이 없으면 바로 승인해 다음 단계를 시작할 수 있어요.',
-      counter: '범위나 성공 기준을 고쳐야 한다면 승인 대신 줄 의견으로 수정 요청을 보내세요.',
-      leastSure: '승인 기준과 현재 문서 버전(SHA)의 일치 여부를 확인해 주세요.',
-      source: `SDLC ${gate} 게이트`,
+      label: en ? `Review & approve ${gate === 'plan' ? 'PLAN' : 'intent'} document` : `${gate === 'plan' ? '계획(PLAN)' : '의도(intent)'} 문서 검토 후 승인`,
+      rationale: en ? 'Approval gate is open. If the document looks right, approve to advance to the next phase.' : '승인 게이트가 열려 있어요. 문서 줄을 눌러 수정 사항이 없으면 바로 승인해 다음 단계를 시작할 수 있어요.',
+      counter: en ? 'If scope or acceptance criteria need edits, send line notes instead of approving.' : '범위나 성공 기준을 고쳐야 한다면 승인 대신 줄 의견으로 수정 요청을 보내세요.',
+      leastSure: en ? 'Verify the document hash (SHA) matches the version you reviewed.' : '승인 기준과 현재 문서 버전(SHA)의 일치 여부를 확인해 주세요.',
+      source: en ? `SDLC ${gate} gate` : `SDLC ${gate} 게이트`,
     };
   }
   if (item.status === 'blocked') {
     return {
       confidence: 78,
-      label: item.error ? '설정·경로 오류 확인 후 재시도' : '에이전트에게 수정 지시 보내기',
-      rationale: item.error || item.sdlc?.action || '작업이 막혀 있어 원인을 확인한 뒤 다시 실행해야 해요.',
-      counter: '바로 재시도하기 전에 로그에서 실패 원인이 환경 문제인지 확인하세요.',
-      leastSure: '외부 환경·권한 오류가 이미 해소됐는지는 재실행 전까지 알 수 없어요.',
-      source: '막힘 상태 분석',
+      label: item.error
+        ? (en ? 'Fix configuration/path error and retry' : '설정·경로 오류 확인 후 재시도')
+        : (en ? 'Send fix request to agent' : '에이전트에게 수정 지시 보내기'),
+      rationale: item.error || item.sdlc?.action || (en ? 'This task is blocked and needs root-cause inspection before retrying.' : '작업이 막혀 있어 원인을 확인한 뒤 다시 실행해야 해요.'),
+      counter: en ? 'Check logs first to verify whether the blocker is an external environment issue.' : '바로 재시도하기 전에 로그에서 실패 원인이 환경 문제인지 확인하세요.',
+      leastSure: en ? 'Whether external environment or permission blockers are resolved is unknown until rerun.' : '외부 환경·권한 오류가 이미 해소됐는지는 재실행 전까지 알 수 없어요.',
+      source: en ? 'Blocked state analysis' : '막힘 상태 분석',
     };
   }
   return {
     confidence: 75,
-    label: '현재 질문에 짧게 답해 다음 단계로 넘기기',
-    rationale: item.waiting || '에이전트가 운영자의 방향 확인을 기다리고 있어요.',
-    counter: '근거가 부족하면 AI 질문 탭에서 먼저 확인한 뒤 결정할 수 있어요.',
-    leastSure: '추가 요구사항이나 우선순위 변경 여부가 아직 확정되지 않았어요.',
-    source: '대기 항목 기본 권장',
+    label: en ? 'Send a brief answer to unblock the next step' : '현재 질문에 짧게 답해 다음 단계로 넘기기',
+    rationale: item.waiting || (en ? 'The agent is waiting for your direction.' : '에이전트가 운영자의 방향 확인을 기다리고 있어요.'),
+    counter: en ? 'Use the Ask AI tab first if you want code or context verification before replying.' : '근거가 부족하면 AI 질문 탭에서 먼저 확인한 뒤 결정할 수 있어요.',
+    leastSure: en ? 'Additional scope or priority constraints have not been confirmed yet.' : '추가 요구사항이나 우선순위 변경 여부가 아직 확정되지 않았어요.',
+    source: en ? 'Default waiting guidance' : '대기 항목 기본 권장',
   };
 }
 
@@ -698,17 +825,17 @@ function renderNav() {
       <span class="brand">${BRAND}<span class="brand-name">SDLC</span></span>
       <div class="nav-items">
         ${orderedMenu().map(id => {
-          const badge = id === 'inbox' && pendingCount ? `<span class="nav-count" aria-label="대기 ${pendingCount}건">${pendingCount}</span>`
-            : id === 'advisors' && activeGoals ? `<span class="nav-count" aria-label="활성 목표 ${activeGoals}건">${activeGoals}</span>` : '';
+          const badge = id === 'inbox' && pendingCount ? `<span class="nav-count" aria-label="${pendingCount}">${pendingCount}</span>`
+            : id === 'advisors' && activeGoals ? `<span class="nav-count" aria-label="${activeGoals}">${activeGoals}</span>` : '';
           return `<button type="button" class="nav-btn" data-testid="tab-${id}" data-action="tab" data-id="${id}"
-            aria-controls="panel-${id}" ${S.tab === id ? 'aria-current="page"' : ''} title="${h(MENU_LABEL[id])}">
+            aria-controls="panel-${id}" ${S.tab === id ? 'aria-current="page"' : ''} title="${h(menuLabel(id))}">
             <span class="nav-icon">${icon(MENU_ICON[id], 20)}</span>
-            <span class="nav-label">${h(MENU_LABEL[id])}</span>${badge}
+            <span class="nav-label">${h(menuLabel(id))}</span>${badge}
           </button>`;
         }).join('')}
       </div>
-      <button type="button" class="nav-btn nav-settings" data-testid="settings-btn" data-action="open-settings" aria-haspopup="dialog" title="화면 설정">
-        <span class="nav-icon">${icon('settings', 20)}</span><span class="nav-label">설정</span>
+      <button type="button" class="nav-btn nav-settings" data-testid="settings-btn" data-action="open-settings" aria-haspopup="dialog" title="${h(tr('nav.settingsTitle'))}">
+        <span class="nav-icon">${icon('settings', 20)}</span><span class="nav-label">${h(tr('nav.settings'))}</span>
       </button>`;
   });
 }
@@ -730,8 +857,8 @@ function viewHead(id, title, sub, actions = '') {
   return `<header class="view-head"><div class="view-title"><h1 id="h-${id}">${h(title)}</h1>${sub ? `<p class="view-sub">${h(sub)}</p>` : ''}</div>${actions ? `<div class="view-actions">${actions}</div>` : ''}</header>`;
 }
 
-/* ───────────── Tab 1: 결정 (Plannotator Decision Inbox) ───────────── */
-const EV_TABS = [['metrics', '실측 지표'], ['diff', '플랜·문서 Diff · 줄 의견'], ['logs', '검증 로그'], ['checks', '체크리스트']];
+/* ───────────── Tab 1: Decisions (Plannotator Decision Inbox) ───────────── */
+const evTabs = () => [['metrics', tr('inbox.ev.metrics')], ['diff', tr('inbox.ev.diff')], ['logs', tr('inbox.ev.logs')], ['checks', tr('inbox.ev.checks')]];
 
 function renderInbox() {
   const panel = $('#panel-inbox');
@@ -742,13 +869,13 @@ function renderInbox() {
   if (!all.length) {
     preserve(panel, () => {
       panel.innerHTML = `
-        ${viewHead('inbox', '결정', '지금 기다리는 결정이 없어요')}
+        ${viewHead('inbox', tr('inbox.title'), tr('inbox.emptySub'))}
         <div class="empty-hero">
-          <h2>모든 결정을 마쳤어요</h2>
-          <p>기다리는 승인이나 질문이 생기면 이곳 맨 위에 AI 권장안과 실측 근거가 함께 올라와요.</p>
+          <h2>${h(tr('inbox.emptyTitle'))}</h2>
+          <p>${h(tr('inbox.emptyBody'))}</p>
           <div class="actions">
-            <button type="button" class="btn btn-primary" data-action="tab" data-id="board">할 일 보드 보기</button>
-            <button type="button" class="btn" data-action="tab" data-id="advisors">#목표에서 새 목표 등록</button>
+            <button type="button" class="btn btn-primary" data-action="tab" data-id="board">${h(tr('inbox.goBoard'))}</button>
+            <button type="button" class="btn" data-action="tab" data-id="advisors">${h(tr('inbox.goAdvisors'))}</button>
           </div>
         </div>`;
     });
@@ -761,11 +888,14 @@ function renderInbox() {
   if (!$('#decision', panel)) {
     panel.innerHTML = `<div id="inbox-head"></div>
       <div class="inbox">
-        <nav class="dlist" id="dlist" aria-label="결정 목록"></nav>
+        <nav class="dlist" id="dlist" aria-label="${h(tr('inbox.listAria'))}"></nav>
         <article class="reading" id="decision" aria-labelledby="decision-q"></article>
       </div>`;
   }
-  $('#inbox-head').innerHTML = viewHead('inbox', '결정', pending.length ? `${pending.length}건이 기다려요${held.length ? ` · 보류 ${held.length}건` : ''}` : `보류 중 ${held.length}건`);
+  const sub = pending.length
+    ? tr('inbox.waitingSub', { pending: pending.length, held: held.length ? tr('inbox.heldPart', { n: held.length }) : '' })
+    : tr('inbox.heldOnlySub', { n: held.length });
+  $('#inbox-head').innerHTML = viewHead('inbox', tr('inbox.title'), sub);
   renderDecisionList(pending, held);
   renderDecisionDetail(current);
 }
@@ -778,9 +908,9 @@ function renderDecisionList(pending, held) {
     const ti = ticketInfoOf(it);
     const goal = goalForItem(it.id);
     const gate = gateOf(it);
-    const badge = goal?.stage === 'prototype_gate' ? `프로토타입 v${goal.revision} 승인`
-      : gate ? `${gate === 'plan' ? '계획' : '의도'} 승인`
-      : it.status === 'blocked' ? '막힘 확인' : '답변 대기';
+    const badge = goal?.stage === 'prototype_gate' ? tr('inbox.badgeProto', { rev: goal.revision })
+      : gate ? tr('inbox.badgeGate', { gate: phaseLabelOf(gate) })
+      : it.status === 'blocked' ? tr('inbox.badgeBlocked') : tr('inbox.badgeAnswer');
     return `<li><button type="button" class="dl-item${cur ? ' is-selected' : ''}${heldFlag ? ' is-done' : ''}" data-action="select-decision" data-id="${h(it.id)}" ${cur ? 'aria-current="true"' : ''}>
       ${ti ? `<span class="dl-key">${h(ti.label)}</span>` : ''}
       <span class="dl-title">${h(it.title)}</span>
@@ -791,7 +921,7 @@ function renderDecisionList(pending, held) {
     host.innerHTML = `
       <ul class="dl">${pending.map(it => rowHtml(it, false)).join('')}</ul>
       ${held.length ? `<details class="fold held" data-keep="held-list" ${S.open.has('held-list') ? 'open' : ''}>
-        <summary><span>보류 중</span><span class="count">${held.length}</span>${icon('down', 18, 'chev')}</summary>
+        <summary><span>${h(tr('inbox.heldTitle'))}</span><span class="count">${held.length}</span>${icon('down', 18, 'chev')}</summary>
         <ul class="dl">${held.map(it => rowHtml(it, true)).join('')}</ul>
       </details>` : ''}`;
   });
@@ -810,10 +940,11 @@ function renderDecisionDetail(item) {
   const anns = S.ws.annotationsByItemId[item.id] || [];
   const docLines = art?.markdown ? parseDoc(art.markdown) : [];
   const feedEntry = feedEntryOf(S.feed, [item]);
+  const gateLabel = gate === 'plan' ? `${phaseLabelOf('plan')} (PLAN.md)` : `${phaseLabelOf('intent')} (intent.md)`;
   const questionText = goal?.stage === 'prototype_gate'
-    ? `프로토타입 v${goal.revision}을 승인하고 완전 구현·출시·마케팅을 풀 자동으로 시작할까요?`
-    : item.waiting || (gate ? `${gate === 'plan' ? '계획(PLAN.md)' : '의도(intent.md)'} 승인을 진행할까요?` : item.error || item.sdlc?.action || item.title);
-  const plainSummary = item.suggest || glanceOf(art?.markdown || '')?.fields?.['what changes'] || item.sdlc?.action || item.notes?.[0] || '아래 근거와 문서 줄을 확인한 뒤 결정해 주세요.';
+    ? tr('inbox.protoQ', { rev: goal.revision })
+    : item.waiting || (gate ? tr('inbox.gateQ', { gate: gateLabel }) : item.error || item.sdlc?.action || item.title);
+  const plainSummary = item.suggest || glanceOf(art?.markdown || '')?.fields?.['what changes'] || item.sdlc?.action || item.notes?.[0] || tr('inbox.plainFallback');
   const heldFlag = isHeld(item.id);
 
   preserve(host, () => {
@@ -821,74 +952,73 @@ function renderDecisionDetail(item) {
       <div class="meta-line">
         ${ti ? ticketAnchorHtml(ti, 'ticket-inline') : `<span class="mono">${h(item.id)}</span>`}
         ${item.project ? `<span class="sep">${h(item.project.split(/[\\/]/).pop())}</span>` : ''}
-        ${item.sdlc?.phase ? `<span class="sep">${h(PHASE_LABEL[item.sdlc.phase] || item.sdlc.phase)} 단계</span>` : ''}
+        ${item.sdlc?.phase ? `<span class="sep">${h(tr('task.stageSuffix', { phase: phaseLabelOf(item.sdlc.phase) }))}</span>` : ''}
         ${feedEntry?.chip ? `<span class="sep">${h(feedEntry.chip)}</span>` : ''}
-        <button type="button" class="btn btn-quiet btn-inline" data-action="open-task" data-id="${h(item.id)}">업무 상세 열기</button>
+        <button type="button" class="btn btn-quiet btn-inline" data-action="open-task" data-id="${h(item.id)}">${h(tr('inbox.openTask'))}</button>
       </div>
       <h2 class="question" id="decision-q" tabindex="-1">${h(questionText)}</h2>
       <p class="lede">${h(plainSummary)}</p>
       ${split.hasDev || item.sdlc || item.error ? `
-        <button type="button" class="btn btn-quiet btn-inline" data-action="dev-toggle" aria-expanded="${S.inbox.dev}" aria-controls="dev-doc">개발 상세 ${icon(S.inbox.dev ? 'up' : 'down', 16)}</button>
+        <button type="button" class="btn btn-quiet btn-inline" data-action="dev-toggle" aria-expanded="${S.inbox.dev}" aria-controls="dev-doc">${h(tr('inbox.devBtn'))} ${icon(S.inbox.dev ? 'up' : 'down', 16)}</button>
         <div class="dev-doc doc" id="dev-doc" ${S.inbox.dev ? '' : 'hidden'}>
-          ${split.hasDev ? renderMarkdown(split.dev) : `<p class="mono">${h(item.error || item.sdlc?.action || '세부 개발 기록 없음')}</p>`}
+          ${split.hasDev ? renderMarkdown(split.dev) : `<p class="mono">${h(item.error || item.sdlc?.action || tr('inbox.devEmpty'))}</p>`}
         </div>` : ''}
 
       <section class="pick" aria-labelledby="pick-label">
-        <p class="pick-kicker">AI 권장 · 확신 <span class="confidence">${rec.confidence}%</span></p>
+        <p class="pick-kicker">${h(tr('inbox.aiPick', { pct: rec.confidence }))}</p>
         <h3 class="pick-label" id="pick-label">${h(rec.label)}</h3>
         <p class="pick-why">${h(rec.rationale)}</p>
-        <p class="pick-source">근거 출처 · ${h(rec.source)}</p>
+        <p class="pick-source">${h(tr('inbox.aiSource', { source: rec.source }))}</p>
         <details class="fold" data-keep="why" ${S.open.has('why') ? 'open' : ''}>
-          <summary><span>반론·불확실성 더 보기</span>${icon('down', 18, 'chev')}</summary>
+          <summary><span>${h(tr('inbox.aiWhy'))}</span>${icon('down', 18, 'chev')}</summary>
           <dl class="why">
-            <div><dt>반론 검증</dt><dd>${h(rec.counter)}</dd></div>
-            <div><dt>가장 불확실한 지점</dt><dd>${h(rec.leastSure)}</dd></div>
+            <div><dt>${h(tr('inbox.aiCounterDt'))}</dt><dd>${h(rec.counter)}</dd></div>
+            <div><dt>${h(tr('inbox.aiUnsureDt'))}</dt><dd>${h(rec.leastSure)}</dd></div>
           </dl>
         </details>
       </section>
 
       ${item.exec ? renderExecBox(item) : ''}
-      ${item.run ? `<div class="cmd"><p class="meta">터미널 실행 명령</p><code>${h(item.run)}</code>
-        ${S.appState.terminal ? `<button type="button" class="btn" data-action="open-terminal" data-id="${h(item.id)}" data-cmd="${h(item.run)}">${icon('terminal', 18)}<span>터미널에 입력</span></button>` : ''}</div>` : ''}
+      ${item.run ? renderRunBox(item) : (!item.exec ? renderEmbeddedCmdBox(item) : '')}
 
-      <div class="actions" role="group" aria-label="결정 내리기">
+      <div class="actions" role="group" aria-label="${h(tr('inbox.actionsAria'))}">
         ${goal?.stage === 'prototype_gate' ? `
-          <button type="button" class="btn btn-primary btn-lg" data-action="goal-approve" data-id="${h(goal.id)}">${icon('check', 18)}<span>프로토타입 승인 · 풀 자동 출시 시작</span></button>
-          <button type="button" class="btn" data-action="goal-revise-inbox" data-id="${h(goal.id)}">프로토타입 보완 요청</button>
+          <button type="button" class="btn btn-primary btn-lg" data-action="goal-approve" data-id="${h(goal.id)}">${icon('check', 18)}<span>${h(tr('inbox.approveProto'))}</span></button>
+          <button type="button" class="btn" data-action="goal-revise-inbox" data-id="${h(goal.id)}">${h(tr('inbox.reviseProto'))}</button>
         ` : gate && art?.sha ? `
-          <button type="button" class="btn btn-primary btn-lg" data-action="approve-gate" data-id="${h(item.id)}" data-gate="${h(gate)}" data-sha="${h(art.sha)}">${icon('check', 18)}<span>${gate === 'plan' ? '계획' : '의도'} 승인</span></button>
+          <button type="button" class="btn btn-primary btn-lg" data-action="approve-gate" data-id="${h(item.id)}" data-gate="${h(gate)}" data-sha="${h(art.sha)}">${icon('check', 18)}<span>${h(tr('inbox.approveGate', { gate: phaseLabelOf(gate) }))}</span></button>
         ` : item.choices?.length ? item.choices.map((c, idx) => {
           const picked = (Number.isInteger(item.pick) && item.pick >= 1 ? item.pick - 1 : 0) === idx;
           return `<button type="button" class="btn${picked ? ' btn-primary btn-lg' : ''}" data-action="pick-choice" data-id="${h(item.id)}" data-opt="${h(c)}">${picked ? icon('check', 18) : ''}<span>${h(c)}</span></button>`;
         }).join('')
         : item.status === 'blocked' && !item.error ? `
-          <button type="button" class="btn btn-primary btn-lg" data-action="fix-item" data-id="${h(item.id)}">${icon('play', 18)}<span>수정 지시 보내기</span></button>
+          <button type="button" class="btn btn-primary btn-lg" data-action="fix-item" data-id="${h(item.id)}">${icon('play', 18)}<span>${h(tr('inbox.fix'))}</span></button>
         ` : item.suggest ? `
-          <button type="button" class="btn btn-primary btn-lg" data-action="pick-choice" data-id="${h(item.id)}" data-opt="${h(item.suggest)}">${icon('check', 18)}<span>권장안으로 결정</span></button>
+          <button type="button" class="btn btn-primary btn-lg" data-action="pick-choice" data-id="${h(item.id)}" data-opt="${h(item.suggest)}">${icon('check', 18)}<span>${h(tr('inbox.pickSuggested'))}</span></button>
         ` : ''}
-        ${anns.length ? `<button type="button" class="btn" data-action="send-annotations" data-id="${h(item.id)}">줄 의견 ${anns.length}개로 수정 요청</button>` : ''}
+        ${anns.length ? `<button type="button" class="btn" data-action="send-annotations" data-id="${h(item.id)}">${h(tr('inbox.diff.sendNotes', { n: anns.length }))}</button>` : ''}
         ${heldFlag
-          ? `<button type="button" class="btn btn-quiet" data-action="unhold-item" data-id="${h(item.id)}">보류 해제</button>`
-          : `<button type="button" class="btn btn-quiet" data-action="hold-item" data-id="${h(item.id)}">보류</button>`}
+          ? `<button type="button" class="btn btn-quiet" data-action="unhold-item" data-id="${h(item.id)}">${h(tr('inbox.unhold'))}</button>`
+          : `<button type="button" class="btn btn-quiet" data-action="hold-item" data-id="${h(item.id)}">${h(tr('inbox.hold'))}</button>`}
       </div>
 
-      ${gate && art?.sha ? `<div class="note-row"><label class="vh" for="approve-note">승인 메모 (선택)</label><input id="approve-note" autocomplete="off" placeholder="승인 메모 (선택 사항)"></div>` : ''}
+      ${gate && art?.sha ? `<div class="note-row"><label class="vh" for="approve-note">${h(tr('inbox.approveNote'))}</label><input id="approve-note" autocomplete="off" placeholder="${h(tr('inbox.approveNote'))}"></div>` : ''}
 
       <div class="composer-box">
-        <div class="tabs" role="tablist" aria-label="입력 모드">
-          <button type="button" role="tab" class="tab" data-action="inbox-mode" data-id="reply" aria-selected="${S.inbox.mode === 'reply'}">직접 답변</button>
-          <button type="button" role="tab" class="tab" data-action="inbox-mode" data-id="ask" aria-selected="${S.inbox.mode === 'ask'}">AI에게 먼저 물어보기</button>
+        <div class="tabs" role="tablist" aria-label="${h(tr('inbox.inputModeAria'))}">
+          <button type="button" role="tab" class="tab" data-action="inbox-mode" data-id="reply" aria-selected="${S.inbox.mode === 'reply'}">${h(tr('inbox.replyTab'))}</button>
+          <button type="button" role="tab" class="tab" data-action="inbox-mode" data-id="ask" aria-selected="${S.inbox.mode === 'ask'}">${h(tr('inbox.askTab'))}</button>
         </div>
         ${S.inbox.mode === 'reply' ? `
           <form class="field-row" data-form="inbox-reply" data-id="${h(item.id)}" novalidate>
-            <label class="vh" for="inbox-reply-input">답변 입력</label>
-            <input id="inbox-reply-input" autocomplete="off" data-enter="inbox-reply" placeholder="답변을 한 줄로 적어 주세요 (승인이 아니라 의견 전달이에요)">
-            <button type="submit" class="btn">${icon('send', 18)}<span>보내기</span></button>
+            <label class="vh" for="inbox-reply-input">${h(tr('inbox.replyLabel'))}</label>
+            <input id="inbox-reply-input" autocomplete="off" data-enter="inbox-reply" placeholder="${h(tr('inbox.replyPlaceholder'))}">
+            <button type="submit" class="btn">${icon('send', 18)}<span>${h(tr('send'))}</span></button>
           </form>` : renderAskBox(item)}
       </div>
 
-      <div class="tabs" role="tablist" aria-label="근거 보기">
-        ${EV_TABS.map(([id, label]) => `<button type="button" role="tab" class="tab" id="evtab-${id}" data-action="ev-tab" data-id="${id}" aria-selected="${S.inbox.tab === id}" aria-controls="ev-panel" tabindex="${S.inbox.tab === id ? 0 : -1}">${h(label)}${id === 'diff' && anns.length ? ` <span class="count">${anns.length}</span>` : ''}</button>`).join('')}
+      <div class="tabs" role="tablist" aria-label="${h(tr('inbox.evAria'))}">
+        ${evTabs().map(([id, label]) => `<button type="button" role="tab" class="tab" id="evtab-${id}" data-action="ev-tab" data-id="${id}" aria-selected="${S.inbox.tab === id}" aria-controls="ev-panel" tabindex="${S.inbox.tab === id ? 0 : -1}">${h(label)}${id === 'diff' && anns.length ? ` <span class="count">${anns.length}</span>` : ''}</button>`).join('')}
       </div>
       <div class="ev-panel" id="ev-panel" role="tabpanel" aria-labelledby="evtab-${S.inbox.tab}">${renderEvidencePanel(item, art, docLines, anns)}</div>`;
   });
@@ -911,25 +1041,52 @@ function hydrateEvidenceImages(host) {
         S.evidenceBlobs.set(key, url);
         if (img.isConnected) img.src = url;
       })
-      .catch(() => { img.alt = `${img.alt || '증거 이미지'} (불러오기 실패)`; });
+      .catch(() => { img.alt = tr('inbox.imgFail', { alt: img.alt || 'Evidence' }); });
   }
+}
+
+function renderRunBox(item) {
+  if (!item?.run) return '';
+  const canOpen = Boolean(window.todoApp?.openTerminal && S.appState.terminal);
+  return `<div class="cmd" data-testid="run-cmd-box">
+    <p class="meta">${h(tr('cmd.runTitle'))}</p>
+    <code>${h(item.run)}</code>
+    <div class="controls">
+      <button type="button" class="btn btn-primary" data-testid="btn-open-terminal" data-action="open-terminal" data-id="${h(item.id)}" data-cmd="${h(item.run)}" title="${h(tr('cmd.openTerminalHelp'))}">${icon('terminal', 18)}<span>${h(tr('cmd.openTerminal'))}</span></button>
+      <button type="button" class="btn" data-testid="btn-copy-cmd" data-action="copy-cmd" data-cmd="${h(item.run)}">${icon('copy', 18)}<span>${h(tr('cmd.copyCmd'))}</span></button>
+    </div>
+    ${canOpen ? `<p class="meta">${h(tr('cmd.openTerminalHelp'))}</p>` : ''}
+  </div>`;
+}
+
+function renderEmbeddedCmdBox(item) {
+  const cmd = embeddedCommandOf(item);
+  if (!cmd) return '';
+  return `<div class="cmd" data-testid="embedded-cmd-box">
+    <p class="meta">${h(tr('cmd.embeddedTitle'))}</p>
+    <code>${h(cmd)}</code>
+    <div class="controls">
+      <button type="button" class="btn" data-testid="btn-copy-cmd" data-action="copy-cmd" data-cmd="${h(cmd)}">${icon('copy', 18)}<span>${h(tr('cmd.copyCmd'))}</span></button>
+    </div>
+  </div>`;
 }
 
 function renderExecBox(item) {
   const argv = Array.isArray(item.exec?.argv) ? item.exec.argv : [];
   const cmd = displayCommand(argv);
   const cwd = shellWord(item.exec?.cwd || '');
-  const why = visibleText(item.exec?.why || '지정된 명령 실행');
+  const why = visibleText(item.exec?.why || tr('cmd.execDefaultWhy'));
   const resolved = item.execPath ? visibleText(item.execPath).text : '';
   const canRun = Boolean(S.canExec && resolved && !item.execUnsupported);
-  return `<div class="cmd">
-    <p class="meta">운영자 실행 요청 · ${h(why.text)}</p>
+  return `<div class="cmd" data-testid="exec-cmd-box">
+    <p class="meta">${h(tr('cmd.execTitle', { why: why.text }))}</p>
     <code>${h(cmd.text)}</code>
-    <p class="meta">실행 파일 · <span class="mono">${h(resolved || (item.execUnsupported ? '이 플랫폼에서는 실행할 수 없어요' : 'PATH에서 실행 파일을 찾지 못했어요'))}</span></p>
-    <p class="meta">작업 폴더 · <span class="mono">${h(cwd.text)}</span></p>
-    ${cmd.escaped || cwd.escaped || why.escaped ? '<p class="field-error">숨은 제어 문자가 포함되어 이스케이프 형태로 표시했어요. 실행 전 내용을 꼭 확인해 주세요.</p>' : ''}
+    <p class="meta">${h(tr('cmd.execBin'))} · <span class="mono">${h(resolved || (item.execUnsupported ? tr('cmd.execUnsupported') : tr('cmd.execNotFound')))}</span></p>
+    <p class="meta">${h(tr('cmd.execCwd'))} · <span class="mono">${h(cwd.text)}</span></p>
+    ${cmd.escaped || cwd.escaped || why.escaped ? `<p class="field-error">${h(tr('cmd.execEscapedWarn'))}</p>` : ''}
     <div class="controls">
-      <button type="button" class="btn btn-primary" data-action="exec-open" data-id="${h(item.id)}" ${canRun ? '' : 'aria-disabled="true"'}>${icon('terminal', 18)}<span>명령 실행 확인…</span></button>
+      <button type="button" class="btn btn-primary" data-testid="btn-exec-open" data-action="exec-open" data-id="${h(item.id)}" ${canRun ? '' : 'aria-disabled="true"'}>${icon('terminal', 18)}<span>${h(tr('cmd.execOpen'))}</span></button>
+      <button type="button" class="btn" data-testid="btn-copy-cmd" data-action="copy-cmd" data-cmd="${h(cmd.text)}">${icon('copy', 18)}<span>${h(tr('cmd.copyCmd'))}</span></button>
     </div>
   </div>`;
 }
@@ -940,26 +1097,26 @@ function openRunConfirmDialog(item) {
   const argv = Array.isArray(item.exec.argv) ? item.exec.argv : [];
   const cmd = displayCommand(argv);
   const cwd = shellWord(item.exec.cwd || '');
-  const why = visibleText(item.exec.why || '지정된 명령 실행');
+  const why = visibleText(item.exec.why || tr('cmd.execDefaultWhy'));
   const resolved = visibleText(item.execPath || '').text;
   // Freeze exact id, version and resolved binary path shown to the user so background SSE edits cannot swap the command (TOCTOU).
   S.pendingExec = { id: item.id, version: item.version, path: item.execPath };
   dlg.innerHTML = `
     <header class="drawer-head">
-      <div><p class="meta">실행 전 최종 확인</p><h2 id="run-title">이 명령을 실제로 실행할까요?</h2></div>
-      <button type="button" class="icon-btn drawer-close" data-action="close-layer" aria-label="닫기">${icon('x', 20)}</button>
+      <div><p class="meta">${h(tr('cmd.execDialogKicker'))}</p><h2 id="run-title">${h(tr('cmd.execDialogTitle'))}</h2></div>
+      <button type="button" class="icon-btn drawer-close" data-action="close-layer" aria-label="${h(tr('close'))}">${icon('x', 20)}</button>
     </header>
     <div class="drawer-body">
       <div class="cmd">
-        <p class="meta">사유 · ${h(why.text)}</p>
+        <p class="meta">${h(tr('cmd.execDialogWhy'))} · ${h(why.text)}</p>
         <code>${h(cmd.text)}</code>
-        <p class="meta">실행 파일 · <span class="mono">${h(resolved)}</span></p>
-        <p class="meta">작업 폴더 · <span class="mono">${h(cwd.text)}</span></p>
-        ${cmd.escaped || cwd.escaped || why.escaped ? '<p class="field-error">숨은 제어 문자가 포함되어 이스케이프 형태로 표시했어요. 실행 전 내용을 꼭 확인해 주세요.</p>' : ''}
+        <p class="meta">${h(tr('cmd.execBin'))} · <span class="mono">${h(resolved)}</span></p>
+        <p class="meta">${h(tr('cmd.execCwd'))} · <span class="mono">${h(cwd.text)}</span></p>
+        ${cmd.escaped || cwd.escaped || why.escaped ? `<p class="field-error">${h(tr('cmd.execEscapedWarn'))}</p>` : ''}
       </div>
       <div class="actions">
-        <button type="button" class="btn btn-primary" data-action="exec-confirm" data-id="${h(item.id)}">${icon('terminal', 18)}<span>지금 실행</span></button>
-        <button type="button" class="btn" data-action="close-layer">취소</button>
+        <button type="button" class="btn btn-primary" data-action="exec-confirm" data-id="${h(item.id)}">${icon('terminal', 18)}<span>${h(tr('cmd.execDialogConfirm'))}</span></button>
+        <button type="button" class="btn" data-action="close-layer">${h(tr('cancel'))}</button>
       </div>
     </div>`;
   openLayer(dlg);
@@ -972,14 +1129,14 @@ function renderAskBox(item) {
   const msgs = entry.messages || [];
   return `
     ${msgs.length || entry.streaming ? `<div class="ask-log">
-      ${msgs.map(m => `<div class="ask-msg${m.role === 'you' || m.role === 'user' ? ' you' : ''}"><p class="meta">${m.role === 'you' || m.role === 'user' ? '나' : `${h(m.engine || 'AI')}${m.seconds ? ` · ${h(m.seconds)}초` : ''}`}</p><div class="doc">${renderMarkdown(m.text)}</div>${m.read?.length ? `<p class="meta">읽은 파일: ${h(m.read.join(', '))}</p>` : ''}</div>`).join('')}
+      ${msgs.map(m => `<div class="ask-msg${m.role === 'you' || m.role === 'user' ? ' you' : ''}"><p class="meta">${m.role === 'you' || m.role === 'user' ? h(tr('inbox.you')) : `${h(m.engine || 'AI')}${m.seconds ? ` · ${h(tr('inbox.sec', { n: m.seconds }))}` : ''}`}</p><div class="doc">${renderMarkdown(m.text)}</div>${m.read?.length ? `<p class="meta">${h(tr('inbox.readFiles', { files: m.read.join(', ') }))}</p>` : ''}</div>`).join('')}
       ${entry.streaming ? `<div class="ask-msg"><p class="chat-step"><span class="ph-dot col-working is-pulse" aria-hidden="true"></span>${h(stepLabel(entry.step))}</p>${entry.text ? `<div class="doc">${renderMarkdown(entry.text)}</div>` : ''}</div>` : ''}
     </div>` : ''}
     ${entry.error ? `<p class="field-error">${h(entry.error)}</p>` : ''}
     <form class="field-row" data-form="inbox-ask" data-id="${h(item.id)}" novalidate>
-      <label class="vh" for="inbox-ask-input">AI 질문 입력</label>
-      <input id="inbox-ask-input" autocomplete="off" data-enter="inbox-ask" placeholder="이 결정에 대해 코드나 맥락을 물어보세요 (todo.md를 바꾸지 않아요)">
-      <button type="submit" class="btn" ${entry.streaming ? 'aria-disabled="true"' : ''}>${entry.streaming ? '응답 중…' : '질문'}</button>
+      <label class="vh" for="inbox-ask-input">${h(tr('inbox.askLabel'))}</label>
+      <input id="inbox-ask-input" autocomplete="off" data-enter="inbox-ask" placeholder="${h(tr('inbox.askPlaceholder'))}">
+      <button type="submit" class="btn" ${entry.streaming ? 'aria-disabled="true"' : ''}>${h(entry.streaming ? tr('inbox.asking') : tr('inbox.askBtn'))}</button>
     </form>`;
 }
 
@@ -992,46 +1149,46 @@ function renderEvidencePanel(item, art, docLines, anns) {
       const costRuns = runs.filter(r => r.costUsd != null);
       const totalCost = costRuns.reduce((s, r) => s + Number(r.costUsd), 0);
       const rows = [
-        ['최근 실행 건수', runs.length ? `${runs.length}건 (정상 ${okRuns}건)` : '피드 기록 없음', runs.length && okRuns === runs.length ? 'live' : ''],
-        ['누적 토큰 · 비용', runs.length ? `${fmtTokens(totalTokens)} · ${costRuns.length ? fmtCost(totalCost) : '비용 미수집'}` : '기록 없음', ''],
-        ['현재 상태 · 이벤트', `${item.status} · 기록 ${(item.events || []).length}건`, item.status === 'blocked' ? 'risk' : ''],
+        [tr('inbox.metrics.runs'), runs.length ? tr('inbox.metrics.runsVal', { total: runs.length, ok: okRuns }) : tr('inbox.metrics.noFeed'), runs.length && okRuns === runs.length ? 'live' : ''],
+        [tr('inbox.metrics.tokens'), runs.length ? `${fmtTokens(totalTokens)} · ${costRuns.length ? fmtCost(totalCost) : tr('inbox.metrics.noCost')}` : tr('inbox.metrics.noRec'), ''],
+        [tr('inbox.metrics.state'), tr('inbox.metrics.eventsVal', { status: item.status, n: (item.events || []).length }), item.status === 'blocked' ? 'risk' : ''],
       ];
-      return `<ul class="list">${rows.map(([label, val, tone]) => `<li class="li"><span class="li-main"><span>${h(label)}</span><span class="meta mono">${h(val)}</span></span><span class="status${tone ? ' tone-' + tone : ''}">${tone === 'live' ? '정상' : tone === 'risk' ? '주의' : '관측'}</span></li>`).join('')}</ul>
-        ${S.feed?.generatedAt ? `<p class="meta">피드 기준 · ${h(S.feed.source || 'feed')} · ${h(String(S.feed.generatedAt).slice(0, 16).replace('T', ' '))}</p>` : ''}`;
+      return `<ul class="list">${rows.map(([label, val, tone]) => `<li class="li"><span class="li-main"><span>${h(label)}</span><span class="meta mono">${h(val)}</span></span><span class="status${tone ? ' tone-' + tone : ''}">${h(tone === 'live' ? tr('inbox.metrics.ok') : tone === 'risk' ? tr('inbox.metrics.warn') : tr('inbox.metrics.obs'))}</span></li>`).join('')}</ul>
+        ${S.feed?.generatedAt ? `<p class="meta">${h(tr('inbox.metrics.feedRef', { source: S.feed.source || 'feed', at: String(S.feed.generatedAt).slice(0, 16).replace('T', ' ') }))}</p>` : ''}`;
     }
     case 'diff': {
       if (!art?.markdown) {
-        return `<p class="empty-line">${S.artifacts.get(item.id)?.loading ? '문서를 불러오고 있어요…' : '이 항목에 연결된 intent.md / PLAN.md / brief.md 문서가 아직 없어요.'}</p>`;
+        return `<p class="empty-line">${h(S.artifacts.get(item.id)?.loading ? tr('inbox.diff.loading') : tr('inbox.diff.none'))}</p>`;
       }
       const mdExport = exportMarkdown({
         key: ticketOf(item) || item.id, title: item.title, file: art.file, sha: art.sha,
-        lines: docLines, annotations: anns, choice: S.ws.prefs.lastChoice || '',
+        lines: docLines, annotations: anns, choice: S.ws.prefs.lastChoice || '', lang: L(),
       });
-      return `<p class="meta">줄을 누르면 의견이나 삭제 제안(취소선)을 달 수 있어요. · <span class="mono">${h(art.file || '')}</span></p>
-        ${viewerHtml({ lines: docLines, annotations: anns, openLine: S.inbox.composerLine, composerKind: S.inbox.composerKind, icon })}
+      return `<p class="meta">${h(tr('inbox.diff.hint'))} · <span class="mono">${h(art.file || '')}</span></p>
+        ${viewerHtml({ lines: docLines, annotations: anns, openLine: S.inbox.composerLine, composerKind: S.inbox.composerKind, icon, lang: L() })}
         <details class="fold" data-keep="export" ${S.open.has('export') ? 'open' : ''}>
-          <summary><span>구조화 피드백 내보내기</span><span class="count">${anns.length}</span>${icon('down', 18, 'chev')}</summary>
+          <summary><span>${h(tr('inbox.diff.export'))}</span><span class="count">${anns.length}</span>${icon('down', 18, 'chev')}</summary>
           <pre class="term mono" id="export-pre">${h(mdExport)}</pre>
           <div class="export-actions">
-            <button type="button" class="btn btn-quiet" data-action="copy-export" data-id="${h(item.id)}">피드백 복사</button>
-            ${anns.length ? `<button type="button" class="btn" data-action="send-annotations" data-id="${h(item.id)}">줄 의견 ${anns.length}개로 수정 요청</button>` : ''}
+            <button type="button" class="btn btn-quiet" data-action="copy-export" data-id="${h(item.id)}">${h(tr('inbox.diff.copyExport'))}</button>
+            ${anns.length ? `<button type="button" class="btn" data-action="send-annotations" data-id="${h(item.id)}">${h(tr('inbox.diff.sendNotes', { n: anns.length }))}</button>` : ''}
           </div>
         </details>`;
     }
     case 'logs': {
       const evLogs = (item.events || []).slice(-12).reverse();
       return `<div class="logs">
-        ${runs.length ? `<h3 class="sub-title">자동화 실행 이력 <span class="count">${runs.length}</span></h3>
-          <ul class="list">${runs.map(r => `<li class="li"><span class="li-main"><span>${h(r.label || '실행')}</span><span class="meta mono">${h(String(r.startedAt || '').slice(5, 16).replace('T', ' '))} · 토큰 ${fmtTokens(r.tokens)} · ${fmtCost(r.costUsd)}</span></span><span class="status${r.outcome === 'ok' ? ' tone-live' : ' tone-risk'}">${h(r.outcome || 'unknown')}</span></li>`).join('')}</ul>` : ''}
-        <h3 class="sub-title">할 일 기록 <span class="count">${evLogs.length}</span></h3>
-        <pre class="term mono">${evLogs.map(e => `[${h(e.at || '')}] ${h(e.who || '')}: ${h(e.what || '')}`).join('\n') || '기록이 아직 없어요.'}</pre>
+        ${runs.length ? `<h3 class="sub-title">${h(tr('inbox.logs.runs'))} <span class="count">${runs.length}</span></h3>
+          <ul class="list">${runs.map(r => `<li class="li"><span class="li-main"><span>${h(r.label || tr('run'))}</span><span class="meta mono">${h(String(r.startedAt || '').slice(5, 16).replace('T', ' '))} · ${fmtTokens(r.tokens)} · ${fmtCost(r.costUsd)}</span></span><span class="status${r.outcome === 'ok' ? ' tone-live' : ' tone-risk'}">${h(r.outcome || 'unknown')}</span></li>`).join('')}</ul>` : ''}
+        <h3 class="sub-title">${h(tr('inbox.logs.events'))} <span class="count">${evLogs.length}</span></h3>
+        <pre class="term mono">${evLogs.map(e => `[${h(e.at || '')}] ${h(e.who || '')}: ${h(e.what || '')}`).join('\n') || h(tr('inbox.logs.empty'))}</pre>
       </div>`;
     }
     case 'checks': {
       const imgs = art?.markdown ? evidenceLinks(glanceOf(art.markdown)?.fields?.evidence) : [];
       return `
         ${imgs.length ? `<div class="evidence-grid">${imgs.map(img => `<figure><img data-ev-id="${h(item.id)}" data-ev-src="${h(img.target)}" alt="${h(img.label)}"><figcaption>${h(img.label)}</figcaption></figure>`).join('')}</div>` : ''}
-        ${art?.markdown ? `<div class="doc">${renderMarkdown(splitDevSection(art.markdown).plain)}</div>` : '<p class="empty-line">표시할 문서 요약이나 증거 이미지가 없어요.</p>'}`;
+        ${art?.markdown ? `<div class="doc">${renderMarkdown(splitDevSection(art.markdown).plain)}</div>` : `<p class="empty-line">${h(tr('inbox.checks.empty'))}</p>`}`;
     }
     default: return '';
   }
@@ -1094,8 +1251,8 @@ function workingActivityOf(item) {
   if (!item || item.done) return { live: false, text: '' };
   if (item.working) {
     const mins = item.working.since ? Math.floor((Date.now() - Date.parse(item.working.since)) / 60000) : NaN;
-    const elapsed = Number.isFinite(mins) && mins >= 1 ? `${mins}분째` : '방금';
-    const text = ['실행 중', elapsed, item.working.what].filter(Boolean).join(' · ');
+    const elapsed = Number.isFinite(mins) && mins >= 1 ? tr('board.minAgo', { n: mins }) : tr('board.justNow');
+    const text = [tr('board.runningLabel'), elapsed, item.working.what].filter(Boolean).join(' · ');
     return { live: true, text };
   }
   const g = goalForItem(item.id);
@@ -1120,7 +1277,7 @@ function cleanTitle(item, ti) {
 function phaseRailHtml(phase, compact = false) {
   if (phase === 'general') return '';
   const idx = phase === 'done' ? SDLC_PHASES.length : Math.max(0, SDLC_PHASES.indexOf(phase));
-  const label = phase === 'done' ? '5단계 완료' : `${idx + 1}/5단계 · ${PHASE_LABEL[phase] || phase}`;
+  const label = phase === 'done' ? tr('board.railDone') : tr('board.railStep', { step: idx + 1, label: phaseLabelOf(phase) });
   const segs = SDLC_PHASES.map((_, i) => {
     const cls = phase === 'done' ? 'phase-seg is-passed phase-done'
       : i < idx ? 'phase-seg is-passed'
@@ -1150,14 +1307,14 @@ function renderBoardBar(allOpen, mode) {
       <span>${h(label)}</span><span class="count">${count}</span>
     </button>`;
   return `<div class="board-bar">
-    <div class="phase-filter" role="group" aria-label="진행 단계 필터">
-      ${btn('all', '전체', allOpen.length)}
-      ${btn('working', '실행 중', liveCount, `col-working${liveCount ? ' is-pulse' : ''}`)}
-      ${SDLC_PHASES.map(p => btn(p, PHASE_LABEL[p], counts[p], `phase-${p}`)).join('')}
+    <div class="phase-filter" role="group" aria-label="${h(tr('board.filterAria'))}">
+      ${btn('all', tr('board.filterAll'), allOpen.length)}
+      ${btn('working', tr('board.filterRunning'), liveCount, `col-working${liveCount ? ' is-pulse' : ''}`)}
+      ${SDLC_PHASES.map(p => btn(p, phaseLabelOf(p), counts[p], `phase-${p}`)).join('')}
     </div>
-    ${mode === 'kanban' ? `<div class="seg board-group-switch" role="group" aria-label="칸반 묶기 기준">
-      <button type="button" class="seg-btn" data-testid="kanban-group-status" data-action="kanban-group" data-id="status" aria-pressed="${group === 'status'}">상태별</button>
-      <button type="button" class="seg-btn" data-testid="kanban-group-stage" data-action="kanban-group" data-id="stage" aria-pressed="${group === 'stage'}">단계별</button>
+    ${mode === 'kanban' ? `<div class="seg board-group-switch" role="group" aria-label="${h(tr('board.groupAria'))}">
+      <button type="button" class="seg-btn" data-testid="kanban-group-status" data-action="kanban-group" data-id="status" aria-pressed="${group === 'status'}">${h(tr('board.groupStatus'))}</button>
+      <button type="button" class="seg-btn" data-testid="kanban-group-stage" data-action="kanban-group" data-id="stage" aria-pressed="${group === 'stage'}">${h(tr('board.groupStage'))}</button>
     </div>` : ''}
   </div>`;
 }
@@ -1178,25 +1335,31 @@ function renderBoard() {
   };
   const mode = S.ws.prefs.boardView || 'kanban';
   const group = S.board.kanbanGroup || 'status';
+  const sub = tr('board.sub', {
+    needs: raw.needs.length,
+    working: raw.working.length,
+    live: liveCount ? tr('board.livePart', { n: liveCount }) : '',
+    done: raw.done.length,
+  });
   preserve(panel, () => {
     panel.innerHTML = `
-      ${viewHead('board', '할 일', `내 결정 ${raw.needs.length} · 진행 중 ${raw.working.length}${liveCount ? ` (실행 중 ${liveCount})` : ''} · 완료 ${raw.done.length}`, `
-        <div class="seg view-switch" role="group" aria-label="할 일 보기 방식">
-          <button type="button" class="seg-btn" data-testid="board-view-kanban" data-action="board-view" data-id="kanban" aria-pressed="${mode === 'kanban'}">칸반</button>
-          <button type="button" class="seg-btn" data-testid="board-view-list" data-action="board-view" data-id="list" aria-pressed="${mode === 'list'}">목록</button>
+      ${viewHead('board', tr('board.title'), sub, `
+        <div class="seg view-switch" role="group" aria-label="${h(tr('board.viewAria'))}">
+          <button type="button" class="seg-btn" data-testid="board-view-kanban" data-action="board-view" data-id="kanban" aria-pressed="${mode === 'kanban'}">${h(tr('board.kanban'))}</button>
+          <button type="button" class="seg-btn" data-testid="board-view-list" data-action="board-view" data-id="list" aria-pressed="${mode === 'list'}">${h(tr('board.list'))}</button>
         </div>
-        <button type="button" class="btn btn-primary" data-action="new-task" aria-expanded="${S.board.composer}" aria-controls="composer">${icon('plus', 18)}<span>새 업무</span></button>`)}
+        <button type="button" class="btn btn-primary" data-action="new-task" aria-expanded="${S.board.composer}" aria-controls="composer">${icon('plus', 18)}<span>${h(tr('board.newTask'))}</span></button>`)}
       <form class="composer" id="composer" data-form="decompose" novalidate ${S.board.composer ? '' : 'hidden'}>
-        <label class="composer-label" for="decompose-input">한 문장으로 맡기면 실제 할 일로 등록하고 역할 에이전트별로 작업을 나눠 시작해요</label>
+        <label class="composer-label" for="decompose-input">${h(tr('board.composerLabel'))}</label>
         <div class="field-row">
           <input id="decompose-input" data-testid="decompose-input" name="goal" autocomplete="off" enterkeyhint="send" data-enter="decompose"
-            placeholder="예: 결제 화면 접근성을 검증해 주세요" aria-describedby="decompose-error">
-          <button type="submit" class="btn">나눠서 시작</button>
+            placeholder="${h(tr('board.composerPlaceholder'))}" aria-describedby="decompose-error">
+          <button type="submit" class="btn">${h(tr('board.composerSubmit'))}</button>
         </div>
         <p class="field-error" id="decompose-error" hidden></p>
-        <div class="presets" role="group" aria-label="예시로 시작">
-          <p class="presets-label">예시로 시작</p>
-          ${DECOMPOSE_PRESETS.map((p, i) => `<button type="button" class="preset" data-action="preset" data-id="${i}">${h(p)}</button>`).join('')}
+        <div class="presets" role="group" aria-label="${h(tr('board.presetsLabel'))}">
+          <p class="presets-label">${h(tr('board.presetsLabel'))}</p>
+          ${activePresets().map((p, i) => `<button type="button" class="preset" data-action="preset" data-id="${i}">${h(p)}</button>`).join('')}
         </div>
       </form>
       ${renderBoardBar(allOpen, mode)}
@@ -1213,21 +1376,21 @@ function renderWorkingColumnCards(working) {
     return `<ul class="kcards">${working.map(it => kanbanCard(it, 'working')).join('')}</ul>`;
   }
   return `
-    <p class="kcol-sub tone-live"><span class="ph-dot col-working is-pulse" aria-hidden="true"></span>지금 실행 중 · ${live.length}</p>
+    <p class="kcol-sub tone-live"><span class="ph-dot col-working is-pulse" aria-hidden="true"></span>${h(tr('board.liveNow', { n: live.length }))}</p>
     <ul class="kcards">${live.map(it => kanbanCard(it, 'working')).join('')}</ul>
-    <p class="kcol-sub">작업 대기 · ${queued.length}</p>
+    <p class="kcol-sub">${h(tr('board.queued', { n: queued.length }))}</p>
     <ul class="kcards">${queued.map(it => kanbanCard(it, 'working')).join('')}</ul>`;
 }
 
 function renderKanban({ needs, working, others, done }) {
   const hasLiveWorking = working.some(it => workingActivityOf(it).live);
   const cols = [
-    ['needs', '내 결정 필요', needs, '기다리는 결정이 없어요.'],
-    ['working', '진행 중', working, '진행 중인 작업이 없어요.'],
-    ['others', '다른 담당 대기', others, '대기 중인 항목이 없어요.'],
-    ['done', '완료', done.slice(0, 20), '완료된 항목이 없어요.'],
+    ['needs', tr('board.col.needs'), needs, tr('board.empty.needs')],
+    ['working', tr('board.col.working'), working, tr('board.empty.working')],
+    ['others', tr('board.col.others'), others, tr('board.empty.others')],
+    ['done', tr('board.col.done'), done.slice(0, 20), tr('board.empty.done')],
   ];
-  return `<div class="kanban" role="region" aria-label="상태별 칸반 보드">${cols.map(([id, label, list, empty]) => `
+  return `<div class="kanban" role="region" aria-label="${h(tr('board.kanbanStatusAria'))}">${cols.map(([id, label, list, empty]) => `
     <section class="kcol kcol-${id}" aria-labelledby="kcol-${id}">
       <h2 class="kcol-head" id="kcol-${id}">
         <span class="ph-dot col-${id}${id === 'working' && hasLiveWorking ? ' is-pulse' : ''}" aria-hidden="true"></span>
@@ -1246,20 +1409,20 @@ function renderStageKanban(openFiltered, done) {
     else general.push(it);
   }
   const rest = [...general, ...done.slice(0, 20)];
-  return `<div class="kanban kanban-stages" role="region" aria-label="단계별 칸반 보드">${SDLC_PHASES.map((p, idx) => {
+  return `<div class="kanban kanban-stages" role="region" aria-label="${h(tr('board.kanbanStageAria'))}">${SDLC_PHASES.map((p, idx) => {
     const list = sortLiveFirst(byStage[p]);
     const hasLive = list.some(it => workingActivityOf(it).live);
     return `<section class="kcol kcol-${p}" aria-labelledby="kcol-stage-${p}">
       <h2 class="kcol-head" id="kcol-stage-${p}">
         <span class="ph-dot phase-${p}${hasLive ? ' is-pulse' : ''}" aria-hidden="true"></span>
-        <span>${idx + 1}. ${h(PHASE_LABEL[p])}</span><span class="count">${list.length}</span>
+        <span>${idx + 1}. ${h(phaseLabelOf(p))}</span><span class="count">${list.length}</span>
       </h2>
       ${list.length ? `<ul class="kcards">${list.map(it => kanbanCard(it, needsHuman(it) ? 'needs' : turnOf(it).actor === 'others' ? 'others' : 'working', true)).join('')}</ul>`
-        : '<p class="kcol-empty">이 단계의 항목이 없어요.</p>'}
+        : `<p class="kcol-empty">${h(tr('board.empty.stage'))}</p>`}
     </section>`;
   }).join('')}</div>
   ${rest.length ? `<details class="group group-more board-list" data-keep="stage-rest" ${S.open.has('stage-rest') ? 'open' : ''}>
-    <summary><span>일반 할 일 · 완료</span><span class="count">${rest.length}</span>${icon('down', 18, 'chev')}</summary>
+    <summary><span>${h(tr('board.stageRest'))}</span><span class="count">${rest.length}</span>${icon('down', 18, 'chev')}</summary>
     <ul class="rows">${rest.map(boardRow).join('')}</ul>
   </details>` : ''}`;
 }
@@ -1277,21 +1440,21 @@ function kanbanCard(item, colId, inStageView = false) {
     : colId === 'needs' ? ' is-needs'
     : colId === 'others' ? ' is-others'
     : SDLC_PHASES.includes(phase) ? ` is-phase-${phase}` : '';
-  const phaseLabel = PHASE_LABEL[phase] || phase;
+  const phaseLabel = phaseLabelOf(phase);
   const phaseIdx = SDLC_PHASES.indexOf(phase);
   const showChip = feedEntry?.chip && feedEntry.chip !== phaseLabel;
   const serviceLabel = feedEntry?.service || (item.project ? item.project.split(/[\\/]/).pop() : '');
   const turn = turnOf(item);
   const metaHtml = meta
     ? `<span>${h(handleOf(meta.lead))}</span><span>·</span><span class="mono">${h(meta.model)}</span><span>·</span><span class="mono">${h(meta.ratio)}</span>`
-    : [serviceLabel ? `<span>${h(serviceLabel)}</span>` : '', turn.kind === 'handoff' ? '<span>인계 대기</span>' : ''].filter(Boolean).join('<span>·</span>');
+    : [serviceLabel ? `<span>${h(serviceLabel)}</span>` : '', turn.kind === 'handoff' ? `<span>${h(tr('board.handoffWait'))}</span>` : ''].filter(Boolean).join('<span>·</span>');
   const topHtml = [
     inStageView
-      ? (colId === 'needs' && !blocked ? '<span class="badge badge-accent">결정 필요</span>' : colId === 'others' ? '<span class="phase-pill phase-others">다른 담당</span>' : '')
+      ? (colId === 'needs' && !blocked ? `<span class="badge badge-accent">${h(tr('board.badgeNeeds'))}</span>` : colId === 'others' ? `<span class="phase-pill phase-others">${h(tr('board.badgeOthers'))}</span>` : '')
       : `<span class="phase-pill phase-${phase}">${h(phaseLabel)}</span>`,
-    blocked ? '<span class="phase-pill phase-blocked">막힘</span>' : '',
+    blocked ? `<span class="phase-pill phase-blocked">${h(tr('board.badgeBlocked'))}</span>` : '',
     showChip ? `<span class="badge mono">${h(feedEntry.chip)}</span>` : '',
-    meta?.goal ? `<span class="badge badge-accent">#목표 ${h(stageById(meta.goal.stage).shortLabel)}</span>` : '',
+    meta?.goal ? `<span class="badge badge-accent">${h(tr('board.goalTag', { stage: stageDisplay(meta.goal.stage).shortLabel }))}</span>` : '',
     !inStageView && phaseIdx >= 0 ? `<span class="phase-step mono">${phaseIdx + 1}/5</span>` : '',
   ].filter(Boolean).join('');
   return `<li class="kcard${stateClass}${S.board.newIds.has(item.id) ? ' is-new' : ''}">
@@ -1300,10 +1463,10 @@ function kanbanCard(item, colId, inStageView = false) {
     <button type="button" class="kcard-title" data-action="open-task" data-id="${h(item.id)}"${displayTitle !== item.title ? ` title="${h(item.title)}"` : ''}>${h(displayTitle)}</button>
     ${act.live ? `<div class="live-chip" title="${h(act.text)}"><span class="ph-dot col-working is-pulse" aria-hidden="true"></span><span class="live-chip-text">${h(act.text)}</span></div>` : ''}
     ${metaHtml ? `<div class="kcard-meta">${metaHtml}</div>` : ''}
-    ${meta ? `<progress class="meter" value="${meta.pct}" max="100" aria-label="진행률 ${meta.pct}%"></progress>` : ''}
+    ${meta ? `<progress class="meter" value="${meta.pct}" max="100" aria-label="${h(tr('board.progressAria', { pct: meta.pct }))}"></progress>` : ''}
     <div class="kcard-foot">
       ${ti ? ticketAnchorHtml(ti) : `<span class="meta mono">${h(item.id)}</span>`}
-      ${colId === 'needs' ? `<button type="button" class="btn btn-quiet" data-action="goto-decision" data-id="${h(item.id)}">결정 열기</button>` : ''}
+      ${colId === 'needs' ? `<button type="button" class="btn btn-quiet" data-action="goto-decision" data-id="${h(item.id)}">${h(tr('board.openDecision'))}</button>` : ''}
     </div>
   </li>`;
 }
@@ -1315,10 +1478,10 @@ function renderBoardList({ needs, working, others, done }) {
     <h2 class="group-title" id="g-${id}"><span class="ph-dot col-${id}${id === 'working' && hasLiveWorking ? ' is-pulse' : ''}" aria-hidden="true"></span>${h(title)} <span class="count">${list.length}</span></h2>
     ${list.length ? `<ul class="rows">${list.map(boardRow).join('')}</ul>` : `<p class="empty-line">${h(empty)}</p>`}
   </section>`;
-  return `${group('needs', '내 결정 필요', needs, '지금 내가 결정할 업무가 없어요.')}
-    ${group('working', '에이전트 진행 중', working, '진행 중인 작업이 없어요. 새 업무를 맡겨 보세요.')}
+  return `${group('needs', tr('board.col.needs'), needs, tr('board.listEmptyNeeds'))}
+    ${group('working', tr('board.listWorkingTitle'), working, tr('board.listEmptyWorking'))}
     <details class="group group-more board-list" data-keep="board-rest" ${S.open.has('board-rest') ? 'open' : ''}>
-      <summary><span>완료 · 다른 담당 대기</span><span class="count">${rest.length}</span>${icon('down', 18, 'chev')}</summary>
+      <summary><span>${h(tr('board.listRest'))}</span><span class="count">${rest.length}</span>${icon('down', 18, 'chev')}</summary>
       <ul class="rows">${rest.map(boardRow).join('')}</ul>
     </details>`;
 }
@@ -1333,43 +1496,48 @@ function boardRow(item) {
   const blocked = !item.done && (item.status === 'blocked' || feedEntry?.turn === 'blocked');
   const displayTitle = cleanTitle(item, ti);
   const turn = turnOf(item);
-  const statusWord = item.done ? '완료' : turn.actor === 'others' ? '다른 담당 대기' : blocked ? '막힘' : act.live ? '실행 중' : turn.kind === 'handoff' ? '인계 대기' : '대기';
+  const statusWord = item.done ? tr('phase.done') : turn.actor === 'others' ? tr('board.col.others') : blocked ? tr('board.badgeBlocked') : act.live ? tr('board.runningLabel') : turn.kind === 'handoff' ? tr('board.handoffWait') : tr('board.statusWait');
   const tone = blocked ? 'risk' : act.live ? 'live' : '';
   const rowState = blocked ? ' is-blocked' : act.live ? ' is-working' : '';
   return `<li class="row${rowState}${S.board.newIds.has(item.id) ? ' is-new' : ''}">
     <div class="row-main">
       <button type="button" class="row-title-btn" data-action="open-task" data-id="${h(item.id)}"${displayTitle !== item.title ? ` title="${h(item.title)}"` : ''}>${h(displayTitle)}</button>
       <div class="row-sub">
-        <span class="phase-pill phase-${phase}">${h(PHASE_LABEL[phase] || phase)}</span>
-        ${blocked ? '<span class="phase-pill phase-blocked">막힘</span>' : ''}
+        <span class="phase-pill phase-${phase}">${h(phaseLabelOf(phase))}</span>
+        ${blocked ? `<span class="phase-pill phase-blocked">${h(tr('board.badgeBlocked'))}</span>` : ''}
         ${phaseRailHtml(phase, true)}
         ${act.live
           ? `<span class="live-chip" title="${h(act.text)}"><span class="ph-dot col-working is-pulse" aria-hidden="true"></span><span class="live-chip-text">${h(act.text)}</span></span>`
-          : `<span class="row-meta">${meta ? `${h(handleOf(meta.lead))} · ${h(meta.model)} · ${h(meta.ratio)}` : h(feedEntry?.service || (item.project ? item.project.split(/[\\/]/).pop() : '개인 할 일'))}</span>`}
+          : `<span class="row-meta">${meta ? `${h(handleOf(meta.lead))} · ${h(meta.model)} · ${h(meta.ratio)}` : h(feedEntry?.service || (item.project ? item.project.split(/[\\/]/).pop() : tr('board.personal')))}</span>`}
       </div>
     </div>
     ${ti ? ticketAnchorHtml(ti) : '<span></span>'}
     ${need
-      ? `<button type="button" class="row-side link" data-action="goto-decision" data-id="${h(item.id)}">결정 열기</button>`
+      ? `<button type="button" class="row-side link" data-action="goto-decision" data-id="${h(item.id)}">${h(tr('board.openDecision'))}</button>`
       : `<span class="row-side status${tone ? ' tone-' + tone : ''}">${h(statusWord)}</span>`}
   </li>`;
 }
 
-/* ───────────── Tab 3: 조언자 · #목표 풀 자동 모드 · 그룹챗 ───────────── */
+/* ───────────── Tab 3: Advisors · #goals Full-Auto · Group Chat ───────────── */
 function renderAdvisors() {
   const panel = $('#panel-advisors');
   if (!panel) return;
   if (!$('#chat', panel)) {
     panel.innerHTML = `<div id="adv-head"></div>
       <div class="chat-layout">
-        <nav class="side-list" id="rooms" aria-label="대화방과 조언자"></nav>
-        <section class="chat" id="chat" aria-label="그룹챗"></section>
+        <nav class="side-list" id="rooms" aria-label="${h(tr('adv.roomsAria'))}"></nav>
+        <section class="chat" id="chat" aria-label="${h(tr('adv.chatAria'))}"></section>
       </div>`;
   }
   const activeGoals = S.ws.autoGoals.filter(g => g.status === 'running' || g.stage === 'prototype_gate').length;
-  $('#adv-head').innerHTML = viewHead('advisors', '조언자', `${S.ws.advisors.length}명${activeGoals ? ` · 활성 목표 ${activeGoals}건` : ''}${S.hermesProfiles.length ? ` · Hermes 프로필 ${S.hermesProfiles.length}개` : ''}`, `
-    <button type="button" class="btn btn-quiet" data-action="open-org" aria-haspopup="dialog">${icon('advisors', 18)}<span>조직도 보기</span></button>
-    <button type="button" class="btn btn-quiet" data-action="open-bot" aria-haspopup="dialog">${icon('sliders', 18)}<span>봇 설정 · 스킬</span></button>`);
+  const sub = tr('adv.sub', {
+    n: S.ws.advisors.length,
+    goals: activeGoals ? tr('adv.goalsPart', { n: activeGoals }) : '',
+    hermes: S.hermesProfiles.length ? tr('adv.hermesPart', { n: S.hermesProfiles.length }) : '',
+  });
+  $('#adv-head').innerHTML = viewHead('advisors', tr('adv.title'), sub, `
+    <button type="button" class="btn btn-quiet" data-action="open-org" aria-haspopup="dialog">${icon('advisors', 18)}<span>${h(tr('adv.orgBtn'))}</span></button>
+    <button type="button" class="btn btn-quiet" data-action="open-bot" aria-haspopup="dialog">${icon('sliders', 18)}<span>${h(tr('adv.botBtn'))}</span></button>`);
   renderRooms();
   renderChat();
 }
@@ -1379,32 +1547,37 @@ function renderRooms() {
   if (!host) return;
   preserve(host, () => {
     host.innerHTML = `
-      <h2 class="side-title">채널</h2>
+      <h2 class="side-title">${h(tr('adv.channels'))}</h2>
       <ul class="side-items">${S.ws.rooms.map(r => {
         const cur = !S.chat.dm && S.chat.room === r.id;
         const badge = r.id === GOAL_ROOM_ID ? S.ws.autoGoals.filter(g => g.stage !== 'completed').length : (r.unread || 0);
+        const rd = roomDisplay(r);
         return `<li><button type="button" class="side-item${cur ? ' is-selected' : ''}" data-action="room" data-id="${h(r.id)}" ${cur ? 'aria-current="true"' : ''}>
-          <span class="side-name">${h(r.name)}</span>${badge ? `<span class="count">${h(badge)}</span>` : ''}</button></li>`;
+          <span class="side-name">${h(rd.name)}</span>${badge ? `<span class="count">${h(badge)}</span>` : ''}</button></li>`;
       }).join('')}</ul>
-      <h2 class="side-title">조언자 ${S.ws.advisors.length}명</h2>
+      <h2 class="side-title">${h(tr('adv.listTitle', { n: S.ws.advisors.length }))}</h2>
       <ul class="side-items">${S.ws.advisors.map(a => {
         const cur = S.chat.dm === a.id;
         const busy = S.ws.autoGoals.some(g => g.status === 'running' && g.subtasks.some(s => s.advisorId === a.id && s.status === 'working'))
           || [...S.advisorChats.values()].some(c => c.sending && c.activeSpeaker?.advisorId === a.id);
-        return `<li><button type="button" class="side-item${cur ? ' is-selected' : ''}" data-action="dm" data-id="${h(a.id)}" ${cur ? 'aria-current="true"' : ''} title="${h(a.specialty)}">
-          <span class="dot${busy ? ' dot-working' : ''}" aria-hidden="true"></span><span class="side-name">${h(a.name)}</span></button></li>`;
+        return `<li><button type="button" class="side-item${cur ? ' is-selected' : ''}" data-action="dm" data-id="${h(a.id)}" ${cur ? 'aria-current="true"' : ''} title="${h(advSpec(a))}">
+          <span class="dot${busy ? ' dot-working' : ''}" aria-hidden="true"></span><span class="side-name">${h(advName(a))}</span></button></li>`;
       }).join('')}</ul>
-      ${S.hermesProfiles.length ? `<h2 class="side-title">연결된 Hermes 프로필</h2><div class="profiles">${S.hermesProfiles.map(p => `<span class="badge">${h(p.name)}</span>`).join('')}</div>` : ''}`;
+      ${S.hermesProfiles.length ? `<h2 class="side-title">${h(tr('adv.hermesTitle'))}</h2><div class="profiles">${S.hermesProfiles.map(p => `<span class="badge">${h(p.name)}</span>`).join('')}</div>` : ''}`;
   });
 }
 
 function currentThread() {
   if (S.chat.dm) {
     const a = advisorById(S.chat.dm) || S.ws.advisors[0];
-    const msgs = (S.ws.dmThreads[a.id] ||= [{ id: uid('dm'), from: 'bot', advisorId: a.id, at: '', text: `${a.name}이에요. ${a.specialty}을(를) 맡고 있어요. ${a.persona}` }]);
-    return { id: a.id, name: a.name, purpose: `${a.handle} · ${modelTag(a.model, a.effort)}`, members: [a.id, ...(a.collaboratesWith || [])], messages: msgs, dm: true };
+    const displayName = advName(a);
+    const displaySpec = advSpec(a);
+    const msgs = (S.ws.dmThreads[a.id] ||= [{ id: uid('dm'), from: 'bot', advisorId: a.id, at: '', text: tr('adv.dmIntro', { name: displayName, specialty: displaySpec }) }]);
+    return { id: a.id, name: displayName, purpose: `${a.handle} · ${modelTag(a.model, a.effort)}`, members: [a.id, ...(a.collaboratesWith || [])], messages: msgs, dm: true };
   }
-  return roomById(S.chat.room) || S.ws.rooms[0];
+  const r = roomById(S.chat.room) || S.ws.rooms[0];
+  const rd = roomDisplay(r);
+  return { ...r, name: rd.name, purpose: rd.purpose };
 }
 
 const mentionHtml = text => h(text).replace(/(^|[^\w.@+-])(@[\w-]+)/g, (_, pre, handle) => `${pre}<span class="mention">${handle}</span>`);
@@ -1462,15 +1635,15 @@ function mergedThreadMessages(th, st) {
 function renderChatSessionBar(key, st) {
   const sess = st.session;
   const engines = st.engines || [];
-  let statusText = '연결 확인 중…';
-  if (st.loadError) statusText = `불러오기 오류: ${st.loadError}`;
-  else if (st.off === 'missing' || (st.loaded && !engines.length)) statusText = '설치된 Claude Code / Codex CLI를 찾지 못했어요';
+  let statusText = tr('adv.checking');
+  if (st.loadError) statusText = tr('adv.loadErr', { err: st.loadError });
+  else if (st.off === 'missing' || (st.loaded && !engines.length)) statusText = tr('adv.noCli');
   else if (st.loaded) {
     const parts = [];
-    if (sess?.activeCount) parts.push(`세션 이어가기 활성 (${sess.sessions.map(s => `@${s.advisorId}`).join(', ')})`);
-    else parts.push('새 세션 준비됨');
-    if (sess?.messageCount) parts.push(`기록 ${sess.messageCount}개`);
-    if (sess?.summarizedCount > 0) parts.push(`이전 ${sess.summarizedCount}개 요약`);
+    if (sess?.activeCount) parts.push(tr('adv.sessActive', { who: sess.sessions.map(s => `@${s.advisorId}`).join(', ') }));
+    else parts.push(tr('adv.sessReady'));
+    if (sess?.messageCount) parts.push(tr('adv.msgCount', { n: sess.messageCount }));
+    if (sess?.summarizedCount > 0) parts.push(tr('adv.sumCount', { n: sess.summarizedCount }));
     statusText = parts.join(' · ');
   }
   const hasSessionDot = Boolean(st.sending || sess?.activeCount);
@@ -1480,12 +1653,12 @@ function renderChatSessionBar(key, st) {
       <span>${h(statusText)}</span>
     </span>
     <div class="chat-session-actions">
-      ${engines.length ? `<label class="vh" for="chat-engine-select">응답 엔진 선택</label>
+      ${engines.length ? `<label class="vh" for="chat-engine-select">${h(tr('adv.engineSelectAria'))}</label>
         <select id="chat-engine-select" class="chat-engine-select" data-change="chat-engine" data-thread="${h(key)}">
-          <option value="" ${!st.engineOverride ? 'selected' : ''}>엔진: 자동 (역할별)</option>
+          <option value="" ${!st.engineOverride ? 'selected' : ''}>${h(tr('adv.engineAuto'))}</option>
           ${engines.map(e => `<option value="${h(e.id)}" ${st.engineOverride === e.id ? 'selected' : ''}>${h(e.label)} (${h(e.model)})</option>`).join('')}
         </select>` : ''}
-      <button type="button" class="btn btn-quiet" data-testid="chat-reset-session" data-action="chat-reset-session" data-id="${h(key)}" ${st.sending ? 'aria-disabled="true"' : ''} title="화면 기록은 남기고 AI 세션 문맥만 새로 시작해요">새 세션</button>
+      <button type="button" class="btn btn-quiet" data-testid="chat-reset-session" data-action="chat-reset-session" data-id="${h(key)}" ${st.sending ? 'aria-disabled="true"' : ''} title="${h(tr('adv.resetSessionTitle'))}">${h(tr('adv.resetSession'))}</button>
     </div>
   </div>`;
 }
@@ -1498,6 +1671,7 @@ function renderChat() {
   const st = advisorChatState(key);
   if (!st.loaded && !st.loading) void ensureAdvisorChat(key);
   const isGoals = !th.dm && th.id === GOAL_ROOM_ID;
+  const isRoundtable = !th.dm && th.id === 'roundtable';
   host.classList.toggle('chat-goals', isGoals);
   const savedMsgs = mergedThreadMessages(th, st);
   const streamMsgs = [
@@ -1511,30 +1685,30 @@ function renderChat() {
       <header class="chat-head">
         <div><h2 class="chat-title">${h(th.name)}</h2><p class="meta">${h(th.purpose)}</p></div>
         <div class="view-actions">
-          ${th.dm ? `<button type="button" class="btn btn-quiet" data-action="open-bot" data-id="${h(th.id)}">이 봇 설정</button>` : ''}
-          <button type="button" class="btn btn-quiet" data-action="thread-to-task">${icon('board', 18)}<span>할 일로 분해</span></button>
+          ${th.dm ? `<button type="button" class="btn btn-quiet" data-action="open-bot" data-id="${h(th.id)}">${h(tr('adv.thisBot'))}</button>` : ''}
+          <button type="button" class="btn btn-quiet" data-action="thread-to-task">${icon('board', 18)}<span>${h(tr('adv.toTask'))}</span></button>
         </div>
       </header>
       ${renderChatSessionBar(key, st)}
-      ${st.summary ? `<details class="summary-fold" data-keep="summary-${h(key)}" ${S.open.has(`summary-${key}`) ? 'open' : ''}><summary>요약된 이전 맥락 보기</summary><pre>${h(st.summary)}</pre></details>` : ''}
+      ${st.summary ? `<details class="summary-fold" data-keep="summary-${h(key)}" ${S.open.has(`summary-${key}`) ? 'open' : ''}><summary>${h(tr('adv.summaryFold'))}</summary><pre>${h(st.summary)}</pre></details>` : ''}
       ${isGoals ? renderGoalsControlPanel() : ''}
       <ol class="stream" id="stream">${streamMsgs.map(msgHtml).join('')}
         ${live ? `<li class="msg msg-live" data-testid="chat-live-reply" aria-live="polite">
-          <p class="msg-who"><b>${h(live.name || live.advisorId)}</b> <span class="meta">${h(live.handle || '')} · ${h(live.engineLabel || live.engine || '')}${live.model ? ` (${h(live.model)})` : ''}</span></p>
+          <p class="msg-who"><b>${h(advName(advisorById(live.advisorId)) || live.name || live.advisorId)}</b> <span class="meta">${h(live.handle || '')} · ${h(live.engineLabel || live.engine || '')}${live.model ? ` (${h(live.model)})` : ''}</span></p>
           <p class="chat-step"><span class="ph-dot col-working is-pulse" aria-hidden="true"></span><span>${h(stepLabel(live.step))}</span></p>
           ${live.text ? `<div class="msg-body doc">${renderMarkdown(live.text)}</div>` : ''}
         </li>` : ''}
-        ${st.error ? `<li class="chat-err" role="alert"><span>${h(st.error)}</span>${st.lastQuestion ? `<button type="button" class="btn" data-action="chat-retry" data-id="${h(key)}">다시 시도</button>` : ''}</li>` : ''}
+        ${st.error ? `<li class="chat-err" role="alert"><span>${h(st.error)}</span>${st.lastQuestion ? `<button type="button" class="btn" data-action="chat-retry" data-id="${h(key)}">${h(tr('retry'))}</button>` : ''}</li>` : ''}
       </ol>
       <form class="chat-form" data-form="chat" novalidate>
-        <div class="suggest" id="suggest" role="group" aria-label="호명할 조언자" hidden></div>
-        <p class="handoff" id="handoff" hidden></p>
+        <div class="suggest" id="suggest" role="group" aria-label="${h(tr('adv.mentionAria'))}" hidden></div>
+        <p class="handoff" id="handoff" ${isRoundtable ? '' : 'hidden'}>${isRoundtable ? h(tr('adv.roundtableHint')) : ''}</p>
         <div class="field-row">
-          <label class="vh" for="chat-input">메시지</label>
-          <textarea id="chat-input" rows="1" data-enter="chat" placeholder="메시지 · @로 담당 봇 부르기 (로그인된 Claude / Codex로 실제 응답해요)"></textarea>
+          <label class="vh" for="chat-input">${h(tr('adv.msgLabel'))}</label>
+          <textarea id="chat-input" rows="1" data-enter="chat" placeholder="${h(tr('adv.chatPlaceholder'))}"></textarea>
           ${st.sending
-            ? `<button type="button" class="btn" data-testid="chat-stop" data-action="chat-stop" data-id="${h(key)}">중지</button>`
-            : `<button type="submit" class="btn btn-primary" data-testid="chat-send">${icon('send', 18)}<span>보내기</span></button>`}
+            ? `<button type="button" class="btn" data-testid="chat-stop" data-action="chat-stop" data-id="${h(key)}">${h(tr('stop'))}</button>`
+            : `<button type="submit" class="btn btn-primary" data-testid="chat-send">${icon('send', 18)}<span>${h(tr('send'))}</span></button>`}
         </div>
       </form>`;
   });
@@ -1546,16 +1720,14 @@ function renderChat() {
 function renderGoalsControlPanel() {
   const goals = S.ws.autoGoals;
   return `<div class="goal-top">
-    ${switchRow('full-auto-toggle', 'full-auto', S.ws.fullAutoMode, '풀 자동 모드', S.ws.fullAutoMode
-      ? '목표를 등록하면 1차 전략·조사 → 2차 프로토타입까지 자동 진행하고, 승인 뒤 구현·출시·마케팅까지 끝까지 자동 완료해요.'
-      : '수동 단계 실행 모드예요. 각 단계는 버튼을 눌러 진행해요.')}
+    ${switchRow('full-auto-toggle', 'full-auto', S.ws.fullAutoMode, tr('adv.fullAuto'), S.ws.fullAutoMode ? tr('adv.fullAutoOn') : tr('adv.fullAutoOff'))}
     <form class="goal-form" data-form="auto-goal" novalidate>
       <div class="field-row">
-        <label class="vh" for="auto-goal-input">목표 제목</label>
-        <input id="auto-goal-input" data-testid="auto-goal-input" name="title" autocomplete="off" data-enter="auto-goal" placeholder="목표를 한 문장으로 적어 주세요 (예: 신규 온보딩 가이드 런칭)">
-        <label class="vh" for="auto-goal-criteria">성공 기준 (선택)</label>
-        <input id="auto-goal-criteria" name="criteria" autocomplete="off" placeholder="완료 기준 (선택)">
-        <button type="submit" class="btn btn-primary" data-testid="auto-goal-submit">${icon('plus', 18)}<span>목표 시작</span></button>
+        <label class="vh" for="auto-goal-input">${h(tr('adv.goalTitleLabel'))}</label>
+        <input id="auto-goal-input" data-testid="auto-goal-input" name="title" autocomplete="off" data-enter="auto-goal" placeholder="${h(tr('adv.goalPlaceholder'))}">
+        <label class="vh" for="auto-goal-criteria">${h(tr('adv.goalCriteria'))}</label>
+        <input id="auto-goal-criteria" name="criteria" autocomplete="off" placeholder="${h(tr('adv.goalCriteria'))}">
+        <button type="submit" class="btn btn-primary" data-testid="auto-goal-submit">${icon('plus', 18)}<span>${h(tr('adv.goalStart'))}</span></button>
       </div>
     </form>
     ${goals.length ? `<div class="goal-list">${goals.map(renderGoalCard).join('')}</div>` : ''}
@@ -1563,7 +1735,8 @@ function renderGoalsControlPanel() {
 }
 
 function renderGoalCard(goal) {
-  const curOrder = stageById(goal.stage).order;
+  const stInfo = stageDisplay(goal.stage);
+  const curOrder = stInfo.order;
   const activeSub = goal.subtasks.find(s => s.stageId === goal.stage && s.status === 'working');
   const doneSubs = goal.subtasks.filter(s => s.status === 'done').length;
   const pct = Math.round((doneSubs / Math.max(1, goal.subtasks.length)) * 100);
@@ -1571,75 +1744,79 @@ function renderGoalCard(goal) {
     <div class="goal-card-head">
       <div>
         <b>${h(goal.title)}</b>
-        <p class="meta"><span class="mono">${h(goal.id)}</span> · ${h(stageById(goal.stage).label)} · v${h(goal.revision || 1)} · ${doneSubs}/${goal.subtasks.length} 단계</p>
+        <p class="meta"><span class="mono">${h(goal.id)}</span> · ${h(stInfo.label)} · v${h(goal.revision || 1)} · ${h(tr('adv.stageCount', { done: doneSubs, total: goal.subtasks.length }))}</p>
       </div>
       <div class="controls">
         ${goal.stage !== 'completed' && goal.stage !== 'prototype_gate' ? `
-          <button type="button" class="btn btn-quiet" data-action="goal-step" data-id="${h(goal.id)}">다음 단계</button>
-          <button type="button" class="btn btn-quiet" data-action="goal-pause" data-id="${h(goal.id)}">${goal.status === 'paused' ? '재개' : '일시 중지'}</button>` : ''}
-        ${goal.itemId ? `<button type="button" class="btn btn-quiet" data-action="open-task" data-id="${h(goal.itemId)}">할 일 보기</button>` : ''}
+          <button type="button" class="btn btn-quiet" data-action="goal-step" data-id="${h(goal.id)}">${h(tr('adv.goalStep'))}</button>
+          <button type="button" class="btn btn-quiet" data-action="goal-pause" data-id="${h(goal.id)}">${h(goal.status === 'paused' ? tr('adv.goalResume') : tr('adv.goalPause'))}</button>` : ''}
+        ${goal.itemId ? `<button type="button" class="btn btn-quiet" data-action="open-task" data-id="${h(goal.itemId)}">${h(tr('adv.goalOpenTask'))}</button>` : ''}
       </div>
     </div>
-    <progress class="meter wide" value="${pct}" max="100" aria-label="목표 진행률 ${pct}%"></progress>
+    <progress class="meter wide" value="${pct}" max="100" aria-label="${h(tr('adv.goalProgressAria', { pct }))}"></progress>
     <ol class="track">${GOAL_TRACK.map((st, idx) => {
       const order = idx + 1;
       const done = curOrder > order || goal.stage === 'completed';
       const active = goal.stage === st.id;
       const isGate = st.id === 'prototype_gate';
+      const localized = stageDisplay(st.id);
+      const label = L() === 'en' ? localized.shortLabel : st.label;
+      const who = L() === 'en' && localized.who ? localized.who : st.who;
+      const mode = L() === 'en' && localized.mode ? localized.mode : st.mode;
       return `<li class="stage${done ? ' is-done' : ''}${active ? ' is-active' : ''}${isGate ? ' is-gate' : ''}">
-        <b>${h(st.label)}</b><span class="meta">${h(st.who)} · ${h(st.mode)}</span>
+        <b>${h(label)}</b><span class="meta">${h(who)} · ${h(mode)}</span>
       </li>`;
     }).join('')}</ol>
-    ${activeSub ? `<p class="meta">현재 작업 · <b>${h(handleOf(activeSub.advisorId))}</b> (${h(modelTag(activeSub.model, activeSub.effort))}) — ${h(activeSub.title)}</p>` : ''}
+    ${activeSub ? `<p class="meta">${h(tr('adv.goalCurrent', { who: handleOf(activeSub.advisorId), model: modelTag(activeSub.model, activeSub.effort), title: activeSub.title }))}</p>` : ''}
     ${goal.stage === 'prototype_gate' ? `
       <div class="gate-card">
-        <p class="callout-kicker">프로토타입 v${h(goal.revision || 1)} 검토 · 유일한 사람 승인 단계</p>
-        <p>1차 전략·조사와 2차 프로토타입 구현을 마쳤어요. 보완 의견을 보내거나 승인해 주시면 완전 구현·검증·출시·마케팅까지 풀 자동으로 끝낼게요.</p>
+        <p class="callout-kicker">${h(tr('adv.goalGateKicker', { rev: goal.revision || 1 }))}</p>
+        <p>${h(tr('adv.goalGateBody'))}</p>
         <div class="field-row">
-          <label class="vh" for="goal-fb-${h(goal.id)}">프로토타입 보완 의견</label>
-          <input id="goal-fb-${h(goal.id)}" autocomplete="off" placeholder="보완할 점이 있으면 적고 보완 요청을 누르세요 (승인 시 비워도 돼요)">
+          <label class="vh" for="goal-fb-${h(goal.id)}">${h(tr('adv.goalFbLabel'))}</label>
+          <input id="goal-fb-${h(goal.id)}" autocomplete="off" placeholder="${h(tr('adv.goalGateInput'))}">
         </div>
         <div class="actions">
-          <button type="button" class="btn btn-primary" data-action="goal-approve" data-id="${h(goal.id)}">${icon('check', 18)}<span>프로토타입 승인 · 풀 자동 출시 시작</span></button>
-          <button type="button" class="btn" data-action="goal-revise" data-id="${h(goal.id)}">프로토타입 보완 요청</button>
-          ${goal.itemId ? `<button type="button" class="btn btn-quiet" data-action="goto-decision" data-id="${h(goal.itemId)}">결정 함에서 줄 의견 달기</button>` : ''}
+          <button type="button" class="btn btn-primary" data-action="goal-approve" data-id="${h(goal.id)}">${icon('check', 18)}<span>${h(tr('inbox.approveProto'))}</span></button>
+          <button type="button" class="btn" data-action="goal-revise" data-id="${h(goal.id)}">${h(tr('inbox.reviseProto'))}</button>
+          ${goal.itemId ? `<button type="button" class="btn btn-quiet" data-action="goto-decision" data-id="${h(goal.itemId)}">${h(tr('adv.goalGateInbox'))}</button>` : ''}
         </div>
       </div>` : ''}
   </article>`;
 }
 
 function msgHtml(m) {
-  if (m.from === 'me') return `<li class="msg me"><p class="msg-who"><b>나</b> <span class="meta">${h(m.at || '')}</span></p><p class="msg-body">${mentionHtml(m.text)}</p></li>`;
+  if (m.from === 'me') return `<li class="msg me"><p class="msg-who"><b>${h(tr('inbox.you'))}</b> <span class="meta">${h(m.at || '')}</span></p><p class="msg-body">${mentionHtml(m.text)}</p></li>`;
   const a = advisorById(m.advisorId);
   const footParts = [];
   if (m.engine) footParts.push(m.engine === 'claude' ? 'Claude' : m.engine === 'codex' ? 'Codex' : m.engine);
-  if (m.seconds) footParts.push(`${m.seconds}초`);
-  if (Array.isArray(m.read) && m.read.length) footParts.push(`읽은 파일: ${m.read.join(', ')}`);
+  if (m.seconds) footParts.push(tr('inbox.sec', { n: m.seconds }));
+  if (Array.isArray(m.read) && m.read.length) footParts.push(tr('inbox.readFiles', { files: m.read.join(', ') }));
   return `<li class="msg">
-    <p class="msg-who"><b>${h(a?.name || m.advisorId)}</b> <span class="meta">${h(a?.handle || '')}${m.at ? ` · ${h(m.at)}` : ''}${m.handoffTo ? ` · ${h(handleOf(m.handoffTo))}에게 넘김` : ''}</span></p>
+    <p class="msg-who"><b>${h(a ? advName(a) : m.advisorId)}</b> <span class="meta">${h(a?.handle || '')}${m.at ? ` · ${h(m.at)}` : ''}${m.handoffTo ? ` · ${h(tr('adv.handoffTo', { who: handleOf(m.handoffTo) }))}` : ''}</span></p>
     <div class="msg-body doc">${renderMarkdown(m.text)}</div>
     ${footParts.length ? `<p class="msg-foot">${h(footParts.join(' · '))}</p>` : ''}
   </li>`;
 }
 
-/* ───────────── Tab 4: 자동화 ───────────── */
+/* ───────────── Tab 4: Automation ───────────── */
 function renderAutomation() {
   const panel = $('#panel-automation');
   if (!panel) return;
   const status = S.feed?.status;
   const alerts = Array.isArray(S.feed?.alerts) ? S.feed.alerts : [];
-  const views = [['jobs', '예약 실행'], ['limits', '래칫 · 구독 한도'], ['runs', '최근 실행']];
+  const views = [['jobs', tr('auto.tab.jobs')], ['limits', tr('auto.tab.limits')], ['runs', tr('auto.tab.runs')]];
   preserve(panel, () => {
     panel.innerHTML = `
-      ${viewHead('automation', '자동화', S.feed?.source ? `${S.feed.source} 연동` : '로컬 자동화 피드가 연결되면 실시간 상태를 표시해요')}
+      ${viewHead('automation', tr('auto.title'), S.feed?.source ? tr('auto.subFeed', { source: S.feed.source }) : tr('auto.subEmpty'))}
       <div class="strip">
         <p class="strip-text"><span class="dot${status?.state === 'running' ? ' dot-working' : ''}" aria-hidden="true"></span>
-          ${h(status?.text || '대기 중')}${status?.nextRunAt ? ` · 다음 실행 <span class="mono">${h(String(status.nextRunAt).slice(11, 16))}</span>` : ''}${status?.lanes ? ` · 레인 <span class="mono">${h(status.lanes.busy)}/${h(status.lanes.total)}</span>` : ''}</p>
-        ${switchRow('judge-toggle', 'judge', S.ws.judgeMode === 'on', '판정 에이전트', S.ws.judgeMode === 'on' ? '저위험 건은 자동 판정' : '모두 사람이 판정')}
+          ${h(status?.text || tr('auto.idle'))}${status?.nextRunAt ? ` · ${h(tr('auto.nextRun'))} <span class="mono">${h(String(status.nextRunAt).slice(11, 16))}</span>` : ''}${status?.lanes ? ` · ${h(tr('auto.lanes'))} <span class="mono">${h(status.lanes.busy)}/${h(status.lanes.total)}</span>` : ''}</p>
+        ${switchRow('judge-toggle', 'judge', S.ws.judgeMode === 'on', tr('auto.judge'), S.ws.judgeMode === 'on' ? tr('auto.judgeOn') : tr('auto.judgeOff'))}
       </div>
-      ${alerts.length ? `<ul class="alerts">${alerts.map(a => `<li><span class="badge ${a.level === 'bad' ? 'tone-risk' : ''}">${a.level === 'bad' ? '경고' : '주의'}</span><span>${h(a.text)}</span></li>`).join('')}</ul>` : ''}
-      ${S.feedError ? `<p class="field-error">피드 오류: ${h(S.feedError)}</p>` : ''}
-      <div class="tabs" role="tablist" aria-label="자동화 보기">
+      ${alerts.length ? `<ul class="alerts">${alerts.map(a => `<li><span class="badge ${a.level === 'bad' ? 'tone-risk' : ''}">${h(a.level === 'bad' ? tr('auto.alertBad') : tr('auto.alertWarn'))}</span><span>${h(a.text)}</span></li>`).join('')}</ul>` : ''}
+      ${S.feedError ? `<p class="field-error">${h(tr('auto.feedErr', { err: S.feedError }))}</p>` : ''}
+      <div class="tabs" role="tablist" aria-label="${h(tr('auto.viewAria'))}">
         ${views.map(([id, label]) => `<button type="button" role="tab" class="tab" id="atab-${id}" data-action="auto-view" data-id="${id}" aria-selected="${S.autoView === id}" aria-controls="auto-panel" tabindex="${S.autoView === id ? 0 : -1}">${h(label)}</button>`).join('')}
       </div>
       <div id="auto-panel" role="tabpanel" aria-labelledby="atab-${S.autoView}">${renderAutoSubpanel()}</div>`;
@@ -1650,46 +1827,47 @@ function renderAutoSubpanel() {
   if (S.autoView === 'jobs') {
     return `<ul class="list">${S.ws.schedules.map(j => {
       const adv = advisorById(j.ownerAdvisorId);
+      const sd = schedDisplay(j);
       return `<li class="li job">
-        <span class="li-main"><span>${h(j.name)}</span><span class="meta">${h(j.cadence)} · ${h(handleOf(j.ownerAdvisorId))} · ${h(modelTag(adv?.model, adv?.effort))}${j.lastRequestedAt ? ` · 최근 요청 ${h(j.lastRequestedAt)}` : ''}</span></span>
-        <span class="status${j.enabled ? ' tone-live' : ''}">${j.enabled ? '예약 중' : '일시 중지'}</span>
-        <button type="button" class="switch-row switch-only" role="switch" aria-checked="${Boolean(j.enabled)}" data-action="job-toggle" data-id="${h(j.id)}"><span class="vh">${h(j.name)} 예약</span><span class="switch" aria-hidden="true"></span></button>
-        <button type="button" class="btn btn-quiet" data-action="job-run" data-id="${h(j.id)}">실행</button>
+        <span class="li-main"><span>${h(sd.name)}</span><span class="meta">${h(sd.cadence)} · ${h(handleOf(j.ownerAdvisorId))} · ${h(modelTag(adv?.model, adv?.effort))}${j.lastRequestedAt ? ` · ${h(tr('auto.lastReq', { at: j.lastRequestedAt }))}` : ''}</span></span>
+        <span class="status${j.enabled ? ' tone-live' : ''}">${h(j.enabled ? tr('auto.enabled') : tr('auto.paused'))}</span>
+        <button type="button" class="switch-row switch-only" role="switch" aria-checked="${Boolean(j.enabled)}" data-action="job-toggle" data-id="${h(j.id)}"><span class="vh">${h(sd.name)}</span><span class="switch" aria-hidden="true"></span></button>
+        <button type="button" class="btn btn-quiet" data-action="job-run" data-id="${h(j.id)}">${h(tr('run'))}</button>
       </li>`;
     }).join('')}</ul>`;
   }
   if (S.autoView === 'limits') {
     const health = Array.isArray(S.feed?.health) ? S.feed.health : [];
     return `
-      <h2 class="sub-title">구독 한도 <span class="meta">로컬 캐시 기준</span></h2>
+      <h2 class="sub-title">${h(tr('auto.quotaHeader'))} <span class="meta">${h(tr('auto.quotaCacheSub'))}</span></h2>
       ${S.quotas.length ? `<ul class="list">${S.quotas.map(q => {
         const pct = q.windowWeeklyPct ?? q.window5hPct;
         return `<li class="li"><span class="li-main"><span>${h(q.provider)}</span>
-          <span class="meta">${q.windowWeeklyPct != null ? `주간 ${q.windowWeeklyPct}%` : '주간 수집 안 됨'} · ${q.window5hPct != null ? `5시간 ${q.window5hPct}%` : '5시간 수집 안 됨'}${q.resetIn ? ` · ${h(q.resetIn)}` : ''} · ${h(q.source || '')}</span>
+          <span class="meta">${q.windowWeeklyPct != null ? h(tr('auto.quotaWeekly', { pct: q.windowWeeklyPct })) : h(tr('auto.quotaWeeklyNone'))} · ${q.window5hPct != null ? h(tr('auto.quota5h', { pct: q.window5hPct })) : h(tr('auto.quota5hNone'))}${q.resetIn ? ` · ${h(q.resetIn)}` : ''} · ${h(q.source || '')}</span>
           ${pct != null ? `<progress class="meter${pct >= 85 ? ' tone-risk' : pct >= 70 ? ' tone-warn' : ''}" value="${Math.min(100, Math.max(0, Number(pct)))}" max="100"></progress>` : ''}
-        </span><span class="status${q.status === 'auth_error' ? ' tone-risk' : ''}">${q.status === 'auth_error' ? '인증 오류' : '정상'}</span></li>`;
-      }).join('')}</ul>` : '<p class="empty-line">감지된 로컬 구독 한도 캐시가 없어요.</p>'}
-      <h2 class="sub-title">운영 지표 · 래칫</h2>
+        </span><span class="status${q.status === 'auth_error' ? ' tone-risk' : ''}">${h(q.status === 'auth_error' ? tr('auto.quotaAuthErr') : tr('auto.quotaOk'))}</span></li>`;
+      }).join('')}</ul>` : `<p class="empty-line">${h(tr('auto.quotasEmpty'))}</p>`}
+      <h2 class="sub-title">${h(tr('auto.healthHeader'))}</h2>
       ${health.length ? `<div class="health">${health.map(card => `<section class="health-card">
         <h3>${h(card.title)}</h3>
         <dl>${(card.rows || []).map(r => `<dt>${h(r.label)}</dt><dd class="${r.level === 'bad' ? 'tone-risk' : r.level === 'ok' ? 'tone-live' : ''}">${h(r.value)}</dd>`).join('')}</dl>
-      </section>`).join('')}</div>` : '<p class="empty-line">표시할 운영 지표 피드가 아직 없어요.</p>'}`;
+      </section>`).join('')}</div>` : `<p class="empty-line">${h(tr('auto.healthEmpty'))}</p>`}`;
   }
   const runs = Array.isArray(S.feed?.runs) ? S.feed.runs.slice(0, 40) : [];
-  if (!runs.length) return '<p class="empty-line">최근 자동화 실행 기록이 없어요.</p>';
+  if (!runs.length) return `<p class="empty-line">${h(tr('auto.runsEmpty'))}</p>`;
   return `<ul class="list">${runs.map(r => {
     const ti = ticketUrlByKey(r.key);
     return `<li class="li">
       <span class="li-main">
         <span class="meta-line">${ti ? ticketAnchorHtml(ti, 'ticket-inline') : `<span class="mono">${h(r.key || '')}</span>`}<span>${h(r.label || '')}</span></span>
-        <span class="meta mono">${h(String(r.startedAt || '').slice(5, 16).replace('T', ' '))} · 토큰 ${fmtTokens(r.tokens)} · ${fmtCost(r.costUsd)}</span>
+        <span class="meta mono">${h(String(r.startedAt || '').slice(5, 16).replace('T', ' '))} · ${fmtTokens(r.tokens)} · ${fmtCost(r.costUsd)}</span>
       </span>
       <span class="status${r.outcome === 'ok' ? ' tone-live' : r.outcome === 'fail' ? ' tone-risk' : ''}">${h(r.outcome || 'unknown')}</span>
     </li>`;
   }).join('')}</ul>`;
 }
 
-/* ───────────── Tab 5: 스킬 ───────────── */
+/* ───────────── Tab 5: Skills ───────────── */
 function renderSkills() {
   const panel = $('#panel-skills');
   if (!panel) return;
@@ -1698,30 +1876,31 @@ function renderSkills() {
   const shown = S.skills.bot === 'all' ? S.ws.advisors : S.ws.advisors.filter(a => a.id === S.skills.bot);
   preserve(panel, () => {
     panel.innerHTML = `
-      ${viewHead('skills', '스킬', '공통 스킬은 모든 봇에, 역할 스킬은 해당 봇에만 적용돼요')}
-      <div class="tabs" role="tablist" aria-label="스킬 종류">
-        <button type="button" role="tab" class="tab" id="stab-common" data-action="skill-view" data-id="common" aria-selected="${view === 'common'}" aria-controls="skill-panel">공통 스킬 <span class="count">${S.ws.commonSkills.length}</span></button>
-        <button type="button" role="tab" class="tab" id="stab-role" data-action="skill-view" data-id="role" aria-selected="${view === 'role'}" aria-controls="skill-panel">역할별 전용 스킬 <span class="count">${roleCount}</span></button>
+      ${viewHead('skills', tr('skills.title'), tr('skills.sub'))}
+      <div class="tabs" role="tablist" aria-label="${h(tr('skills.kindAria'))}">
+        <button type="button" role="tab" class="tab" id="stab-common" data-action="skill-view" data-id="common" aria-selected="${view === 'common'}" aria-controls="skill-panel">${h(tr('skills.common'))} <span class="count">${S.ws.commonSkills.length}</span></button>
+        <button type="button" role="tab" class="tab" id="stab-role" data-action="skill-view" data-id="role" aria-selected="${view === 'role'}" aria-controls="skill-panel">${h(tr('skills.role'))} <span class="count">${roleCount}</span></button>
       </div>
       <div id="skill-panel" role="tabpanel" aria-labelledby="stab-${view}">
         ${view === 'common' ? `<ul class="list">${S.ws.commonSkills.map(s => {
           const off = S.ws.advisors.filter(a => a.commonSkillOverrides?.[s.id] === false).length;
-          return `<li>${switchRow('common-toggle', s.id, s.enabled, s.name, `${s.summary}${s.locked ? ' · 필수' : ''}${off ? ` · ${off}개 봇에서 끔` : ''}`, s.locked)}</li>`;
+          const sd = commonSkillDisplay(s);
+          return `<li>${switchRow('common-toggle', s.id, s.enabled, sd.name, `${sd.summary}${s.locked ? ` · ${tr('skills.locked')}` : ''}${off ? tr('skills.commonOff', { n: off }) : ''}`, s.locked)}</li>`;
         }).join('')}</ul>` : `
-          <div class="field field-inline"><label for="skill-bot">봇</label>
-            <select id="skill-bot" data-change="skill-bot"><option value="all">전체 ${S.ws.advisors.length}명</option>${S.ws.advisors.map(a => `<option value="${h(a.id)}" ${S.skills.bot === a.id ? 'selected' : ''}>${h(a.name)} · ${h(a.handle)}</option>`).join('')}</select></div>
+          <div class="field field-inline"><label for="skill-bot">${h(tr('skills.bot'))}</label>
+            <select id="skill-bot" data-change="skill-bot"><option value="all">${h(tr('skills.allBots'))} (${S.ws.advisors.length})</option>${S.ws.advisors.map(a => `<option value="${h(a.id)}" ${S.skills.bot === a.id ? 'selected' : ''}>${h(advName(a))} · ${h(a.handle)}</option>`).join('')}</select></div>
           ${shown.map(a => `<section class="skill-group">
-            <h2 class="sub-title">${h(a.name)} <span class="meta">${h(a.handle)} · ${h(modelTag(a.model, a.effort))}</span></h2>
-            <ul class="list">${(a.roleSkills || []).map(s => `<li>${switchRow('role-toggle', s.id, s.enabled, s.name, s.desc)}</li>`).join('') || '<li class="empty-line">역할 스킬이 아직 없어요.</li>'}</ul>
+            <h2 class="sub-title">${h(advName(a))} <span class="meta">${h(a.handle)} · ${h(modelTag(a.model, a.effort))}</span></h2>
+            <ul class="list">${(a.roleSkills || []).map(s => `<li>${switchRow('role-toggle', s.id, s.enabled, s.name, s.desc)}</li>`).join('') || `<li class="empty-line">${h(tr('skills.roleEmpty'))}</li>`}</ul>
           </section>`).join('')}`}
       </div>
       <details class="fold" data-keep="skill-add" ${S.open.has('skill-add') ? 'open' : ''}>
-        <summary>${icon('plus', 18)}<span>역할 스킬 추가</span>${icon('down', 18, 'chev')}</summary>
+        <summary>${icon('plus', 18)}<span>${h(tr('skills.addFold'))}</span>${icon('down', 18, 'chev')}</summary>
         <form class="stack" data-form="skill-add" novalidate>
-          <div class="field"><label for="sk-bot">봇</label><select id="sk-bot" name="advisorId">${S.ws.advisors.map(a => `<option value="${h(a.id)}" ${S.skills.bot === a.id ? 'selected' : ''}>${h(a.name)} · ${h(a.handle)}</option>`).join('')}</select></div>
-          <div class="field"><label for="sk-name">스킬 이름</label><input id="sk-name" name="name" autocomplete="off" placeholder="예: 접근성 점검"></div>
-          <div class="field"><label for="sk-desc">설명</label><input id="sk-desc" name="desc" autocomplete="off" placeholder="예: 대비와 키보드 동선을 확인해요."></div>
-          <button type="submit" class="btn">${icon('plus', 18)}<span>역할 스킬 추가</span></button>
+          <div class="field"><label for="sk-bot">${h(tr('skills.bot'))}</label><select id="sk-bot" name="advisorId">${S.ws.advisors.map(a => `<option value="${h(a.id)}" ${S.skills.bot === a.id ? 'selected' : ''}>${h(advName(a))} · ${h(a.handle)}</option>`).join('')}</select></div>
+          <div class="field"><label for="sk-name">${h(tr('skills.name'))}</label><input id="sk-name" name="name" autocomplete="off" placeholder="${h(tr('skills.namePh'))}"></div>
+          <div class="field"><label for="sk-desc">${h(tr('skills.desc'))}</label><input id="sk-desc" name="desc" autocomplete="off" placeholder="${h(tr('skills.descPh'))}"></div>
+          <button type="submit" class="btn">${icon('plus', 18)}<span>${h(tr('skills.addBtn'))}</span></button>
         </form>
       </details>`;
   });
@@ -1750,14 +1929,14 @@ function renderOpenDetail() {
   if ($('#settings')?.open) renderSettingsContent($('#settings'));
 }
 
-function layerCloseBtn(host, label = '닫기') {
+function layerCloseBtn(host, label = tr('close')) {
   return host === $('#standalone') ? '' : `<button type="button" class="icon-btn drawer-close" data-action="close-layer" aria-label="${h(label)}">${icon('x', 20)}</button>`;
 }
 
 function renderTaskDetail(host, id) {
   const item = itemById(id);
   if (!item) {
-    host.innerHTML = `<header class="drawer-head"><h2 id="layer-title">업무를 찾을 수 없어요</h2>${layerCloseBtn(host)}</header><div class="drawer-body"><p class="meta">삭제되었거나 목록을 불러오는 중이에요.</p></div>`;
+    host.innerHTML = `<header class="drawer-head"><h2 id="layer-title">${h(tr('task.notFound'))}</h2>${layerCloseBtn(host)}</header><div class="drawer-body"><p class="meta">${h(tr('task.notFoundSub'))}</p></div>`;
     return;
   }
   const ti = ticketInfoOf(item);
@@ -1777,77 +1956,80 @@ function renderTaskDetail(host, id) {
           <div class="meta-line">
             ${ti ? ticketAnchorHtml(ti, 'ticket-inline') : `<span class="mono">${h(item.id)}</span>`}
             ${item.project ? `<span class="sep">${h(item.project.split(/[\\/]/).pop())}</span>` : ''}
-            ${item.sdlc?.phase ? `<span class="sep">${h(PHASE_LABEL[item.sdlc.phase] || item.sdlc.phase)} 단계</span>` : ''}
+            ${item.sdlc?.phase ? `<span class="sep">${h(tr('task.stageSuffix', { phase: phaseLabelOf(item.sdlc.phase) }))}</span>` : ''}
           </div>
           ${S.layer.editingTitle ? `
             <form class="title-edit" data-form="edit-title" data-id="${h(item.id)}">
-              <label class="vh" for="edit-title-input">제목 수정</label>
+              <label class="vh" for="edit-title-input">${h(tr('task.rename'))}</label>
               <input id="edit-title-input" name="title" value="${h(item.title)}" data-fresh="1">
-              <button type="submit" class="btn">저장</button>
-              <button type="button" class="btn btn-quiet" data-action="cancel-edit-title">취소</button>
+              <button type="submit" class="btn">${h(tr('save'))}</button>
+              <button type="button" class="btn btn-quiet" data-action="cancel-edit-title">${h(tr('cancel'))}</button>
             </form>` : `<h2 id="layer-title">${h(item.title)}</h2>`}
         </div>
         ${layerCloseBtn(host)}
       </header>
       <div class="drawer-body">
         ${needsHuman(item) ? `<div class="callout">
-          <p class="callout-kicker">내 결정 필요</p>
-          <p class="callout-text">${h(item.waiting || item.sdlc?.action || '확인이 필요해요.')}</p>
-          ${WINDOW_KIND ? '' : `<button type="button" class="btn btn-primary" data-action="goto-decision" data-id="${h(item.id)}">결정 함에서 열기</button>`}
+          <p class="callout-kicker">${h(tr('task.needsCallout'))}</p>
+          <p class="callout-text">${h(item.waiting || item.sdlc?.action || tr('task.needsFallback'))}</p>
+          ${WINDOW_KIND ? '' : `<button type="button" class="btn btn-primary" data-action="goto-decision" data-id="${h(item.id)}">${h(tr('task.openInbox'))}</button>`}
         </div>` : ''}
+
+        ${item.exec ? renderExecBox(item) : ''}
+        ${item.run ? renderRunBox(item) : (!item.exec ? renderEmbeddedCmdBox(item) : '')}
 
         ${subs.length ? `
           <section aria-labelledby="lanes-title">
-            <h3 class="sub-title" id="lanes-title">에이전트 분담 작업 <span class="count">${subs.length}</span></h3>
+            <h3 class="sub-title" id="lanes-title">${h(tr('task.subtasks'))} <span class="count">${subs.length}</span></h3>
             <ol class="lanes">${subs.map(s => `<li>
               <button type="button" class="lane${s.id === sub?.id ? ' is-selected' : ''}" data-action="select-sub" data-id="${h(s.id)}">
                 <span class="lane-top"><b>${h(handleOf(s.advisorId))}</b><span>${h(s.title)}</span></span>
-                <span class="lane-meta"><span class="${SUB_TONE[s.status] ? 'tone-' + SUB_TONE[s.status] : ''}">${h(SUB_STATUS[s.status] || s.status)}</span> · ${h(modelTag(s.model, s.effort))} · ${h(s.stepRatio || '0/3')}</span>
+                <span class="lane-meta"><span class="${SUB_TONE[s.status] ? 'tone-' + SUB_TONE[s.status] : ''}">${h(subStatusLabel(s.status) || s.status)}</span> · ${h(modelTag(s.model, s.effort))} · ${h(s.stepRatio || '0/3')}</span>
               </button></li>`).join('')}</ol>
           </section>
           ${sub ? `<section class="lane-detail">
             <h3 class="sub-title">${h(handleOf(sub.advisorId))} · ${h(sub.title)}</h3>
             <p class="lede-sm">${h(sub.currentStep || '')}</p>
             <dl class="facts">
-              <div><dt>모델 · 추론</dt><dd class="mono">${h(modelTag(sub.model, sub.effort))}</dd></div>
-              <div><dt>진행</dt><dd class="mono">${h(sub.stepRatio || '0/3')}</dd></div>
+              <div><dt>${h(tr('task.modelEffort'))}</dt><dd class="mono">${h(modelTag(sub.model, sub.effort))}</dd></div>
+              <div><dt>${h(tr('task.progress'))}</dt><dd class="mono">${h(sub.stepRatio || '0/3')}</dd></div>
             </dl>
             <div class="controls">
-              ${sub.status === 'working' ? `<button type="button" class="btn" data-action="sub-pause" data-id="${h(sub.id)}">${icon('pause', 18)}<span>일시 중지</span></button>`
-                : sub.status === 'paused' ? `<button type="button" class="btn" data-action="sub-resume" data-id="${h(sub.id)}">${icon('play', 18)}<span>다시 시작</span></button>` : ''}
-              ${sub.status !== 'done' ? `<button type="button" class="btn btn-quiet" data-action="sub-advance" data-id="${h(sub.id)}">단계 완료 표시</button>` : ''}
+              ${sub.status === 'working' ? `<button type="button" class="btn" data-action="sub-pause" data-id="${h(sub.id)}">${icon('pause', 18)}<span>${h(tr('task.subPause'))}</span></button>`
+                : sub.status === 'paused' ? `<button type="button" class="btn" data-action="sub-resume" data-id="${h(sub.id)}">${icon('play', 18)}<span>${h(tr('task.subResume'))}</span></button>` : ''}
+              ${sub.status !== 'done' ? `<button type="button" class="btn btn-quiet" data-action="sub-advance" data-id="${h(sub.id)}">${h(tr('task.subAdvance'))}</button>` : ''}
             </div>
             <form class="reply" data-form="sub-instruct" data-id="${h(sub.id)}" novalidate>
-              <label for="sub-instruct-input">${h(handleOf(sub.advisorId))}에게 지시 남기기</label>
+              <label for="sub-instruct-input">${h(tr('task.subInstruct', { who: handleOf(sub.advisorId) }))}</label>
               <div class="field-row">
-                <input id="sub-instruct-input" autocomplete="off" data-enter="sub-instruct" placeholder="예: 줄 번호와 실측 수치를 함께 남겨 주세요">
-                <button type="submit" class="btn">${icon('send', 18)}<span>보내기</span></button>
+                <input id="sub-instruct-input" autocomplete="off" data-enter="sub-instruct" placeholder="${h(tr('task.subInstructPh'))}">
+                <button type="submit" class="btn">${icon('send', 18)}<span>${h(tr('send'))}</span></button>
               </div>
             </form>
             <details class="fold" data-keep="log" ${S.open.has('log') ? 'open' : ''}>
-              <summary>${icon('terminal', 18)}<span>실행 로그</span>${icon('down', 18, 'chev')}</summary>
-              <pre class="term mono">${(sub.logTail || []).map(l => h(l)).join('\n') || '로그 없음'}</pre>
+              <summary>${icon('terminal', 18)}<span>${h(tr('task.runLog'))}</span>${icon('down', 18, 'chev')}</summary>
+              <pre class="term mono">${(sub.logTail || []).map(l => h(l)).join('\n') || h(tr('task.noLog'))}</pre>
             </details>
           </section>` : ''}` : ''}
 
         <form class="field memo" data-form="save-memo" data-id="${h(item.id)}">
-          <label for="task-memo">내 메모 (todo.md에 올라가지 않는 개인 메모)</label>
-          <textarea id="task-memo" rows="2" placeholder="메모를 적고 저장을 누르세요" data-fresh="1">${h(memo)}</textarea>
-          <div class="field-row end"><button type="submit" class="btn btn-quiet">메모 저장</button></div>
+          <label for="task-memo">${h(tr('task.memo'))}</label>
+          <textarea id="task-memo" rows="2" placeholder="${h(tr('task.memoPlaceholder'))}" data-fresh="1">${h(memo)}</textarea>
+          <div class="field-row end"><button type="submit" class="btn btn-quiet">${h(tr('task.memoSave'))}</button></div>
         </form>
 
-        ${runs.length ? `<section><h3 class="sub-title">연결된 자동화 실행 <span class="count">${runs.length}</span></h3>
-          <ul class="list">${runs.slice(0, 6).map(r => `<li class="li"><span class="li-main"><span>${h(r.label)}</span><span class="meta mono">${h(String(r.startedAt || '').slice(5, 16).replace('T', ' '))} · 토큰 ${fmtTokens(r.tokens)} · ${fmtCost(r.costUsd)}</span></span><span class="status${r.outcome === 'ok' ? ' tone-live' : ''}">${h(r.outcome || '')}</span></li>`).join('')}</ul>
+        ${runs.length ? `<section><h3 class="sub-title">${h(tr('task.linkedRuns'))} <span class="count">${runs.length}</span></h3>
+          <ul class="list">${runs.slice(0, 6).map(r => `<li class="li"><span class="li-main"><span>${h(r.label)}</span><span class="meta mono">${h(String(r.startedAt || '').slice(5, 16).replace('T', ' '))} · ${fmtTokens(r.tokens)} · ${fmtCost(r.costUsd)}</span></span><span class="status${r.outcome === 'ok' ? ' tone-live' : ''}">${h(r.outcome || '')}</span></li>`).join('')}</ul>
         </section>` : ''}
 
-        <section class="danger-zone" aria-label="항목 관리">
-          <button type="button" class="btn btn-quiet" data-action="start-edit-title">제목 수정</button>
-          <button type="button" class="btn btn-quiet" data-action="move-item" data-id="${h(item.id)}" data-opt="-1">위로</button>
-          <button type="button" class="btn btn-quiet" data-action="move-item" data-id="${h(item.id)}" data-opt="1">아래로</button>
-          <button type="button" class="btn" data-action="toggle-done" data-id="${h(item.id)}">${item.done ? '다시 열기' : '완료 표시'}</button>
+        <section class="danger-zone" aria-label="${h(tr('task.manageAria'))}">
+          <button type="button" class="btn btn-quiet" data-action="start-edit-title">${h(tr('task.rename'))}</button>
+          <button type="button" class="btn btn-quiet" data-action="move-item" data-id="${h(item.id)}" data-opt="-1">${h(tr('task.moveUp'))}</button>
+          <button type="button" class="btn btn-quiet" data-action="move-item" data-id="${h(item.id)}" data-opt="1">${h(tr('task.moveDown'))}</button>
+          <button type="button" class="btn" data-action="toggle-done" data-id="${h(item.id)}">${h(item.done ? tr('task.reopen') : tr('task.markDone'))}</button>
           ${confirmingDel
-            ? `<button type="button" class="btn btn-danger" data-action="delete-confirm" data-id="${h(item.id)}">한 번 더 눌러 삭제</button><button type="button" class="btn btn-quiet" data-action="delete-cancel">취소</button>`
-            : `<button type="button" class="btn btn-quiet" data-action="delete-ask" data-id="${h(item.id)}">삭제</button>`}
+            ? `<button type="button" class="btn btn-danger" data-action="delete-confirm" data-id="${h(item.id)}">${h(tr('task.deleteAgain'))}</button><button type="button" class="btn btn-quiet" data-action="delete-cancel">${h(tr('cancel'))}</button>`
+            : `<button type="button" class="btn btn-quiet" data-action="delete-ask" data-id="${h(item.id)}">${h(tr('delete'))}</button>`}
         </section>
       </div>`;
   });
@@ -1860,42 +2042,43 @@ function renderBotDetail(host, advisorId) {
   preserve(host, () => {
     host.innerHTML = `
       <header class="drawer-head">
-        <div><p class="meta">${h(a.handle)} · ${h(PROVIDERS[a.model] || '')}</p><h2 id="layer-title">봇 설정 · 스킬</h2></div>
+        <div><p class="meta">${h(a.handle)} · ${h(PROVIDERS[a.model] || '')}</p><h2 id="layer-title">${h(tr('bot.title'))}</h2></div>
         ${layerCloseBtn(host)}
       </header>
       <div class="drawer-body">
-        <div class="field"><label for="bot-pick">설정할 조언자</label>
-          <select id="bot-pick" data-change="bot-pick">${S.ws.advisors.map(x => `<option value="${h(x.id)}" ${x.id === a.id ? 'selected' : ''}>${h(x.name)} · ${h(x.handle)}</option>`).join('')}</select></div>
+        <div class="field"><label for="bot-pick">${h(tr('bot.select'))}</label>
+          <select id="bot-pick" data-change="bot-pick">${S.ws.advisors.map(x => `<option value="${h(x.id)}" ${x.id === a.id ? 'selected' : ''}>${h(advName(x))} · ${h(x.handle)}</option>`).join('')}</select></div>
         <form class="stack" data-form="advisor" data-id="${h(a.id)}" novalidate>
-          <div class="field"><label for="adv-name">이름</label><input id="adv-name" name="name" value="${h(a.name)}" autocomplete="off" data-fresh="1"></div>
-          <div class="field"><label for="adv-model">모델</label><select id="adv-model" name="model">${MODELS.map(m => `<option value="${h(m)}" ${a.model === m ? 'selected' : ''}>${h(m)} · ${h(PROVIDERS[m])}</option>`).join('')}</select></div>
-          <div class="field"><span class="label" id="effort-label">추론 강도</span>
+          <div class="field"><label for="adv-name">${h(tr('bot.name'))}</label><input id="adv-name" name="name" value="${h(a.name)}" autocomplete="off" data-fresh="1"></div>
+          <div class="field"><label for="adv-model">${h(tr('bot.model'))}</label><select id="adv-model" name="model">${MODELS.map(m => `<option value="${h(m)}" ${a.model === m ? 'selected' : ''}>${h(m)} · ${h(PROVIDERS[m])}</option>`).join('')}</select></div>
+          <div class="field"><span class="label" id="effort-label">${h(tr('bot.effort'))}</span>
             <div class="seg" role="group" aria-labelledby="effort-label">${EFFORTS.map(e => `<button type="button" class="seg-btn mono" data-action="effort" data-id="${e}" aria-pressed="${a.effort === e}">${e}</button>`).join('')}</div></div>
-          <div class="field"><label for="adv-budget">월 예산 상한 (USD)</label><input id="adv-budget" name="budgetCapUsd" type="number" min="0" step="5" value="${h(a.budgetCapUsd ?? 100)}" data-fresh="1"></div>
-          <div class="field"><label for="adv-persona">페르소나</label><textarea id="adv-persona" name="persona" rows="3" data-fresh="1">${h(a.persona || '')}</textarea></div>
+          <div class="field"><label for="adv-budget">${h(tr('bot.budget'))}</label><input id="adv-budget" name="budgetCapUsd" type="number" min="0" step="5" value="${h(a.budgetCapUsd ?? 100)}" data-fresh="1"></div>
+          <div class="field"><label for="adv-persona">${h(tr('bot.persona'))}</label><textarea id="adv-persona" name="persona" rows="3" data-fresh="1">${h(a.persona || '')}</textarea></div>
         </form>
-        <section><h3 class="sub-title">공통 스킬 · 이 봇만 바꾸기</h3>
+        <section><h3 class="sub-title">${h(tr('bot.commonSkills'))}</h3>
           <ul class="list">${S.ws.commonSkills.map(s => {
             const on = s.locked ? true : (a.commonSkillOverrides?.[s.id] ?? s.enabled);
-            return `<li>${switchRow('adv-common', s.id, on, s.name, s.locked ? '필수라 끌 수 없어요' : a.commonSkillOverrides?.[s.id] !== undefined ? '이 봇만 바꿨어요' : '공통 설정을 따라요', s.locked)}</li>`;
+            const sd = commonSkillDisplay(s);
+            return `<li>${switchRow('adv-common', s.id, on, sd.name, s.locked ? tr('bot.commonLocked') : a.commonSkillOverrides?.[s.id] !== undefined ? tr('bot.commonOverridden') : tr('bot.commonInherited'), s.locked)}</li>`;
           }).join('')}</ul></section>
-        <section><h3 class="sub-title">역할 전용 스킬</h3>
-          <ul class="list">${(a.roleSkills || []).map(s => `<li>${switchRow('adv-role', s.id, s.enabled, s.name, s.desc)}</li>`).join('') || '<li class="empty-line">역할 스킬이 아직 없어요.</li>'}</ul>
-          <div class="field-row"><label class="vh" for="adv-skill-new">새 역할 스킬</label><input id="adv-skill-new" placeholder="새 역할 스킬 이름" autocomplete="off" data-enter="adv-skill">
-            <button type="button" class="btn" data-action="adv-skill-add">${icon('plus', 18)}<span>추가</span></button></div>
+        <section><h3 class="sub-title">${h(tr('bot.roleSkills'))}</h3>
+          <ul class="list">${(a.roleSkills || []).map(s => `<li>${switchRow('adv-role', s.id, s.enabled, s.name, s.desc)}</li>`).join('') || `<li class="empty-line">${h(tr('skills.roleEmpty'))}</li>`}</ul>
+          <div class="field-row"><label class="vh" for="adv-skill-new">${h(tr('bot.newSkill'))}</label><input id="adv-skill-new" placeholder="${h(tr('bot.newSkill'))}" autocomplete="off" data-enter="adv-skill">
+            <button type="button" class="btn" data-action="adv-skill-add">${icon('plus', 18)}<span>${h(tr('bot.addSkill'))}</span></button></div>
         </section>
         <details class="fold" data-keep="hire" ${S.open.has('hire') ? 'open' : ''}>
-          <summary>${icon('plus', 18)}<span>새 조언자 고용</span>${icon('down', 18, 'chev')}</summary>
+          <summary>${icon('plus', 18)}<span>${h(tr('bot.hire'))}</span>${icon('down', 18, 'chev')}</summary>
           <form class="stack" data-form="advisor-new" novalidate>
-            <div class="field"><label for="na-id">호출 이름 (영문 소문자)</label><input id="na-id" name="id" autocomplete="off" placeholder="예: legal" data-fresh="1"></div>
-            <div class="field"><label for="na-name">이름</label><input id="na-name" name="name" autocomplete="off" placeholder="예: 법무 · 계약 검토" data-fresh="1"></div>
-            <div class="field"><label for="na-div">부서</label><select id="na-div" name="division">${divisions.map(d => `<option>${h(d)}</option>`).join('')}</select></div>
-            <div class="field"><label for="na-report">보고 대상</label><select id="na-report" name="reportsTo">${S.ws.advisors.map(x => `<option value="${h(x.id)}" ${x.id === 'ceo' ? 'selected' : ''}>${h(x.name)} · ${h(x.handle)}</option>`).join('')}</select></div>
-            <div class="field"><label for="na-model">모델</label><select id="na-model" name="model">${MODELS.map(m => `<option value="${h(m)}">${h(m)}</option>`).join('')}</select></div>
-            <div class="field"><label for="na-effort">추론 강도</label><select id="na-effort" name="effort">${EFFORTS.map(e => `<option ${e === 'medium' ? 'selected' : ''}>${e}</option>`).join('')}</select></div>
-            <div class="field"><label for="na-persona">페르소나</label><textarea id="na-persona" name="persona" rows="2" placeholder="예: 계약 위험과 대안을 함께 적어요." data-fresh="1"></textarea></div>
+            <div class="field"><label for="na-id">${h(tr('bot.idLabel'))}</label><input id="na-id" name="id" autocomplete="off" placeholder="${h(tr('bot.idPh'))}" data-fresh="1"></div>
+            <div class="field"><label for="na-name">${h(tr('bot.name'))}</label><input id="na-name" name="name" autocomplete="off" placeholder="${h(tr('bot.namePh'))}" data-fresh="1"></div>
+            <div class="field"><label for="na-div">${h(tr('bot.divLabel'))}</label><select id="na-div" name="division">${divisions.map(d => `<option>${h(d)}</option>`).join('')}</select></div>
+            <div class="field"><label for="na-report">${h(tr('bot.reportLabel'))}</label><select id="na-report" name="reportsTo">${S.ws.advisors.map(x => `<option value="${h(x.id)}" ${x.id === 'ceo' ? 'selected' : ''}>${h(advName(x))} · ${h(x.handle)}</option>`).join('')}</select></div>
+            <div class="field"><label for="na-model">${h(tr('bot.model'))}</label><select id="na-model" name="model">${MODELS.map(m => `<option value="${h(m)}">${h(m)}</option>`).join('')}</select></div>
+            <div class="field"><label for="na-effort">${h(tr('bot.effort'))}</label><select id="na-effort" name="effort">${EFFORTS.map(e => `<option ${e === 'medium' ? 'selected' : ''}>${e}</option>`).join('')}</select></div>
+            <div class="field"><label for="na-persona">${h(tr('bot.persona'))}</label><textarea id="na-persona" name="persona" rows="2" placeholder="${h(tr('bot.personaPh'))}" data-fresh="1"></textarea></div>
             <p class="field-error" id="na-error" hidden></p>
-            <button type="submit" class="btn">${icon('plus', 18)}<span>조언자 고용</span></button>
+            <button type="submit" class="btn">${icon('plus', 18)}<span>${h(tr('bot.hireBtn'))}</span></button>
           </form>
         </details>
       </div>`;
@@ -1907,75 +2090,80 @@ function renderOrgDetail(host) {
   const roots = S.ws.advisors.filter(a => !advisorById(a.reportsTo));
   const node = a => `<li>
     <button type="button" class="org-node" data-action="open-bot" data-id="${h(a.id)}">
-      <span class="org-top"><b>${h(a.name)}</b><span class="meta">${h(a.handle)}</span></span>
-      <span class="meta">${h(modelTag(a.model, a.effort))} · ${h(a.specialty || '')}</span>
-      <span class="meta">협업 ${(a.collaboratesWith || []).map(handleOf).map(h).join(' ')}</span>
+      <span class="org-top"><b>${h(advName(a))}</b><span class="meta">${h(a.handle)}</span></span>
+      <span class="meta">${h(modelTag(a.model, a.effort))} · ${h(advSpec(a))}</span>
+      <span class="meta">${h(tr('org.collab'))} ${(a.collaboratesWith || []).map(handleOf).map(h).join(' ')}</span>
     </button>
     ${kids(a.id).length ? `<ul class="org-tree">${kids(a.id).map(node).join('')}</ul>` : ''}
   </li>`;
   host.innerHTML = `
     <header class="drawer-head">
-      <div><p class="meta">운영자 아래 ${S.ws.advisors.length}명 · 눌러서 봇 설정과 스킬을 바꿀 수 있어요</p><h2 id="layer-title">조직도</h2></div>
+      <div><p class="meta">${h(tr('org.sub', { n: S.ws.advisors.length }))}</p><h2 id="layer-title">${h(tr('org.title'))}</h2></div>
       ${layerCloseBtn(host)}
     </header>
-    <div class="drawer-body"><p class="org-root">이사회 (운영자)</p><ul class="org-tree">${roots.map(node).join('')}</ul></div>`;
+    <div class="drawer-body"><p class="org-root">${h(tr('org.boardRoot'))}</p><ul class="org-tree">${roots.map(node).join('')}</ul></div>`;
 }
 
-/* ───────────── Settings (Detail Mode + 4-edge Dock + Theme + Density + Menu + App Font) ───────────── */
-const DETAIL_MODES = [['sidebar', '사이드바'], ['popup', '팝업'], ['window', '새 창']];
-const DOCKS = [['left', '왼쪽', 'dockLeft'], ['right', '오른쪽', 'dockRight'], ['bottom', '아래', 'dockBottom'], ['top', '위', 'dockTop']];
-const FORMS = [['expanded', '넓게'], ['slim', '얇게'], ['compact', '컴팩트']];
-const THEMES = [['bone', 'Bone 라이트'], ['obsidian', 'Obsidian 다크'], ['system', '시스템 자동']];
-const DENSITIES = [['cozy', '여유'], ['standard', '표준'], ['dense', '고밀도']];
-
+/* ───────────── Settings (Language + Detail Mode + 4-edge Dock + Theme + Density + Menu + App Font) ───────────── */
 const segHtml = (action, list, cur, extra = () => '') => list.map(([id, label, ic]) =>
   `<button type="button" class="seg-btn" data-action="${action}" data-id="${id}" aria-pressed="${cur === id}" ${extra(id)}>${ic ? icon(ic, 18) : ''}<span>${h(label)}</span></button>`).join('');
 
 function renderSettingsContent(host) {
   if (!host) return;
   const p = S.ws.prefs;
+  const curLang = normalizeLang(p.lang);
+  const langs = LANG_CHOICES.map(id => [id, LANG_LABELS[id]]);
+  const detailModes = [['sidebar', tr('set.detail.sidebar')], ['popup', tr('set.detail.popup')], ['window', tr('set.detail.window')]];
+  const docks = [['left', tr('set.dock.left'), 'dockLeft'], ['right', tr('set.dock.right'), 'dockRight'], ['bottom', tr('set.dock.bottom'), 'dockBottom'], ['top', tr('set.dock.top'), 'dockTop']];
+  const forms = [['expanded', tr('set.form.expanded')], ['slim', tr('set.form.slim')], ['compact', tr('set.form.compact')]];
+  const themes = [['bone', tr('set.theme.bone')], ['obsidian', tr('set.theme.obsidian')], ['system', tr('set.theme.system')]];
+  const densities = [['cozy', tr('set.density.cozy')], ['standard', tr('set.density.standard')], ['dense', tr('set.density.dense')]];
   preserve(host, () => {
     host.innerHTML = `
       <header class="drawer-head">
-        <div><p class="meta">바꾸는 즉시 반영되고 저장돼요</p><h2 id="settings-title">화면 설정</h2></div>
-        ${layerCloseBtn(host, '설정 닫기')}
+        <div><p class="meta">${h(tr('set.liveSaveSub'))}</p><h2 id="settings-title">${h(tr('set.title'))}</h2></div>
+        ${layerCloseBtn(host, tr('set.closeAria'))}
       </header>
       <div class="drawer-body">
-        <section class="set" aria-labelledby="set-detail"><h3 class="sub-title" id="set-detail">상세 열기 방식</h3>
-          <div class="seg" role="group" aria-labelledby="set-detail">${segHtml('detail-mode', DETAIL_MODES, p.detailMode, id => `data-testid="detail-mode-${id}"`)}</div>
-          <p class="set-note">할 일 상세와 봇 설정을 누를 때 사이드바, 화면 가운데 팝업, 또는 독립 새 창으로 열어요.</p></section>
-        <section class="set" aria-labelledby="set-dock"><h3 class="sub-title" id="set-dock">메뉴 위치</h3>
-          <div class="seg seg-4" role="group" aria-labelledby="set-dock">${segHtml('dock', DOCKS, p.dock, id => `data-testid="nav-pos-${id}"`)}</div>
-          <p class="set-note">폭이 768px보다 좁으면 왼쪽·오른쪽 메뉴는 아래 막대로 바뀌어요.</p></section>
-        <section class="set" aria-labelledby="set-form"><h3 class="sub-title" id="set-form">메뉴 형태</h3>
-          <div class="seg" role="group" aria-labelledby="set-form">${segHtml('form', FORMS, p.form)}</div></section>
-        <section class="set" aria-labelledby="set-theme"><h3 class="sub-title" id="set-theme">테마</h3>
-          <div class="seg" role="group" aria-labelledby="set-theme">${THEMES.map(([id, label]) => `<button type="button" class="seg-btn" data-action="theme" data-id="${id}" aria-pressed="${p.theme === id}"><span class="swatch swatch-${id}" aria-hidden="true"></span><span>${h(label)}</span></button>`).join('')}</div></section>
-        <section class="set" aria-labelledby="set-density"><h3 class="sub-title" id="set-density">밀도</h3>
-          <div class="seg" role="group" aria-labelledby="set-density">${segHtml('density', DENSITIES, p.density)}</div></section>
-        ${IN_APP && S.appState.fonts?.length ? `<section class="set" aria-labelledby="set-app-view"><h3 class="sub-title" id="set-app-view">앱 글자 크기 · 글꼴</h3>
+        <section class="set" aria-labelledby="set-lang"><h3 class="sub-title" id="set-lang">${h(tr('set.lang'))}</h3>
+          <div class="seg" role="group" aria-labelledby="set-lang">${segHtml('lang', langs, curLang, id => `data-testid="lang-${id}"`)}</div>
+          <p class="set-note">${h(tr('set.langNote'))}</p></section>
+        <section class="set" aria-labelledby="set-detail"><h3 class="sub-title" id="set-detail">${h(tr('set.detailMode'))}</h3>
+          <div class="seg" role="group" aria-labelledby="set-detail">${segHtml('detail-mode', detailModes, p.detailMode, id => `data-testid="detail-mode-${id}"`)}</div>
+          <p class="set-note">${h(tr('set.detailNote'))}</p></section>
+        <section class="set" aria-labelledby="set-dock"><h3 class="sub-title" id="set-dock">${h(tr('set.dock'))}</h3>
+          <div class="seg seg-4" role="group" aria-labelledby="set-dock">${segHtml('dock', docks, p.dock, id => `data-testid="nav-pos-${id}"`)}</div>
+          <p class="set-note">${h(tr('set.dockNote'))}</p></section>
+        <section class="set" aria-labelledby="set-form"><h3 class="sub-title" id="set-form">${h(tr('set.form'))}</h3>
+          <div class="seg" role="group" aria-labelledby="set-form">${segHtml('form', forms, p.form)}</div></section>
+        <section class="set" aria-labelledby="set-theme"><h3 class="sub-title" id="set-theme">${h(tr('set.theme'))}</h3>
+          <div class="seg" role="group" aria-labelledby="set-theme">${themes.map(([id, label]) => `<button type="button" class="seg-btn" data-action="theme" data-id="${id}" aria-pressed="${p.theme === id}"><span class="swatch swatch-${id}" aria-hidden="true"></span><span>${h(label)}</span></button>`).join('')}</div></section>
+        <section class="set" aria-labelledby="set-density"><h3 class="sub-title" id="set-density">${h(tr('set.density'))}</h3>
+          <div class="seg" role="group" aria-labelledby="set-density">${segHtml('density', densities, p.density)}</div></section>
+        ${IN_APP && S.appState.fonts?.length ? `<section class="set" aria-labelledby="set-app-view"><h3 class="sub-title" id="set-app-view">${h(tr('set.appText'))}</h3>
           <div class="size-row">
-            <button type="button" class="btn" data-action="app-size" data-id="-10">작게</button>
+            <button type="button" class="btn" data-action="app-size" data-id="-10">${h(tr('set.sizeSmall'))}</button>
             <span class="mono">${S.appState.size}%</span>
-            <button type="button" class="btn" data-action="app-size" data-id="10">크게</button>
+            <button type="button" class="btn" data-action="app-size" data-id="10">${h(tr('set.sizeLarge'))}</button>
           </div>
-          <div class="field"><label for="app-font">글꼴</label>
-            <select id="app-font" data-change="app-font"><option value="">기본 글꼴</option>${S.appState.fonts.map(f => `<option value="${h(f.file)}" ${S.appState.font === f.file ? 'selected' : ''}>${h(f.name)}</option>`).join('')}</select>
+          <div class="field"><label for="app-font">${h(tr('set.fontLabel'))}</label>
+            <select id="app-font" data-change="app-font"><option value="">${h(tr('set.fontDefault'))}</option>${S.appState.fonts.map(f => `<option value="${h(f.file)}" ${S.appState.font === f.file ? 'selected' : ''}>${h(f.name)}</option>`).join('')}</select>
           </div></section>` : ''}
-        <section class="set" aria-labelledby="set-menu"><h3 class="sub-title" id="set-menu">메뉴 순서 · 숨김</h3>
+        <section class="set" aria-labelledby="set-menu"><h3 class="sub-title" id="set-menu">${h(tr('set.menuOrder'))}</h3>
           <ol class="list">${p.menuOrder.map((id, i, arr) => {
             const hidden = p.menuHidden.includes(id);
             const pinned = PINNED_MENUS.includes(id);
-            return `<li class="li menu-row${hidden ? ' is-off' : ''}"><span class="li-main"><span>${h(MENU_LABEL[id])}</span>${pinned ? '<span class="meta">고정 메뉴</span>' : hidden ? '<span class="meta">숨김</span>' : ''}</span>
+            const mLabel = menuLabel(id);
+            return `<li class="li menu-row${hidden ? ' is-off' : ''}"><span class="li-main"><span>${h(mLabel)}</span>${pinned ? `<span class="meta">${h(tr('set.pinned'))}</span>` : hidden ? `<span class="meta">${h(tr('set.hidden'))}</span>` : ''}</span>
               <span class="menu-actions">
-                <button type="button" class="icon-btn" data-action="menu-up" data-id="${id}" aria-label="${h(MENU_LABEL[id])} 위로" ${i === 0 ? 'aria-disabled="true"' : ''}>${icon('up', 18)}</button>
-                <button type="button" class="icon-btn" data-action="menu-down" data-id="${id}" aria-label="${h(MENU_LABEL[id])} 아래로" ${i === arr.length - 1 ? 'aria-disabled="true"' : ''}>${icon('down', 18)}</button>
-                <button type="button" class="icon-btn" data-action="menu-vis" data-id="${id}" aria-pressed="${!hidden}" aria-label="${h(MENU_LABEL[id])} ${hidden ? '보이기' : '숨기기'}" ${pinned ? 'aria-disabled="true"' : ''}>${icon(hidden ? 'eyeOff' : 'eye', 18)}</button>
+                <button type="button" class="icon-btn" data-action="menu-up" data-id="${id}" aria-label="${h(tr('set.menuUp', { name: mLabel }))}" ${i === 0 ? 'aria-disabled="true"' : ''}>${icon('up', 18)}</button>
+                <button type="button" class="icon-btn" data-action="menu-down" data-id="${id}" aria-label="${h(tr('set.menuDown', { name: mLabel }))}" ${i === arr.length - 1 ? 'aria-disabled="true"' : ''}>${icon('down', 18)}</button>
+                <button type="button" class="icon-btn" data-action="menu-vis" data-id="${id}" aria-pressed="${!hidden}" aria-label="${h(hidden ? tr('set.menuShow', { name: mLabel }) : tr('set.menuHide', { name: mLabel }))}" ${pinned ? 'aria-disabled="true"' : ''}>${icon(hidden ? 'eyeOff' : 'eye', 18)}</button>
               </span></li>`;
           }).join('')}</ol>
-          <button type="button" class="btn btn-quiet" data-action="menu-reset">${icon('rotate', 18)}<span>기본값으로</span></button>
+          <button type="button" class="btn btn-quiet" data-action="menu-reset">${icon('rotate', 18)}<span>${h(tr('set.reset'))}</span></button>
         </section>
-        <a class="legacy-link" href="/legacy#t=${encodeURIComponent(AUTH_TOKEN)}">클래식 보드 열기 (/legacy)</a>
+        <a class="legacy-link" href="/legacy#t=${encodeURIComponent(AUTH_TOKEN)}">${h(tr('set.legacy'))}</a>
       </div>`;
   });
 }
@@ -1996,7 +2184,7 @@ function appendGoalRoomMessage(msg) {
 
 async function startAutoGoal(title, criteria = '') {
   const clean = String(title || '').trim();
-  if (!clean) { toast('목표를 한 문장으로 적어 주세요.'); return; }
+  if (!clean) { toast(tr('toast.goalEmpty')); return; }
   let itemId = null;
   try {
     const res = await api('/api/items', { method: 'POST', body: { text: clean } });
@@ -2004,21 +2192,21 @@ async function startAutoGoal(title, criteria = '') {
     const created = [...S.items].reverse().find(it => !it.done && it.title === clean) || S.items[0];
     itemId = created?.id || null;
   } catch (err) {
-    toast(`할 일 등록 실패: ${err.message}`);
+    toast(tr('toast.taskAddFail', { err: err.message }));
   }
   const goal = createAutoGoalRecord({ itemId, title: clean, criteria });
   S.ws.autoGoals.unshift(goal);
-  appendGoalRoomMessage({ advisorId: 'ceo', handoffTo: 'rnd', text: `목표 「${clean}」을(를) 등록했어요. 1차 전략·조사 → 2차 프로토타입까지 자동으로 진행한 뒤 승인을 요청할게요.` });
+  appendGoalRoomMessage({ advisorId: 'ceo', handoffTo: 'rnd', text: tr('toast.goalRegisteredMsg', { title: clean }) });
   persistWorkspace(true);
   renderAll();
-  toast(`목표 「${clean}」을(를) 시작했어요.`);
+  toast(tr('toast.goalStarted', { title: clean }));
 }
 
 async function stepAutoGoal(goalId, manual = false) {
   const goal = goalById(goalId);
   if (!goal || goal.stage === 'completed') return;
   if (goal.stage === 'prototype_gate') {
-    if (manual) toast('프로토타입 보완·승인 단계예요. 승인 또는 보완 요청을 선택해 주세요.');
+    if (manual) toast(tr('toast.goalGateHint'));
     return;
   }
   const res = advanceGoalStep(goal);
@@ -2028,7 +2216,7 @@ async function stepAutoGoal(goalId, manual = false) {
     if (goal.itemId) {
       S.artifacts.set(goal.itemId, { loading: false, error: '', data: { gate: 'prototype', file: `prototype-v${goal.revision}.md`, markdown: prototypePlan(goal), sha: '' } });
     }
-    toast(`「${goal.title}」 프로토타입 v${goal.revision} 준비 완료 · 결정 함에서 승인해 주세요.`);
+    toast(tr('toast.goalProtoReady', { title: goal.title, rev: goal.revision }));
   }
   if (res.completed && goal.itemId) {
     const it = itemById(goal.itemId);
@@ -2038,7 +2226,7 @@ async function stepAutoGoal(goalId, manual = false) {
         applyPayload(out);
       } catch { /* ignore */ }
     }
-    toast(`목표 「${goal.title}」 완료! 구현·검증·출시·마케팅을 모두 마쳤어요.`);
+    toast(tr('toast.goalDone', { title: goal.title }));
   }
   persistWorkspace();
   renderAll();
@@ -2053,26 +2241,26 @@ async function handleGoalApprove(goalId) {
     const it = itemById(goal.itemId);
     if (it) {
       try {
-        const out = await api('/api/item', { method: 'POST', body: { op: 'reply', id: it.id, version: it.version, text: `프로토타입 v${goal.revision} 승인 · 풀 자동 구현/출시/마케팅 시작${note ? ` (${note})` : ''}` } });
+        const out = await api('/api/item', { method: 'POST', body: { op: 'reply', id: it.id, version: it.version, text: tr('toast.goalApprovedReply', { rev: goal.revision, note: note ? ` (${note})` : '' }) } });
         applyPayload(out);
       } catch { /* ignore */ }
     }
   }
-  appendGoalRoomMessage({ advisorId: 'it', handoffTo: 'qa', text: `프로토타입 v${goal.revision} 승인을 받았어요! 이제부터 완전 구현·검증·출시·마케팅까지 풀 자동으로 완료할게요.` });
+  appendGoalRoomMessage({ advisorId: 'it', handoffTo: 'qa', text: tr('toast.goalApprovedMsg', { rev: goal.revision }) });
   persistWorkspace(true);
   renderAll();
-  toast('프로토타입을 승인했어요. 완전 구현·출시·마케팅을 풀 자동으로 진행해요.');
+  toast(tr('toast.goalApproved'));
 }
 
 async function handleGoalRevise(goalId, feedback) {
   const goal = goalById(goalId);
   if (!goal || goal.stage !== 'prototype_gate') return;
-  const text = String(feedback || '').trim() || '프로토타입 세부 동선과 표현을 보완해 주세요.';
+  const text = String(feedback || '').trim() || tr('toast.goalReviseDefault');
   requestPrototypeRevision(goal, text);
-  appendGoalRoomMessage({ advisorId: 'design', handoffTo: 'proto', text: `보완 요청을 받아 프로토타입 v${goal.revision} 작업을 시작해요: “${text}”` });
+  appendGoalRoomMessage({ advisorId: 'design', handoffTo: 'proto', text: tr('toast.goalReviseMsg', { rev: goal.revision, text }) });
   persistWorkspace(true);
   renderAll();
-  toast(`프로토타입 v${goal.revision} 보완 작업을 시작했어요.`);
+  toast(tr('toast.goalReviseStarted', { rev: goal.revision }));
 }
 
 /* ───────────── Mutations against Real sdlc-kit Server ───────────── */
@@ -2080,7 +2268,7 @@ async function submitDecompose(raw) {
   const text = String(raw || '').trim();
   const err = $('#decompose-error');
   if (!text) {
-    if (err) { err.hidden = false; err.textContent = '맡길 일을 한 문장으로 적어 주세요.'; }
+    if (err) { err.hidden = false; err.textContent = tr('toast.decomposeEmpty'); }
     $('#decompose-input')?.focus();
     return;
   }
@@ -2094,12 +2282,12 @@ async function submitDecompose(raw) {
       S.board.newIds.add(created.id);
       setTimeout(() => { S.board.newIds.delete(created.id); if (S.tab === 'board') renderBoard(); }, 2000);
       persistWorkspace(true);
-      toast(`${plan.subtasks.length}개 작업으로 나눠 ${handleOf(plan.leadAdvisorId)}부터 시작했어요.`);
+      toast(tr('toast.decomposeStarted', { n: plan.subtasks.length, who: handleOf(plan.leadAdvisorId) }));
     }
     S.board.composer = false;
     if (S.tab !== 'board') setTab('board'); else renderBoard();
   } catch (e) {
-    toast(`업무 등록 실패: ${e.message}`);
+    toast(tr('toast.taskAddFail', { err: e.message }));
   }
 }
 
@@ -2149,7 +2337,7 @@ async function askAi(item, question) {
     const res = await fetch('/api/ask', {
       method: 'POST',
       headers,
-      body: JSON.stringify({ id: item.id, engine, text: question, lang: 'ko', detail: S.inbox.dev ? 'dev' : 'plain' }),
+      body: JSON.stringify({ id: item.id, engine, text: question, lang: L(), detail: S.inbox.dev ? 'dev' : 'plain' }),
     });
     if (!res.ok) {
       const errBody = await res.json().catch(() => ({}));
@@ -2216,6 +2404,13 @@ const ACTIONS = {
   'open-bot': el => openDetailLayer('bot', el.dataset.id || S.chat.advisorId),
   'open-org': () => openDetailLayer('org', ''),
 
+  lang: el => {
+    const code = normalizeLang(el.dataset.id);
+    S.ws.prefs.lang = code;
+    persistWorkspace(true);
+    renderAll();
+    toast(tr('toast.langChanged', { name: LANG_LABELS[code] }));
+  },
   'detail-mode': el => { S.ws.prefs.detailMode = el.dataset.id; persistWorkspace(true); renderSettingsHost(); },
   dock: el => { S.ws.prefs.dock = el.dataset.id; persistWorkspace(true); renderNav(); renderSettingsHost(); },
   form: el => { S.ws.prefs.form = el.dataset.id; persistWorkspace(true); renderNav(); renderSettingsHost(); },
@@ -2241,7 +2436,7 @@ const ACTIONS = {
   'menu-reset': () => {
     S.ws.prefs = structuredClone({ ...DEFAULT_PREFS });
     persistWorkspace(true); renderAll();
-    toast('화면 설정을 기본값으로 돌렸어요.');
+    toast(tr('toast.settingsReset'));
   },
 
   /* Decision Inbox */
@@ -2275,40 +2470,54 @@ const ACTIONS = {
     try {
       const out = await api('/api/approve', { method: 'POST', body: { id: item.id, version: item.version, gate: el.dataset.gate, sha: el.dataset.sha, words } });
       applyPayload(out);
-      toast('승인을 기록했어요.');
-    } catch (err) { toast(`승인 실패: ${err.message}`); }
+      toast(tr('toast.approved'));
+    } catch (err) { toast(tr('toast.approveFail', { err: err.message })); }
   },
   'pick-choice': async el => {
     const item = itemById(el.dataset.id);
     if (!item) return;
     try {
       await sendItemOp('reply', item, { text: el.dataset.opt });
-      toast(`결정을 전달했어요 · ${el.dataset.opt}`);
-    } catch (err) { toast(`전달 실패: ${err.message}`); }
+      toast(tr('toast.choiceSent', { opt: el.dataset.opt }));
+    } catch (err) { toast(tr('toast.choiceFail', { err: err.message })); }
   },
   'fix-item': async el => {
     const item = itemById(el.dataset.id);
     if (!item) return;
     try {
       const out = await sendItemOp('fix', item);
-      toast(`수정 지시를 보냈어요${out.launch ? ` (${out.launch})` : ''}.`);
-    } catch (err) { toast(`수정 요청 실패: ${err.message}`); }
+      toast(tr('toast.fixSent', { launch: out.launch ? ` (${out.launch})` : '' }));
+    } catch (err) { toast(tr('toast.fixFail', { err: err.message })); }
   },
   'hold-item': el => {
     const id = el.dataset.id;
     if (!S.ws.heldItemIds.includes(id)) S.ws.heldItemIds.push(id);
     persistWorkspace(true); renderAll();
-    toast('결정을 보류했어요.', { label: '되돌리기', run: () => { S.ws.heldItemIds = S.ws.heldItemIds.filter(x => x !== id); persistWorkspace(true); renderAll(); } });
+    toast(tr('toast.held'), { label: tr('undo'), run: () => { S.ws.heldItemIds = S.ws.heldItemIds.filter(x => x !== id); persistWorkspace(true); renderAll(); } });
   },
   'unhold-item': el => {
     S.ws.heldItemIds = S.ws.heldItemIds.filter(x => x !== el.dataset.id);
     S.inbox.id = el.dataset.id;
     persistWorkspace(true); renderAll();
   },
+  'copy-cmd': el => { void copyCommandText(el.dataset.cmd || ''); },
   'open-terminal': el => {
-    window.todoApp?.openTerminal?.(el.dataset.id, el.dataset.cmd).then(ok => {
-      toast(ok ? '터미널에 명령을 입력했어요.' : '이 환경에서는 터미널 열기를 지원하지 않아요.');
-    }).catch(err => toast(`터미널 열기 실패: ${err?.message || err}`));
+    const cmd = el.dataset.cmd || '';
+    if (!cmd) return;
+    if (window.todoApp?.openTerminal && S.appState.terminal) {
+      window.todoApp.openTerminal(el.dataset.id, cmd).then(async ok => {
+        if (ok) { toast(tr('cmd.terminalSent')); return; }
+        const copied = await copyCommandText(cmd, { silent: true });
+        toast(copied ? tr('cmd.terminalUnsupported') : tr('toast.copyBlocked'));
+      }).catch(err => {
+        const msg = String(err?.message || err || '');
+        toast(msg === 'changed' ? tr('cmd.terminalChanged') : tr('cmd.terminalFailed', { err: msg }));
+      });
+    } else {
+      void copyCommandText(cmd, { silent: true }).then(copied => {
+        toast(copied ? tr('cmd.terminalUnsupported') : tr('toast.copyBlocked'));
+      });
+    }
   },
   'exec-open': el => {
     const item = itemById(el.dataset.id);
@@ -2322,8 +2531,8 @@ const ACTIONS = {
     try {
       const out = await api('/api/exec', { method: 'POST', body: { id: snap.id, version: snap.version, path: snap.path } });
       applyPayload(out);
-      toast(out.exec?.exitCode === 0 ? '명령이 정상 종료했어요.' : `명령 종료 코드: ${out.exec?.exitCode ?? '오류'}`);
-    } catch (err) { toast(`명령 실행 실패: ${err.message}`); }
+      toast(out.exec?.exitCode === 0 ? tr('cmd.execOk') : tr('cmd.execCode', { code: out.exec?.exitCode ?? 'err' }));
+    } catch (err) { toast(tr('cmd.execFail', { err: err.message })); }
   },
 
   /* Plannotator */
@@ -2337,8 +2546,8 @@ const ACTIONS = {
   },
   'copy-export': async () => {
     const text = $('#export-pre')?.textContent || '';
-    try { await navigator.clipboard.writeText(text); toast('구조화 피드백을 복사했어요.'); }
-    catch { toast('복사 권한이 없어요. 미리보기에서 직접 선택해 주세요.'); }
+    try { await navigator.clipboard.writeText(text); toast(tr('toast.feedbackCopied')); }
+    catch { toast(tr('toast.copyBlocked')); }
   },
   'send-annotations': async el => {
     const item = itemById(el.dataset.id);
@@ -2346,7 +2555,7 @@ const ACTIONS = {
     if (!item || !anns.length) return;
     const art = S.artifacts.get(item.id)?.data;
     const lines = art?.markdown ? parseDoc(art.markdown) : [];
-    const oneLine = replyLine({ file: art?.file, sha: art?.sha, lines, annotations: anns });
+    const oneLine = replyLine({ file: art?.file, sha: art?.sha, lines, annotations: anns, lang: L() });
     const goal = goalForItem(item.id);
     if (goal && goal.stage === 'prototype_gate') {
       await handleGoalRevise(goal.id, oneLine);
@@ -2354,8 +2563,8 @@ const ACTIONS = {
     }
     try {
       await sendItemOp('reply', item, { text: oneLine });
-      toast(`줄 의견 ${anns.length}개를 전달했어요.`);
-    } catch (err) { toast(`전달 실패: ${err.message}`); }
+      toast(tr('toast.annotationsSent', { n: anns.length }));
+    } catch (err) { toast(err.message); }
   },
 
   /* Board & Task Detail */
@@ -2375,21 +2584,21 @@ const ACTIONS = {
   },
   preset: el => {
     const input = $('#decompose-input');
-    if (input) input.value = DECOMPOSE_PRESETS[Number(el.dataset.id)] || '';
+    if (input) input.value = activePresets()[Number(el.dataset.id)] || '';
     submitDecompose(input?.value || '');
   },
   'select-sub': el => { S.layer.subId = el.dataset.id; renderOpenDetail(); },
-  'sub-pause': el => mutateSub(el.dataset.id, s => { s.status = 'paused'; s.logTail.push(`[중지 ${timeShort()}] 운영자가 일시 중지했어요.`); }),
-  'sub-resume': el => mutateSub(el.dataset.id, s => { s.status = 'working'; s.logTail.push(`[재개 ${timeShort()}] 작업을 다시 시작해요.`); }),
+  'sub-pause': el => mutateSub(el.dataset.id, s => { s.status = 'paused'; s.logTail.push(tr('toast.subPausedLog', { at: timeShort() })); }),
+  'sub-resume': el => mutateSub(el.dataset.id, s => { s.status = 'working'; s.logTail.push(tr('toast.subResumedLog', { at: timeShort() })); }),
   'sub-advance': el => {
     const itemId = WINDOW_KIND === 'task' ? WINDOW_ID : S.layer.id;
     const goal = goalForItem(itemId);
     if (goal) { void stepAutoGoal(goal.id, true); return; }
     mutateSub(el.dataset.id, (s, list) => {
-      s.status = 'done'; s.stepRatio = '3/3'; s.currentStep = '산출물 인계 완료';
-      s.logTail.push(`[완료 ${timeShort()}] 단계를 마쳤어요.`);
+      s.status = 'done'; s.stepRatio = '3/3'; s.currentStep = tr('toast.subDoneStep');
+      s.logTail.push(tr('toast.subDoneLog', { at: timeShort() }));
       const next = list.find(x => x.status === 'queued');
-      if (next) { next.status = 'working'; next.stepRatio = '1/3'; next.currentStep = `${next.title} 진행 중`; S.layer.subId = next.id; }
+      if (next) { next.status = 'working'; next.stepRatio = '1/3'; next.currentStep = tr('toast.subWorkingStep', { title: next.title }); S.layer.subId = next.id; }
     });
   },
   'start-edit-title': () => { S.layer.editingTitle = true; renderOpenDetail(); $('#edit-title-input')?.focus(); },
@@ -2400,7 +2609,7 @@ const ACTIONS = {
   },
   'toggle-done': async el => {
     const it = itemById(el.dataset.id);
-    if (it) { try { await sendItemOp(it.done ? 'undone' : 'done', it); toast(it.done ? '다시 열었어요.' : '완료로 표시했어요.'); } catch (e) { toast(e.message); } }
+    if (it) { try { await sendItemOp(it.done ? 'undone' : 'done', it); toast(it.done ? tr('toast.reopened') : tr('toast.markedDone')); } catch (e) { toast(e.message); } }
   },
   'delete-ask': el => { S.board.confirmDelete = el.dataset.id; renderOpenDetail(); },
   'delete-cancel': () => { S.board.confirmDelete = null; renderOpenDetail(); },
@@ -2411,8 +2620,8 @@ const ACTIONS = {
       S.board.confirmDelete = null;
       await sendItemOp('delete', it);
       if (WINDOW_KIND === 'task') window.close(); else closeLayer(activeDetailDialog());
-      toast('항목을 삭제했어요.');
-    } catch (e) { toast(`삭제 실패: ${e.message}`); }
+      toast(tr('toast.deleted'));
+    } catch (e) { toast(e.message); }
   },
 
   /* Advisors & #목표 Full Auto */
@@ -2437,12 +2646,12 @@ const ACTIONS = {
       st.summary = '';
       st.error = '';
       renderChat();
-      toast('새 세션을 시작했어요. 이전 대화 기록은 화면에 유지돼요.');
+      toast(tr('toast.resetSession'));
     } catch (err) {
-      toast(`세션 초기화 실패: ${err.message}`);
+      toast(err.message);
     }
   },
-  'full-auto-toggle': () => { S.ws.fullAutoMode = !S.ws.fullAutoMode; persistWorkspace(true); renderChat(); toast(S.ws.fullAutoMode ? '풀 자동 모드를 켰어요.' : '풀 자동 모드를 껐어요.'); },
+  'full-auto-toggle': () => { S.ws.fullAutoMode = !S.ws.fullAutoMode; persistWorkspace(true); renderChat(); toast(S.ws.fullAutoMode ? tr('toast.fullAutoOn') : tr('toast.fullAutoOff')); },
   'goal-step': el => stepAutoGoal(el.dataset.id, true),
   'goal-pause': el => {
     const g = goalById(el.dataset.id);
@@ -2473,14 +2682,14 @@ const ACTIONS = {
     const list = mergedThreadMessages(th, advisorChatState(currentThreadKey()));
     const last = [...list].reverse().find(m => m.from === 'me') || list[list.length - 1];
     const body = (last?.text || th.purpose || th.name).replace(/@[\w-]+\s*/g, '').replace(/\s+/g, ' ').trim();
-    submitDecompose(`${th.name} 논의: ${body}`.replace(/\s+/g, ' ').slice(0, 90));
+    submitDecompose(tr('toast.discussPrefix', { room: th.name, body }).replace(/\s+/g, ' ').slice(0, 90));
   },
   effort: el => {
     const a = advisorById(S.chat.advisorId);
     if (!a) return;
     a.effort = el.dataset.id;
     persistWorkspace(true); renderOpenDetail();
-    toast(`${a.handle} 추론 강도를 ${a.effort}로 바꿨어요.`);
+    toast(tr('toast.effortChanged', { who: a.handle, effort: a.effort }));
   },
   'adv-common': el => {
     const a = advisorById(S.chat.advisorId);
@@ -2499,12 +2708,12 @@ const ACTIONS = {
     const input = $('#adv-skill-new');
     const name = input?.value?.trim();
     const a = advisorById(S.chat.advisorId);
-    if (!a || !name) { toast('스킬 이름을 적어 주세요.'); return; }
+    if (!a || !name) { toast(tr('toast.skillNameReq')); return; }
     a.roleSkills = a.roleSkills || [];
-    a.roleSkills.push({ id: `${a.id}-${uid('sk')}`, name, desc: `${a.name} 전용 스킬이에요.`, enabled: true });
+    a.roleSkills.push({ id: `${a.id}-${uid('sk')}`, name, desc: tr('toast.roleSkillDesc', { name: advName(a) }), enabled: true });
     input.value = '';
     persistWorkspace(true); renderOpenDetail();
-    toast(`${a.handle}에 「${name}」 스킬을 추가했어요.`);
+    toast(tr('toast.skillAdded', { who: a.handle, name }));
   },
 
   /* Automation & Skills */
@@ -2516,7 +2725,7 @@ const ACTIONS = {
   },
   'job-run': el => {
     const j = S.ws.schedules.find(x => x.id === el.dataset.id);
-    if (j) { j.lastRequestedAt = timeShort(); persistWorkspace(true); renderAutomation(); toast(`${j.name} 실행을 요청했어요.`); }
+    if (j) { j.lastRequestedAt = timeShort(); persistWorkspace(true); renderAutomation(); toast(tr('toast.jobRequested', { name: schedDisplay(j).name })); }
   },
   'skill-view': el => { S.skills.view = el.dataset.id; renderSkills(); },
   'common-toggle': el => {
@@ -2559,22 +2768,31 @@ function updateMentionUi(input) {
   const token = /(?:^|\s)@([\w-]*)$/.exec(before);
   if (token) {
     const q = token[1].toLowerCase();
-    const list = S.ws.advisors.filter(a => a.id.startsWith(q) || a.name.toLowerCase().includes(q)).slice(0, 6);
-    suggest.innerHTML = list.map(a => `<button type="button" class="chip" data-action="mention-pick" data-id="${h(a.handle)}">${h(a.handle)} <span class="muted">${h(a.name)}</span></button>`).join('');
+    const list = S.ws.advisors.filter(a => a.id.startsWith(q) || a.name.toLowerCase().includes(q) || advName(a).toLowerCase().includes(q)).slice(0, 6);
+    suggest.innerHTML = list.map(a => `<button type="button" class="chip" data-action="mention-pick" data-id="${h(a.handle)}">${h(a.handle)} <span class="muted">${h(advName(a))}</span></button>`).join('');
     suggest.hidden = !list.length;
   } else suggest.hidden = true;
   const handles = [...input.value.matchAll(/(?:^|[^\w.@+-])(@[\w-]+)/g)].map(m => m[1].toLowerCase());
   const woken = [...new Set(handles)].map(x => S.ws.advisors.find(a => a.handle.toLowerCase() === x)).filter(Boolean);
-  handoff.hidden = !woken.length;
-  handoff.textContent = woken.length ? `보내면 ${woken.map(a => a.handle).join(', ')}만 답해요.` : '';
+  const isRoundtable = !S.chat.dm && S.chat.room === 'roundtable';
+  if (woken.length) {
+    handoff.hidden = false;
+    handoff.textContent = tr('adv.mentionOnly', { who: woken.map(a => a.handle).join(', ') });
+  } else if (isRoundtable) {
+    handoff.hidden = false;
+    handoff.textContent = tr('adv.roundtableHint');
+  } else {
+    handoff.hidden = true;
+    handoff.textContent = '';
+  }
 }
 
 function advisorPayloadFor(a) {
   const roleSkills = (a.roleSkills || []).filter(s => s.enabled).map(s => s.name);
   const commonSkills = (S.ws.commonSkills || []).filter(s => (a.commonSkillOverrides?.[s.id] ?? s.enabled)).map(s => s.name);
   return {
-    id: a.id, name: a.name, handle: a.handle, division: a.division,
-    model: a.model, effort: a.effort, specialty: a.specialty, persona: a.persona,
+    id: a.id, name: advName(a), handle: a.handle, division: advDiv(a),
+    model: a.model, effort: a.effort, specialty: advSpec(a), persona: a.persona,
     skills: [...roleSkills, ...commonSkills].slice(0, 12),
   };
 }
@@ -2607,7 +2825,7 @@ async function sendChat(raw, explicitKey = '') {
   st.lastQuestion = text;
   st.pendingUser = { id: uid('me'), from: 'me', text, at: timeShort() };
   st.liveReplies = [];
-  st.activeSpeaker = { advisorId: th.dm ? th.id : (th.members?.[0] || 'ceo'), name: '조언자 연결 중', handle: '', engine: st.engineOverride || '', engineLabel: 'CLI 준비 중', model: '', text: '', step: { kind: 'think' } };
+  st.activeSpeaker = { advisorId: th.dm ? th.id : (th.members?.[0] || 'ceo'), name: tr('adv.connecting'), handle: '', engine: st.engineOverride || '', engineLabel: tr('adv.cliReady'), model: '', text: '', step: { kind: 'think' } };
   if (S.tab === 'advisors' && currentThreadKey() === key) renderChat();
 
   const body = {
@@ -2615,7 +2833,7 @@ async function sendChat(raw, explicitKey = '') {
     threadName: th.name,
     threadPurpose: th.purpose,
     text,
-    lang: 'ko',
+    lang: L(),
     engine: st.engineOverride || '',
     advisors: S.ws.advisors.map(advisorPayloadFor),
     members: th.members || [],
@@ -2655,7 +2873,7 @@ async function sendChat(raw, explicitKey = '') {
     }
   } catch (err) {
     if (err?.name === 'AbortError') {
-      st.error = '응답을 중지했어요.';
+      st.error = tr('toast.stopped');
     } else {
       st.error = chatErrorText(err);
     }
@@ -2688,13 +2906,26 @@ document.addEventListener('click', e => {
 });
 
 document.addEventListener('keydown', e => {
-  // 'T' shortcut opens active ticket popup outside editable inputs
-  if ((e.key === 't' || e.key === 'T') && !e.metaKey && !e.ctrlKey && !e.altKey) {
+  // 'T' opens active ticket popup; 'X' triggers rendered exec/terminal button outside inputs & obscuring modals
+  if ((e.key === 't' || e.key === 'T' || e.key === 'x' || e.key === 'X') && !e.metaKey && !e.ctrlKey && !e.altKey) {
     const tag = document.activeElement?.tagName;
     if (!['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) && !document.activeElement?.isContentEditable) {
-      const activeId = (WINDOW_KIND === 'task' ? WINDOW_ID : null) || (S.layer.kind === 'task' && activeDetailDialog() ? S.layer.id : null) || (S.tab === 'inbox' ? S.inbox.id : null);
-      const ti = ticketInfoOf(itemById(activeId));
-      if (ti) { e.preventDefault(); openTicket(ti.url); return; }
+      const openDialogs = $$('dialog[open]');
+      const taskDlg = S.layer.kind === 'task' ? activeDetailDialog() : null;
+      const obscured = openDialogs.some(d => d !== taskDlg);
+      if (obscured) return;
+      const scope = WINDOW_KIND === 'task' ? $('#standalone') : (taskDlg || (S.tab === 'inbox' ? $('#decision') : null));
+      const activeId = (WINDOW_KIND === 'task' ? WINDOW_ID : null) || (taskDlg ? S.layer.id : null) || (S.tab === 'inbox' ? S.inbox.id : null);
+      const item = itemById(activeId);
+      if (e.key === 't' || e.key === 'T') {
+        const ti = ticketInfoOf(item);
+        if (ti) { e.preventDefault(); openTicket(ti.url); return; }
+      } else if (scope) {
+        const execBtn = $('[data-testid="btn-exec-open"]:not([aria-disabled="true"])', scope);
+        if (execBtn) { e.preventDefault(); ACTIONS['exec-open'](execBtn); return; }
+        const termBtn = $('[data-testid="btn-open-terminal"]', scope);
+        if (termBtn) { e.preventDefault(); ACTIONS['open-terminal'](termBtn); return; }
+      }
     }
   }
   if (e.key === 'Enter') {
@@ -2736,8 +2967,8 @@ document.addEventListener('submit', async e => {
       try {
         await sendItemOp('reply', it, { text });
         input.value = '';
-        toast('답변을 전달했어요.');
-      } catch (err) { toast(`전달 실패: ${err.message}`); }
+        toast(tr('toast.replied'));
+      } catch (err) { toast(err.message); }
       break;
     }
     case 'inbox-ask': {
@@ -2754,19 +2985,19 @@ document.addEventListener('submit', async e => {
       const text = ta?.value?.trim() || '';
       const lineNo = Number(form.dataset.id);
       const kind = S.inbox.composerKind;
-      if (!text && kind !== 'strike') { toast('의견 내용을 적어 주세요.'); ta?.focus(); return; }
+      if (!text && kind !== 'strike') { toast(tr('toast.noteEmpty')); ta?.focus(); return; }
       const list = (S.ws.annotationsByItemId[S.inbox.id] ||= []);
-      list.push({ id: uid('ann'), lineNo, kind, text: text || '이 줄은 이번 범위에서 빼 주세요.' });
+      list.push({ id: uid('ann'), lineNo, kind, text: text || tr('toast.noteDefaultStrike') });
       S.inbox.composerLine = null;
       persistWorkspace(); renderInbox();
-      toast(`${lineNo}행에 의견을 남겼어요.`);
+      toast(tr('toast.noteSaved', { line: lineNo }));
       break;
     }
     case 'sub-instruct': {
       const input = $('#sub-instruct-input');
       const text = input?.value?.trim();
       if (!text) return;
-      mutateSub(form.dataset.id, s => { s.logTail.push(`[운영자 ${timeShort()}] ${text}`); });
+      mutateSub(form.dataset.id, s => { s.logTail.push(tr('toast.subOperatorLog', { at: timeShort(), text })); });
       input.value = '';
       break;
     }
@@ -2774,13 +3005,13 @@ document.addEventListener('submit', async e => {
       const text = $('#task-memo')?.value ?? '';
       const id = form.dataset.id;
       if (window.todoApp?.saveMemo) {
-        try { await window.todoApp.saveMemo(id, text); S.appState.memos[id] = text; toast('메모를 저장했어요.'); }
-        catch (err) { toast(`메모 저장 실패: ${err?.message || err}`); }
+        try { await window.todoApp.saveMemo(id, text); S.appState.memos[id] = text; toast(tr('toast.savedMemo')); }
+        catch (err) { toast(err?.message || String(err)); }
       } else {
         S.ws.memosByItemId = S.ws.memosByItemId || {};
         if (text.trim()) S.ws.memosByItemId[id] = text; else delete S.ws.memosByItemId[id];
         persistWorkspace(true);
-        toast('메모를 저장했어요.');
+        toast(tr('toast.savedMemo'));
       }
       break;
     }
@@ -2788,8 +3019,8 @@ document.addEventListener('submit', async e => {
       const it = itemById(form.dataset.id);
       const title = $('#edit-title-input')?.value?.trim();
       if (it && title) {
-        try { await sendItemOp('edit', it, { title }); S.layer.editingTitle = false; renderOpenDetail(); toast('제목을 바꿨어요.'); }
-        catch (err) { toast(`제목 수정 실패: ${err.message}`); }
+        try { await sendItemOp('edit', it, { title }); S.layer.editingTitle = false; renderOpenDetail(); toast(tr('toast.renamed')); }
+        catch (err) { toast(err.message); }
       }
       break;
     }
@@ -2799,30 +3030,30 @@ document.addEventListener('submit', async e => {
       const id = String(d.id || '').trim().toLowerCase();
       const name = String(d.name || '').trim();
       const err = $('#na-error');
-      const msg = !/^[a-z][a-z0-9-]{1,15}$/.test(id) ? '호출 이름은 영문 소문자로 시작하는 2~16자예요.' : advisorById(id) ? `@${id}은(는) 이미 있어요.` : !name ? '이름을 적어 주세요.' : '';
+      const msg = !/^[a-z][a-z0-9-]{1,15}$/.test(id) ? tr('toast.hireHandleErr') : advisorById(id) ? tr('toast.hireDupErr', { id }) : !name ? tr('toast.hireNameErr') : '';
       if (msg) { if (err) { err.hidden = false; err.textContent = msg; } return; }
       S.ws.advisors.push({
         id, name, handle: '@' + id, division: d.division, reportsTo: d.reportsTo, collaboratesWith: [d.reportsTo],
-        model: d.model, effort: d.effort, specialty: name, persona: String(d.persona || '').trim() || '완료 조건부터 확인해요.',
+        model: d.model, effort: d.effort, specialty: name, persona: String(d.persona || '').trim() || tr('toast.hirePersonaDefault'),
         budgetCapUsd: 60, commonSkillOverrides: {}, roleSkills: [],
       });
       S.chat.advisorId = id;
       if (S.layer.kind === 'bot') S.layer.id = id;
       S.open.delete('hire');
       persistWorkspace(true); renderAll();
-      toast(`@${id} 조언자를 고용했어요.`);
+      toast(tr('toast.hired', { id }));
       break;
     }
     case 'skill-add': {
       const d = Object.fromEntries(new FormData(form));
       const a = advisorById(d.advisorId);
       const name = String(d.name || '').trim();
-      if (!a || !name) { toast('스킬 이름을 적어 주세요.'); return; }
+      if (!a || !name) { toast(tr('toast.skillNameReq')); return; }
       a.roleSkills = a.roleSkills || [];
-      a.roleSkills.push({ id: `${a.id}-${uid('sk')}`, name, desc: String(d.desc || '').trim() || `${a.name} 전용 스킬이에요.`, enabled: true });
+      a.roleSkills.push({ id: `${a.id}-${uid('sk')}`, name, desc: String(d.desc || '').trim() || tr('toast.roleSkillDesc', { name: advName(a) }), enabled: true });
       S.skills.view = 'role'; S.skills.bot = a.id; S.open.delete('skill-add');
       persistWorkspace(true); renderSkills();
-      toast(`${a.handle}에 「${name}」 스킬을 추가했어요.`);
+      toast(tr('toast.skillAdded', { who: a.handle, name }));
       break;
     }
     default: break;

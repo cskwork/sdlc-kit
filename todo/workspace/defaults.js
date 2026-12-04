@@ -13,10 +13,11 @@ export const PROVIDERS = { 'Claude Opus 5.5': 'Anthropic', 'GPT-6.2 Sol': 'OpenA
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
 
 export const DEFAULT_PREFS = Object.freeze({
-  theme: 'bone', dock: 'left', form: 'slim', density: 'standard', detailMode: 'sidebar', boardView: 'kanban',
+  lang: 'en', theme: 'bone', dock: 'left', form: 'slim', density: 'standard', detailMode: 'sidebar', boardView: 'kanban',
   menuOrder: [...MENU_IDS], menuHidden: [],
 });
 export const PREF_CHOICES = {
+  lang: ['en', 'ko'],
   theme: ['bone', 'obsidian', 'system'],
   dock: ['left', 'right', 'bottom', 'top'],
   form: ['expanded', 'slim', 'compact'],
@@ -48,18 +49,18 @@ export const ADVISORS = [
   advisor('ceo', '총괄 CEO', '경영·전략', 'board', ['pm', 'it', 'finops', 'qa'], OPUS, 'high', '우선순위와 최종 권고',
     '두 안 중 누가 무엇을 책임지는지 먼저 물어요.',
     [['portfolio', '업무 우선순위', '결정 지연이 큰 업무를 골라요.'], ['tradeoff', '대안 비교', '얻는 점과 포기하는 점을 적어요.'], ['chair', '회의 진행', '논의를 한 가지 결정으로 정리해요.']], 180),
-  advisor('rnd', 'R&D 리서치', '경영·전략', 'ceo', ['it', 'proto', 'ceo'], ASTRA, 'xhigh', '출처 대조와 실험 설계',
+  advisor('rnd', 'R&D 리서치', '경영·전략', 'ceo', ['it', 'proto', 'ceo'], OPUS, 'medium', '출처 대조와 실험 설계',
     '결론을 바꿀 만한 반례부터 찾아요.',
-    [['sources', '원문 대조', '설계의 전제를 원문에서 확인해요.'], ['trial', '비교 실험', '같은 입력으로 두 방식을 비교해요.'], ['limits', '한계 기록', '검증하지 못한 조건을 표시해요.']], 140),
+    [['sources', '원문 대조', '설계의 전제를 원문에서 확인해요.'], ['trial', '비교 실험', '같은 입력으로 두 방식을 비교해요.'], ['limits', '한계 기록', '검증하지 못한 조건을 표시해요.']], 90),
   advisor('pm', '기획 · 프로덕트', '제품·설계', 'ceo', ['design', 'sales', 'qa'], OPUS, 'medium', '요구사항과 수용 기준',
     '사용자가 끝내려는 일과 성공 조건을 한 문장으로 써요.',
     [['intent', '문제 정의', '사용자가 막히는 지점을 적어요.'], ['criteria', '완료 기준', '눈으로 확인할 수 있는 결과를 정해요.'], ['scope', '범위 조정', '이번에 다룰 흐름을 골라요.']], 100),
   advisor('design', '디자인 · UX', '제품·설계', 'pm', ['pm', 'proto', 'qa'], OPUS, 'medium', '구현 전 인터랙티브 프로토타입 3안',
     '사용자가 직접 눌러 비교할 수 있게 만들어요.',
     [['flows', '동선 3안', '서로 다른 탐색 흐름을 그려요.'], ['focus', '키보드 동선', '입력과 포커스 순서를 정해요.'], ['states', '화면 상태', '대기와 오류 상태까지 설계해요.']], 110),
-  advisor('proto', '프로토타입 빌더', '제품·설계', 'design', ['design', 'it', 'qa'], ASTRA, 'high', '빠른 PoC와 동작 검증',
+  advisor('proto', '프로토타입 빌더', '제품·설계', 'design', ['design', 'it', 'qa'], OPUS, 'medium', '빠른 PoC와 동작 검증',
     '불확실한 상호작용 하나를 작게 구현해 확인해요.',
-    [['poc', '기능 시제품', '핵심 동작 하나를 연결해요.'], ['fixtures', '상태 예시', '빈 화면과 대기 상태를 준비해요.'], ['replay', '동작 재현', '입력 순서와 결과를 기록해요.']], 120),
+    [['poc', '기능 시제품', '핵심 동작 하나를 연결해요.'], ['fixtures', '상태 예시', '빈 화면과 대기 상태를 준비해요.'], ['replay', '동작 재현', '입력 순서와 결과를 기록해요.']], 85),
   advisor('it', 'IT · 개발·보안·인프라', '엔지니어링·품질', 'ceo', ['proto', 'qa', 'finops'], SOL, 'high', '개발·보안 감사·인프라와 CI/CD',
     '변경 범위를 좁히고 실패했을 때 돌아갈 방법을 남겨요.',
     [['patch', '수정 구현', '저장 시점과 예외 처리를 점검해요.'], ['access', '접근 권한 검토', '변경에 필요한 권한을 확인해요.'], ['delivery', '배포 준비', '대상 버전과 복구 경로를 적어요.']], 160),
@@ -91,8 +92,9 @@ export const ROOMS = [
   { ...room(GOAL_ROOM_ID, '#목표', '목표만 등록하면 1차 전략·조사 → 2차 프로토타입 후 승인 시 구현·출시·마케팅까지 풀 자동 진행',
     ['ceo', 'rnd', 'pm', 'design', 'proto', 'it', 'qa', 'mkt', 'sales', 'finops'],
     ['ceo', '목표를 적어 주세요. 전략·조사와 프로토타입까지 자동으로 진행하고, 프로토타입은 승인을 받은 뒤에 출시까지 이어 갈게요.']), unread: 0 },
-  room('roundtable', '#경영-라운드테이블', '우선순위와 예산을 조율해요.', ['ceo', 'rnd', 'pm', 'finops', 'hr'],
-    ['ceo', '지금 기다리는 결정과 막힌 일을 먼저 봐요. 궁금한 점을 @로 불러 물어보세요.']),
+  room('roundtable', '#경영-라운드테이블', '주제에 맞는 관련 조언자들이 함께 참여해 우선순위·전략·실행을 논의해요.',
+    ['ceo', 'rnd', 'pm', 'design', 'proto', 'it', 'qa', 'sales', 'mkt', 'hr', 'finops'],
+    ['ceo', '주제에 맞는 관련 조언자들이 자동으로 함께 참여해 의견을 나눠요. 특정 봇만 부르려면 @로 호명하세요.']),
   room('prototype', '#제품-프로토타입-워룸', '구현 전에 화면 동선을 비교해요.', ['pm', 'design', 'proto', 'it', 'qa'],
     ['design', '새 화면은 세 가지 동선으로 먼저 눌러 보고 정해요.']),
   room('release', '#릴리스-품질-관제', '릴리스 후보의 근거와 승인 범위를 확인해요.', ['it', 'qa', 'ceo', 'finops'],
@@ -142,13 +144,13 @@ export function defaultState() {
 export const AUTO_STAGES = [
   { id: 'strategy_research', order: 1, phase: 'intent', label: '1차 · 전략 수립 · 정보 수집', shortLabel: '1차 전략·조사', auto: true, steps: [
     { id: 'strategy', advisorId: 'ceo', model: OPUS, effort: 'high', title: '목표 우선순위와 성공 기준 확정', handoffTo: 'rnd' },
-    { id: 'research', advisorId: 'rnd', model: ASTRA, effort: 'xhigh', title: '시장·기술·레포 근거 수집 및 대안 비교', handoffTo: 'pm' },
+    { id: 'research', advisorId: 'rnd', model: OPUS, effort: 'medium', title: '시장·기술·레포 근거 수집 및 대안 비교', handoffTo: 'pm' },
     { id: 'spec', advisorId: 'pm', model: OPUS, effort: 'medium', title: '핵심 사용자 동선과 완료 기준 정리', handoffTo: 'finops' },
     { id: 'budget', advisorId: 'finops', model: SOL, effort: 'high', title: '토큰·모델 예산 상한 배분', handoffTo: 'design' },
   ] },
   { id: 'prototype_build', order: 2, phase: 'plan', label: '2차 · 디자인 · 프로토타입 구현', shortLabel: '2차 프로토타입', auto: true, steps: [
     { id: 'design', advisorId: 'design', model: OPUS, effort: 'medium', title: '인터랙티브 디자인 프로토타입 설계', handoffTo: 'proto' },
-    { id: 'prototype', advisorId: 'proto', model: ASTRA, effort: 'high', title: '동작 프로토타입 구현 및 실측 데이터 연결', handoffTo: 'qa' },
+    { id: 'prototype', advisorId: 'proto', model: OPUS, effort: 'medium', title: '동작 프로토타입 구현 및 실측 데이터 연결', handoffTo: 'qa' },
     { id: 'proto-qa', advisorId: 'qa', model: SOL, effort: 'high', title: '프로토타입 1차 동작·접근성 점검', handoffTo: null },
   ] },
   { id: 'prototype_gate', order: 3, phase: 'plan', label: '프로토타입 보완 · 승인 대기', shortLabel: '프로토타입 승인', auto: false, steps: [] },

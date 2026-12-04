@@ -13,6 +13,7 @@
   var fallback = { theme: 'bone', dock: 'left', form: 'slim', density: 'standard' };
   var saved = {};
   try { saved = JSON.parse(localStorage.getItem('sdlc-workspace-view') || '{}') || {}; } catch (e) { saved = {}; }
+  root.lang = saved.lang === 'ko' ? 'ko' : 'en';
   for (var key in allowed) {
     var value = saved[key];
     root.dataset[key] = allowed[key].indexOf(value) >= 0 ? value : fallback[key];

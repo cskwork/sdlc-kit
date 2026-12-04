@@ -168,6 +168,61 @@
   .loopnote { margin: 1.5rem 0 0; max-width: 62ch; color: var(--text-2); font-size: 0.9375rem; }
   .loopnote b { color: var(--text); font-weight: 600; }
 
+  /* ---------- workspace showcase ---------- */
+  .ws-tabs {
+    display: inline-flex; flex-wrap: wrap; gap: 0.4rem;
+    padding: 0.35rem; margin-bottom: 1.5rem;
+    background: var(--bg-raised); border: 1px solid var(--line); border-radius: 10px;
+  }
+  .ws-tab {
+    font-family: var(--sans); font-size: 0.9375rem; font-weight: 600;
+    min-height: 44px; min-width: 44px; padding: 0.55rem 1.05rem;
+    color: var(--text-2); background: transparent;
+    border: 1px solid transparent; border-radius: 7px; cursor: pointer;
+    transition: color 120ms ease-out, background-color 120ms ease-out, border-color 120ms ease-out;
+  }
+  .ws-tab:hover { color: var(--text); }
+  .ws-tab[aria-selected="true"] {
+    background: var(--accent); color: var(--accent-ink); border-color: var(--accent);
+  }
+  .app-frame {
+    margin: 0; background: var(--bg-term);
+    border: 1px solid var(--line-strong); border-radius: 14px; overflow: hidden;
+    box-shadow: 0 36px 72px -34px rgba(0, 0, 0, 0.78);
+  }
+  .app-bar {
+    display: flex; align-items: center; gap: 0.5rem;
+    padding: 0.65rem 1rem; border-bottom: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.025);
+  }
+  .app-bar i { width: 10px; height: 10px; border-radius: 50%; background: var(--line-strong); flex: none; }
+  .app-bar i:first-child { background: #6b5a37; }
+  .app-bar .app-title {
+    flex: 1; min-width: 0; text-align: center;
+    font-family: var(--mono); font-size: 0.875rem; color: var(--text-2);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    padding-inline-end: 2.25rem;
+  }
+  @media (max-width: 36em) { .app-bar .app-title { padding-inline-end: 0; text-align: left; padding-inline-start: 0.35rem; } }
+  .app-stage { background: #f8f7f4; aspect-ratio: 16 / 10; overflow: hidden; }
+  .app-stage img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top left; }
+  .app-cap {
+    padding: 1rem 1.25rem 1.15rem; margin: 0;
+    border-top: 1px solid var(--line); background: var(--bg-raised);
+    color: var(--text-2); font-size: 0.95rem; line-height: 1.6;
+  }
+  .ws-grid {
+    list-style: none; margin: 1.75rem 0 0; padding: 0;
+    display: grid; gap: 1rem;
+  }
+  @media (min-width: 52em) { .ws-grid { grid-template-columns: repeat(3, 1fr); } }
+  .ws-grid li {
+    min-width: 0; background: var(--bg-raised);
+    border: 1px solid var(--line); border-radius: 10px; padding: 1.05rem 1.2rem 1.15rem;
+  }
+  .ws-grid h3 { margin: 0 0 0.35rem; font-size: 1.05rem; color: var(--text); }
+  .ws-grid p { margin: 0; color: var(--text-2); font-size: 0.9375rem; line-height: 1.55; }
+
   /* ---------- what you get (ledger) ---------- */
   .ledger { margin: 0; border-bottom: 1px solid var(--line); }
   .ledger > div { display: grid; gap: 0.35rem 2.25rem; padding-block: 1.35rem; border-top: 1px solid var(--line); }
@@ -190,6 +245,20 @@
   .steps .cmd { display: block; font-family: var(--mono); font-size: 0.875rem; line-height: 1.6; color: var(--text); overflow-x: auto; white-space: pre; padding-bottom: 0.25rem; }
   .steps .note { margin: 0.5rem 0 0; color: var(--text-2); font-size: 0.9375rem; line-height: 1.55; }
   .steps .note code { font-family: var(--mono); font-size: 0.875rem; }
+  .app-install {
+    margin-top: 1rem; background: var(--bg-raised);
+    border: 1px solid var(--line); border-radius: 10px; padding: 1.15rem 1.25rem 1.25rem;
+  }
+  .app-install-tag {
+    font-family: var(--mono); font-size: 0.875rem; color: var(--accent);
+    display: block; margin: 0 0 0.5rem;
+  }
+  .app-install .cmd {
+    display: block; font-family: var(--mono); font-size: 0.875rem; line-height: 1.65;
+    color: var(--text); overflow-x: auto; white-space: pre; padding-bottom: 0.25rem;
+  }
+  .app-install .note { margin: 0.5rem 0 0; color: var(--text-2); font-size: 0.9375rem; line-height: 1.55; }
+  .app-install .note code { font-family: var(--mono); font-size: 0.875rem; }
 
   /* ---------- footer ---------- */
   footer.site { border-top: 1px solid var(--line); padding-block: 2.25rem 2.75rem; }
@@ -203,7 +272,7 @@
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; }
     .btn:active { transform: none; }
-    .skip, .btn, .lang { transition: opacity 100ms ease-out; }
+    .skip, .btn, .lang, .ws-tab { transition: opacity 100ms ease-out; }
   }
 </style>
 </head>
@@ -218,6 +287,7 @@
   <div class="wrap">
     <a class="wordmark" href="#top">sdlc<b>-kit</b></a>
     <span class="top-actions">
+      <a class="gh" href="#workspace" data-i18n="nav-app">App</a>
       <button type="button" class="lang" id="lang-toggle" aria-pressed="false">한국어</button>
       <a class="gh" href="https://github.com/cskwork/sdlc-kit">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.42 7.42 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
@@ -329,8 +399,45 @@
     </div>
   </section>
 
+  <!-- ============ workspace & desktop app ============ -->
+  <section class="band band-alt" id="workspace" aria-labelledby="ws-h">
+    <div class="wrap">
+      <h2 id="ws-h" data-i18n="ws-h">A desktop app and workspace for everything waiting on you</h2>
+      <p class="section-lede" data-i18n="ws-lede">Instead of hunting through terminal logs, one calm window brings together waiting decisions, live AI progress, and specialist advisor channels. Run it as a macOS or Windows tray app, or in your browser — in English or Korean.</p>
+
+      <div class="ws-tabs" role="tablist" aria-label="Workspace screens" data-i18n-aria="ws-tabs-aria">
+        <button type="button" class="ws-tab" role="tab" id="ws-tab-decisions" data-ws-tab="decisions" aria-selected="true" aria-controls="ws-panel" tabindex="0" data-i18n="ws-t-decisions">Decisions</button>
+        <button type="button" class="ws-tab" role="tab" id="ws-tab-kanban" data-ws-tab="kanban" aria-selected="false" aria-controls="ws-panel" tabindex="-1" data-i18n="ws-t-kanban">Task board</button>
+        <button type="button" class="ws-tab" role="tab" id="ws-tab-advisors" data-ws-tab="advisors" aria-selected="false" aria-controls="ws-panel" tabindex="-1" data-i18n="ws-t-advisors">Advisors</button>
+      </div>
+
+      <figure class="app-frame" id="ws-panel" role="tabpanel" aria-labelledby="ws-tab-decisions">
+        <div class="app-bar" aria-hidden="true"><i></i><i></i><i></i><span class="app-title" id="ws-bar-title">sdlc-kit · Decisions</span></div>
+        <div class="app-stage">
+          <img id="ws-shot" src="./assets/workspace-decisions-en.webp" width="1600" height="1000" alt="sdlc-kit Decisions view showing an awaiting decision, AI recommendation, terminal command action, and one-click choice buttons." decoding="async">
+        </div>
+        <figcaption class="app-cap" id="ws-caption">Waiting approvals, choices, and AI recommendations appear first. When a step requires running a command yourself, one button opens Terminal with it typed in or copies it cleanly.</figcaption>
+      </figure>
+
+      <ul class="ws-grid">
+        <li>
+          <h3 data-i18n="ws-c1-t">Tray app or browser</h3>
+          <p data-i18n="ws-c1-p">Sits quietly in your menu bar with a count of items waiting for you and opens the full workspace on click. Switch English or Korean and light or dark themes in Settings.</p>
+        </li>
+        <li>
+          <h3 data-i18n="ws-c2-t">Live work at a glance</h3>
+          <p data-i18n="ws-c2-p">Active AI helpers stay pinned at the top in green with elapsed time and a five-step progress bar, so you always know whose turn it is.</p>
+        </li>
+        <li>
+          <h3 data-i18n="ws-c3-t">Local files, your own AI tools</h3>
+          <p data-i18n="ws-c3-p">Everything stays on your computer in plain files with no cloud account. Advisor chats use the AI tools you already signed into, read-only.</p>
+        </li>
+      </ul>
+    </div>
+  </section>
+
   <!-- ============ what you get ============ -->
-  <section class="band band-alt" id="why" aria-labelledby="why-h">
+  <section class="band" id="why" aria-labelledby="why-h">
     <div class="wrap">
       <h2 id="why-h" data-i18n="why-h">What you get</h2>
       <p class="section-lede" data-i18n="why-lede">The AI follows the same written rules in every phase. Here is what they give you.</p>
@@ -358,14 +465,14 @@
         </div>
         <div>
           <dt><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M9 12h12"/></svg><span data-i18n="g6-t">One calm workspace for decisions, tasks, and advisors</span></dt>
-          <dd data-i18n="g6-d">An optional local workspace and desktop app bring waiting decisions, a live task board, and specialist advisor chats into one window. Decisions appear first with a recommendation and line-by-line review; tasks color-code active agents across every phase in Kanban or list view; advisor channels call your own installed AI tool read-only when you ask; and staged goals pause at a prototype checkpoint until you approve.</dd>
+          <dd data-i18n="g6-d">An optional local workspace and desktop app bring waiting decisions, a live task board, and specialist advisor chats into one window, in English or Korean. Decisions appear first with a recommendation and terminal action; tasks color-code active helpers in Kanban or list view; advisor roundtables bring in topic-relevant specialists read-only when you ask; and staged goals pause at a prototype checkpoint until you approve.</dd>
         </div>
       </dl>
     </div>
   </section>
 
   <!-- ============ honest limits ============ -->
-  <section class="band" id="limits" aria-labelledby="limits-h">
+  <section class="band band-alt" id="limits" aria-labelledby="limits-h">
     <div class="wrap">
       <div class="honest">
         <h2 id="limits-h">
@@ -378,7 +485,7 @@
   </section>
 
   <!-- ============ install ============ -->
-  <section class="band band-alt" id="install" aria-labelledby="install-h">
+  <section class="band" id="install" aria-labelledby="install-h">
     <div class="wrap">
       <h2 id="install-h" data-i18n="inst-h">For the person who sets it up</h2>
       <p class="section-lede" data-i18n="inst-lede">This part uses commands. Three steps set it up in a project, and the <a href="https://github.com/cskwork/sdlc-kit#quick-start">README on GitHub</a> has the details. After that, ask for a change in plain words.</p>
@@ -399,6 +506,14 @@ ln -s ~/sdlc-kit ~/.claude/skills/sdlc-kit</span>
           <p class="note" data-i18n="st3-n">The only project-specific file: the <code>build</code>, <code>test</code>, <code>lint</code>, <code>run</code> and <code>e2e</code> commands, the <code>qa</code> tool, <code>human_gates</code> (default <code>intent</code>; add <code>plan</code> to approve every plan) and the <code>memory</code> folder.</p>
         </li>
       </ol>
+
+      <div class="app-install">
+        <span class="app-install-tag" data-i18n="st-app-tag">optional · workspace &amp; desktop app</span>
+        <span class="cmd">node ~/sdlc-kit/todo/todo.mjs web --open
+cargo build --release --manifest-path ~/sdlc-kit/todo/app/Cargo.toml
+bash ~/sdlc-kit/todo/app/install-macos.sh</span>
+        <p class="note" data-i18n="st-app-n">The web workspace needs Node 18+ (opens in English by default; switch to Korean in Settings). Build the optional macOS or Windows tray app once with Rust 1.88+; on macOS the third command installs it in <code>~/Applications</code>.</p>
+      </div>
     </div>
   </section>
 </main>

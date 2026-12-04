@@ -12,6 +12,7 @@
 
   const KO = {
     "skip": "본문으로 건너뛰기",
+    "nav-app": "앱 보기",
     "pitch": "AI가 소프트웨어를 만드는 네 단계. 이해는 맨 앞에, 증명은 맨 뒤에.",
     "sub": "소프트웨어를 만드는 AI는 빠르지만, 틀렸을 때 드는 비용은 여전히 큽니다. AI는 요청을 짐작으로 해석하고 자기 숙제를 스스로 채점합니다. sdlc-kit을 쓰면 AI는 요청을 먼저 확인받고, 무엇이든 바꾸기 전에 조사하고, 다른 AI에게 작업을 검사받으며, 끝났는지는 점수가 정합니다.",
     "cta-how": "작동 방식 보기",
@@ -62,6 +63,17 @@
     "d-deliver": "납품",
     "d-person": "사람",
     "loopnote": ["점수는 위에서부터 차례로 따집니다. 같은 종류의 되돌아가기는 ", ["b", null, "최대 세 번"], "이며, 그 뒤에는 사람이 정합니다. 실행하지 못한 시나리오는 실패로 치고, 시나리오를 지우는 것은 사람만 할 수 있습니다."],
+    "ws-h": "기다리는 결정과 진행 중인 작업을 한 창에 모으는 앱",
+    "ws-lede": "터미널 기록을 뒤지지 않아도 됩니다. 하나의 차분한 창에서 기다리는 결정을 먼저 처리하고, 어떤 AI가 어느 단계를 진행 중인지 한눈에 보며, 필요할 때 분야별 조언자에게 바로 물을 수 있습니다. macOS·Windows 트레이 앱이나 브라우저로 열리며 영어와 한국어를 바로 전환합니다.",
+    "ws-t-decisions": "결정",
+    "ws-t-kanban": "할 일 보드",
+    "ws-t-advisors": "조언자",
+    "ws-c1-t": "트레이 앱 또는 브라우저",
+    "ws-c1-p": "메뉴 막대에 조용히 상주하며 기다리는 건수를 알려 주고, 누르면 전체 화면이 열립니다. 설정에서 영어·한국어와 밝은·어두운 테마를 바로 바꿉니다.",
+    "ws-c2-t": "진행 상황을 한눈에",
+    "ws-c2-p": "지금 일하는 AI 작업은 초록색 카드와 경과 시간, 5단계 진행 막대로 맨 위에 고정되어 누구 차례인지 바로 알 수 있습니다.",
+    "ws-c3-t": "로컬 파일과 내 AI 도구",
+    "ws-c3-p": "별도 클라우드 계정 없이 모든 기록이 내 컴퓨터의 일반 파일에 남습니다. 조언자 대화는 이미 로그인한 내 AI 도구를 읽기 전용으로 호출합니다.",
     "why-h": "달라지는 점",
     "why-lede": "AI는 모든 단계에서 같은 규칙을 따릅니다. 그래서 다음이 달라집니다.",
     "g1-t": "중요한 것은 사람이 확인합니다",
@@ -75,7 +87,7 @@
     "g5-t": "검증한 것만 납품합니다",
     "g5-d": "납품한 결과가 검사한 버전과 다르면 작업을 닫을 수 없습니다. 위험한 작업은 어떤 설정에서든 사람의 허락이 먼저 필요합니다. 데이터 삭제, 저장된 데이터의 구조 변경, 다른 시스템이 기대는 약속의 변경, 보안, 인프라, 이 컴퓨터 밖으로 작업을 내보내는 일이 여기에 해당합니다. 작업 중에 읽은 글은 참고 자료로만 다루고, 지시는 사람에게서만 받습니다.",
     "g6-t": "결정·할 일·조언자를 한 화면에",
-    "g6-d": "선택 기능인 로컬 워크스페이스와 데스크톱 앱이 기다리는 결정, 실시간 작업 보드, 조언자 대화를 한 창에 모읍니다. 결정 화면은 AI 권장안과 줄별 의견 남기기를 맨 앞에 두고, 할 일 보드는 실행 중인 에이전트를 단계별 색상으로 칸반·목록에서 보여 주며, 조언자 채널은 물을 때만 설치된 내 AI 도구를 읽기 전용으로 호출하고, 단계별 목표는 프로토타입 승인 지점에서 멈춰 확인을 기다립니다.",
+    "g6-d": "선택 기능인 로컬 워크스페이스와 데스크톱 앱이 기다리는 결정, 실시간 작업 보드, 조언자 대화를 한 창에 모으며 영어와 한국어를 모두 지원합니다. 결정 화면은 AI 권장안과 터미널 명령 버튼을 맨 앞에 두고, 할 일 보드는 실행 중인 AI를 칸반·목록에서 단계별 색상으로 보여 주며, 라운드테이블은 물을 때만 주제에 맞는 조언자를 읽기 전용으로 부르고, 단계별 목표는 프로토타입 승인 지점에서 멈춰 확인을 기다립니다.",
     "lim-h": "할 수 없는 일",
     "lim-p": "핵심 키트는 기록하고 셀 뿐 AI를 직접 돌리지 않으며(선택 기능인 워크스페이스의 질문·조언자 대화만 메시지를 보낼 때 설치된 내 AI 도구를 호출합니다), 작업의 꼼꼼함은 쓰는 AI 도구에 달려 있습니다. 승인할 때의 말은 저장하지만 누가 말했는지는 증명하지 못합니다. 실행할 곳이 없는 시나리오는 통과할 수 없으므로, 어떤 작업은 멈춰서 사람을 기다립니다. 기록은 작업하는 컴퓨터에만 남고 프로젝트와 함께 저장되지 않으니 따로 백업해 두세요.",
     "inst-h": "설치하는 분께",
@@ -83,6 +95,8 @@
     "st1-n": ["컴퓨터마다 한 번. 두 번째 줄은 Claude Code 기준이며, 쓰는 도구의 스킬 폴더에 연결하세요. 스킬 폴더가 없으면 ", code("AGENTS.md"), ", ", code("CLAUDE.md"), ", ", code("GEMINI.md"), " 중 해당 파일에 ", code("For SDLC work, read ~/sdlc-kit/SKILL.md and follow it."), "을 넣으세요."],
     "st2-n": ["프로젝트마다, 또는 모노레포의 배포 단위마다 한 번. ", code(".sdlc/"), " 폴더를 만들며 git은 이 폴더를 무시합니다. Windows에서는 ", code("sdlc.sh"), "를 Git Bash나 WSL에서 실행하세요."],
     "st3-n": ["프로젝트마다 다른 값은 이 파일 한 곳에만 둡니다. ", code("build"), ", ", code("test"), ", ", code("lint"), ", ", code("run"), ", ", code("e2e"), " 명령, ", code("qa"), " 도구, ", code("human_gates"), "(기본값 ", code("intent"), ", 모든 계획을 직접 승인하려면 ", code("plan"), " 추가), ", code("memory"), " 폴더입니다."],
+    "st-app-tag": "선택 · 워크스페이스 및 데스크톱 앱",
+    "st-app-n": ["웹 워크스페이스에는 Node 18+가 필요합니다(기본 영어로 열리며 설정에서 한국어로 전환할 수 있습니다). 선택 기능인 macOS·Windows 트레이 앱은 Rust 1.88+로 한 번 빌드하며, macOS에서는 세 번째 명령으로 ", code("~/Applications"), "에 설치합니다."],
     "foot-p": "sdlc-kit은 Anthropic이 공개한 안내서를 바탕으로 만든 독립 프로젝트로, Anthropic과는 관계가 없습니다.",
     "foot-gh": "GitHub에서 보기",
     "foot-pb": "Anthropic의 안내서"
@@ -93,7 +107,53 @@
     "term-aria": "대화 예시: 사람이 요청을 확인하고, 다른 AI가 작업을 검토하고, 점수가 납품을 정합니다.",
     "loop-aria": "작업 순환도. 1 의도는 사람이 승인하면 2 계획으로 갑니다. 계획은 승인되면 3 만들기로 가며, 위험 표시가 있으면 사람이 승인합니다. 빈틈이 발견되면 계획을 1~2회 보완합니다. 만들기는 검토를 통과하면 4 검증으로 가고, 검토에서 떨어지면 고쳐서 다시 검토받습니다. 검증은 점수를 다음 순서로 따집니다. 계획이 틀렸거나 빠졌을 때, 또는 같은 실패가 두 번 났을 때는 계획으로 돌아갑니다. 필수 시나리오가 모두 통과하고 전체의 95% 이상이 통과하면 납품합니다. 시나리오를 돌릴 환경이 없어 납품할 수 없으면 사람에게 넘깁니다. 그 밖의 경우는 만들기로 돌아갑니다. 같은 종류의 되돌아가기는 최대 세 번이며, 그 뒤에는 사람이 정합니다.",
     "flow-aria": "네 단계",
+    "ws-tabs-aria": "워크스페이스 화면 선택",
     "foot-aria": "바닥글"
+  };
+
+  const WS_VIEWS = {
+    decisions: {
+      en: {
+        title: "sdlc-kit · Decisions",
+        src: "./assets/workspace-decisions-en.webp",
+        alt: "sdlc-kit Decisions view showing an awaiting decision, AI recommendation, terminal command action, and one-click choice buttons.",
+        cap: "Waiting approvals, choices, and AI recommendations appear first. When a step requires running a command yourself, one button opens Terminal with it typed in or copies it cleanly."
+      },
+      ko: {
+        title: "sdlc-kit · 결정",
+        src: "./assets/workspace-decisions-ko.webp",
+        alt: "대기 중인 결정, AI 권장안, 터미널 열기·명령 복사 버튼, 선택지 버튼이 한 화면에 보이는 sdlc-kit 결정 화면.",
+        cap: "기다리는 승인과 선택, AI 권장안이 맨 앞에 모입니다. 사람이 직접 터미널 명령을 실행해야 할 때는 버튼 하나로 명령이 입력된 터미널을 열거나 바로 복사합니다."
+      }
+    },
+    kanban: {
+      en: {
+        title: "sdlc-kit · Task board",
+        src: "./assets/workspace-kanban-en.webp",
+        alt: "sdlc-kit Tasks Kanban board showing live active AI helpers pinned at the top in green with elapsed time and five-step progress bars across four columns.",
+        cap: "Active AI helpers pin to the top in green with elapsed time and a five-step progress bar. Switch between Kanban and list view, or group by status and work stage."
+      },
+      ko: {
+        title: "sdlc-kit · 할 일 보드",
+        src: "./assets/workspace-kanban-ko.webp",
+        alt: "실행 중인 AI 카드가 초록색으로 상단에 고정되고 경과 시간과 5단계 진행 막대가 표시된 sdlc-kit 칸반 보드 화면.",
+        cap: "지금 실행 중인 AI 작업이 초록 카드와 경과 시간, 5단계 진행 막대로 맨 위에 고정됩니다. 칸반과 목록 보기를 오가고, 상태별·5단계별로 묶어 볼 수 있습니다."
+      }
+    },
+    advisors: {
+      en: {
+        title: "sdlc-kit · Advisors",
+        src: "./assets/workspace-advisors-en.webp",
+        alt: "sdlc-kit Advisors roundtable showing Product, Engineering, and QA specialists responding to a release question via signed-in Claude and Codex tools.",
+        cap: "Ask a question in the roundtable and topic-relevant specialists join automatically using your own signed-in AI tools — read-only, with saved history and separate sessions per advisor."
+      },
+      ko: {
+        title: "sdlc-kit · 조언자",
+        src: "./assets/workspace-advisors-ko.webp",
+        alt: "출시 질문에 기획, 개발·인프라, QA 조언자가 로그인된 Claude와 Codex로 차례로 답하는 sdlc-kit 라운드테이블 화면.",
+        cap: "라운드테이블에 물으면 주제에 맞는 분야별 조언자 2~3명이 로그인된 내 AI 도구로 읽기 전용 답변을 남깁니다. 대화 기록은 저장되고 조언자별 세션이 따로 이어집니다."
+      }
+    }
   };
 
   const segmentNode = (segment) => {
@@ -111,6 +171,28 @@
   const enNodes = new WeakMap();
   const enAria = new WeakMap();
   const toggle = document.getElementById("lang-toggle");
+  const wsTabs = Array.from(document.querySelectorAll("[data-ws-tab]"));
+  const wsPanel = document.getElementById("ws-panel");
+  const wsShot = document.getElementById("ws-shot");
+  const wsBarTitle = document.getElementById("ws-bar-title");
+  const wsCaption = document.getElementById("ws-caption");
+  let activeWsTab = "decisions";
+
+  const renderShowcase = (lang) => {
+    const view = (WS_VIEWS[activeWsTab] || WS_VIEWS.decisions)[lang === "ko" ? "ko" : "en"];
+    for (const btn of wsTabs) {
+      const selected = btn.dataset.wsTab === activeWsTab;
+      btn.setAttribute("aria-selected", String(selected));
+      btn.tabIndex = selected ? 0 : -1;
+      if (selected && wsPanel) wsPanel.setAttribute("aria-labelledby", btn.id);
+    }
+    if (wsShot) {
+      if (wsShot.getAttribute("src") !== view.src) wsShot.setAttribute("src", view.src);
+      wsShot.setAttribute("alt", view.alt);
+    }
+    if (wsBarTitle) wsBarTitle.textContent = view.title;
+    if (wsCaption) wsCaption.textContent = view.cap;
+  };
 
   const apply = (lang) => {
     const ko = lang === "ko";
@@ -136,11 +218,35 @@
       }
     }
 
+    renderShowcase(lang);
+
     if (toggle) {
       toggle.textContent = ko ? "English" : "한국어";
       toggle.setAttribute("aria-pressed", String(ko));
     }
   };
+
+  for (const btn of wsTabs) {
+    btn.addEventListener("click", () => {
+      activeWsTab = btn.dataset.wsTab || "decisions";
+      renderShowcase(document.documentElement.lang);
+    });
+    btn.addEventListener("keydown", (event) => {
+      const idx = wsTabs.indexOf(btn);
+      if (idx < 0) return;
+      let nextIdx = -1;
+      if (event.key === "ArrowRight") nextIdx = (idx + 1) % wsTabs.length;
+      else if (event.key === "ArrowLeft") nextIdx = (idx - 1 + wsTabs.length) % wsTabs.length;
+      else if (event.key === "Home") nextIdx = 0;
+      else if (event.key === "End") nextIdx = wsTabs.length - 1;
+      if (nextIdx < 0) return;
+      event.preventDefault();
+      const target = wsTabs[nextIdx];
+      activeWsTab = target.dataset.wsTab || "decisions";
+      renderShowcase(document.documentElement.lang);
+      target.focus();
+    });
+  }
 
   let saved = null;
   try { saved = localStorage.getItem(KEY); } catch { /* storage blocked */ }

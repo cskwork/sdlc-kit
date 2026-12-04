@@ -262,3 +262,110 @@ test('HTTP /api/advisor-chat enforces auth/validation and streams NDJSON identic
   const clearedShow = JSON.parse((await req(`${base}/api/advisor-chat?thread=room:roundtable`, { headers: auth })).body);
   assert.equal(clearedShow.messages.length, 0);
 });
+
+test('roundtable convenes 2-3 topic-relevant advisors automatically unless explicitly @mentioned', async () => {
+  const { ADVISORS: FULL_ADVISORS, ROOMS, DEFAULT_PREFS } = await import('../todo/workspace/defaults.js');
+  assert.equal(DEFAULT_PREFS.lang, 'en');
+  const rnd = FULL_ADVISORS.find(a => a.id === 'rnd');
+  const proto = FULL_ADVISORS.find(a => a.id === 'proto');
+  assert.equal(rnd.model, 'Claude Opus 5.5');
+  assert.equal(rnd.effort, 'medium');
+  assert.equal(proto.model, 'Claude Opus 5.5');
+  assert.equal(proto.effort, 'medium');
+
+  const rt = ROOMS.find(r => r.id === 'roundtable');
+  assert.equal(rt.members.length, FULL_ADVISORS.length, 'roundtable seats all advisors');
+
+  const costPanel = advisorChat.selectSpeakers({
+    text: '모델 비용 효율과 토큰 한도를 어떻게 줄일까?',
+    advisors: FULL_ADVISORS,
+    members: rt.members,
+    thread: 'room:roundtable',
+  }).map(a => a.id);
+  assert.deepEqual(costPanel, ['finops', 'ceo', 'it']);
+
+  const crossPanel = advisorChat.selectSpeakers({
+    text: '디자인 프로토타입과 마케팅 런칭 전략을 같이 논의해요',
+    advisors: FULL_ADVISORS,
+    members: rt.members,
+    thread: 'room:roundtable',
+  }).map(a => a.id);
+  assert.equal(crossPanel.length, 3);
+  assert.ok(crossPanel.includes('design') && crossPanel.includes('mkt'), `got ${crossPanel}`);
+
+  const generalPanel = advisorChat.selectSpeakers({
+    text: '이번 주 가장 먼저 챙길 안건은 무엇일까요?',
+    advisors: FULL_ADVISORS,
+    members: rt.members,
+    thread: 'room:roundtable',
+  }).map(a => a.id);
+  assert.deepEqual(generalPanel, ['ceo', 'pm', 'it']);
+
+  const directMention = advisorChat.selectSpeakers({
+    text: '@qa 이 안건만 단독 검토해 주세요',
+    advisors: FULL_ADVISORS,
+    members: rt.members,
+    thread: 'room:roundtable',
+  }).map(a => a.id);
+  assert.deepEqual(directMention, ['qa']);
+
+  // Word-boundary routing: substrings like roi in Android, test in latest, deal in ideal must not misroute
+  const androidPanel = advisorChat.selectSpeakers({
+    text: 'How should we improve our Android app?',
+    advisors: FULL_ADVISORS,
+    members: rt.members,
+    thread: 'room:roundtable',
+  }).map(a => a.id);
+  assert.ok(!androidPanel.includes('finops'), `Android should not match roi -> finops, got ${androidPanel}`);
+  assert.ok(androidPanel.includes('it'), `Android app should include @it, got ${androidPanel}`);
+
+  const latestRoadmap = advisorChat.selectSpeakers({
+    text: 'What is our latest roadmap priority?',
+    advisors: FULL_ADVISORS,
+    members: rt.members,
+    thread: 'room:roundtable',
+  }).map(a => a.id);
+  assert.deepEqual(latestRoadmap, ['pm', 'ceo', 'design']);
+
+  const idealLaunch = advisorChat.selectSpeakers({
+    text: 'What is the ideal launch plan?',
+    advisors: FULL_ADVISORS,
+    members: rt.members,
+    thread: 'room:roundtable',
+  }).map(a => a.id);
+  assert.equal(idealLaunch[0], 'mkt');
+
+  // Custom roundtable subset where a matched topic only hits CEO still convenes >= 2 advisors
+  const customSubset = advisorChat.selectSpeakers({
+    text: 'hiring plan',
+    advisors: FULL_ADVISORS,
+    members: ['ceo', 'pm', 'it'],
+    thread: 'room:roundtable',
+  }).map(a => a.id);
+  assert.ok(customSubset.length >= 2 && customSubset.includes('ceo'), `expected >=2 speakers with ceo, got ${customSubset}`);
+});
+
+test('roundtable preserves Claude --resume session for an advisor even when co-panelists change', posix, async t => {
+  const env = setupEnv(t);
+  const panelAdvisors = [
+    { id: 'ceo', name: 'Executive CEO', handle: '@ceo', division: 'Strategy', model: 'Claude Opus 5.5', effort: 'high', specialty: 'Priorities', persona: 'Lead' },
+    { id: 'finops', name: 'FinOps', handle: '@finops', division: 'Ops', model: 'Claude Opus 5.5', effort: 'medium', specialty: 'Cost', persona: 'Budget' },
+    { id: 'pm', name: 'Product / PM', handle: '@pm', division: 'Product', model: 'Claude Opus 5.5', effort: 'medium', specialty: 'Roadmap', persona: 'Scope' },
+  ];
+
+  // Turn 1: cost question -> [@finops, @ceo]
+  await advisorChat.run(env.file, {
+    thread: 'room:roundtable', threadName: '#roundtable', text: 'budget cost plan', lang: 'en', advisors: panelAdvisors, members: ['ceo', 'finops', 'pm'],
+  }, () => {});
+  // Turn 2: roadmap question -> [@pm, @ceo] (different co-panelist, same @ceo!)
+  await advisorChat.run(env.file, {
+    thread: 'room:roundtable', threadName: '#roundtable', text: 'roadmap priority', lang: 'en', advisors: panelAdvisors, members: ['ceo', 'finops', 'pm'],
+  }, () => {});
+
+  const calls = env.calls();
+  const ceoCalls = calls.filter(c => c.args.some(a => a.includes('Executive CEO')));
+  assert.equal(ceoCalls.length, 2, 'CEO should answer on both turns');
+  assert.ok(ceoCalls[0].args.includes('--session-id'), 'turn 1 starts new Claude session');
+  assert.ok(ceoCalls[1].args.includes('--resume'), 'turn 2 must resume CEO Claude session despite co-panelist change');
+  assert.match(ceoCalls[1].input, /Roundtable panel on this turn:.*@pm.*@ceo/);
+});
