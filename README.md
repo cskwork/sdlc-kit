@@ -324,7 +324,7 @@ commit unless you said more. Windows: run `sdlc.sh` in Git Bash or WSL.
 ## Personal to-do
 
 Keep work across projects in one human-readable `~/.sdlc/todo.md`.
-A tray badge, a TUI and a localhost web page (a board by default, the list one click away) show and update the same file live.
+A tray badge, a TUI, a desktop app, and a localhost web workspace show and update the same file live.
 Set `SDLC_TODO` to use another file.
 This optional add-on requires Node 18+; the core loop still needs only bash.
 
@@ -333,15 +333,22 @@ cargo build --release --manifest-path ~/sdlc-kit/todo/app/Cargo.toml   # once, f
 SDLC_TODO_LANG=ko bash ~/sdlc-kit/todo/app/install-macos.sh            # macOS: also add it to ~/Applications
 # Windows: the same cargo command (Visual Studio C++ build tools; WebView2 is part of Windows 11) makes todo\app\target\release\sdlc-todo.exe;
 # Linux needs libwebkit2gtk-4.1-dev and libayatana-appindicator3-dev and is not tested
-node ~/sdlc-kit/todo/todo.mjs                     # the app: tray badge that opens the board (TUI with its web link if the app is not built)
+node ~/sdlc-kit/todo/todo.mjs                     # the app: tray badge that opens the workspace (TUI with its web link if the app is not built)
 node ~/sdlc-kit/todo/todo.mjs --ui tui,web        # any of tui, web, app
-node ~/sdlc-kit/todo/todo.mjs web --open          # web page only (the board)
+node ~/sdlc-kit/todo/todo.mjs web --open          # web page only (unified workspace at /, classic board at /legacy)
 node ~/sdlc-kit/todo/todo.mjs add "Fix login ~/code/web https://acme.atlassian.net/browse/WEB-123" --by jira
 node ~/sdlc-kit/todo/todo.mjs next                # first Open item
 node ~/sdlc-kit/todo/todo.mjs take <id> --json    # one item a worker owns, with its replies
 ```
 
-The web page opens on the **board**, where you answer and approve without leaving it.
+As of **v3.15.0**, `/` opens the **Quiet Monolith unified workspace** (Bone Light / Obsidian Dark / System themes, 4-edge navigation dock, customizable detail open modes: sidebar, popup, or native Tauri new window, persisted atomically in `workspace.json` (`0600`)). In v3.15.0 the new `/` workspace renders in Korean; the classic board remains available at `/legacy` (English default, with a language switcher).
+
+- **Decisions (`결정`)** opens first: triages approvals, choices, prototype gates, and blocks with AI recommendations, line-by-line document annotations (Plannotator), evidence screenshots, clickable ticket popup links (`KEY ↗`), read-only AI Ask streaming, and terminal/exec actions.
+- **Tasks (`할 일`)** defaults to a **color-coded Kanban board** (with a one-click **List** switcher and **Status vs. 5-Stage** `의도 · 계획 · 구현 · 근거 · 전달` grouping). Live working agents (`todo-working.json` heartbeats, active subtasks, or `#목표` stage records) pin to the top of columns with emerald cards, pulsing status badges, elapsed time, 5-segment stage rails, and an interactive stage filter bar.
+- **Advisors (`조언자`) & Staged Goals (`#목표`)**: connects channels and 1:1 advisor DMs directly to your installed, signed-in `claude` and `codex` CLIs via `/api/advisor-chat` (streaming NDJSON, read-only project sandbox, per-advisor Claude `--resume` sessions, Codex rolling context summary compaction, and persistent per-thread history under `todo-advisor-chat/`). `#목표` (`todo/autopilot.mjs`) is a staged goal tracker in `workspace.json` that steps through planned milestones (strategy/research → prototype), pauses strictly at the human `prototype_gate` (surfaced in the `/` Decisions inbox when stepped in the UI; running `node todo/autopilot.mjs tick` also syncs a `wait` gate—and post-approval completion—to `todo.md`), and tracks post-approval handoffs to completion (it tracks workflow state and gates; it does not run models, builds, or releases itself).
+- **Automation (`자동화`) & Skills (`스킬`)**: displays live runner status, runs, alerts, and operational/ratchet health metrics from `todo-feed.json` (`health`), alongside workspace-stored schedule entries (`workspace.json`, where clicking run records a request timestamp), display-only local subscription quotas, Hermes profile discovery, and per-advisor common/role skill toggles.
+
+The classic board at `/legacy` opens on the **board**, where you answer and approve without leaving it.
 Columns follow the sdlc phase: General (items with no sdlc work, shown only when there are some), Intent, Plan, Build, Evidence, Deliver, then Done for the last 7 days, collapsed; older-format (`legacy`) items sit in a collapsed box below.
 Rows say whose turn it is, from the same status as everywhere else: your turn, waiting on others, blocked, agent's turn; a pulsing dot marks a card an agent is working on. A card waiting on others shows on one line whom it waits for: its `others` words up to the first ` — `.
 Open items that share one ticket link are one card. Cards with no change for more than 14 days hide behind a toggle, unless they are your turn, blocked or pinned.
@@ -388,8 +395,8 @@ An optional **feed** lets another program, such as a ticket factory, add its own
 
 A feed item matches a card by its ticket label (`WEB-123`), else by a member's sdlc slug. `column` (a phase or `done`) moves the card; `turn` (`you`, `others`, `blocked` or `agent`) changes its row only while the to-do says agent's or others' turn, so a feed never hides your turn or a block; `chip` is shown on the card. Runs draws `runs` as a day timeline; Health shows `health` and `alerts`. The kit still calls no ticket API: the producer writes the file.
 
-The TUI and web page show English or Korean: pass `--lang ko` (TUI or `web`) or set `SDLC_TODO_LANG=ko`; the flag wins, an unknown variable means English, and English is the default.
-Press `L` in the TUI or use the page's language menu to switch until restart or reload.
+The TUI and the `/legacy` web page show English or Korean: pass `--lang ko` (TUI or `web`) or set `SDLC_TODO_LANG=ko`; the flag wins, an unknown variable means English, and English is the default.
+Press `L` in the TUI or use `/legacy`'s language menu to switch until restart or reload. In v3.15.0, the unified workspace at `/` renders in Korean (`ko`).
 Statuses say who acts next: your turn (approve intent, approve plan or answer), working now (an agent marked it with `working` within the last 3 minutes; it shows how long and on what), agent's turn (nobody is on it yet), answered — not picked up yet, not started, blocked — fix needed, or done; the row where agents stop says so.
 An item may carry a markdown brief (`brief <id> <absolute path>` or `add --brief PATH`, stored as `  - brief: <path>`); the app and page show it like an sdlc work document (At a glance, Questions for you, full text folded) without approval. Write it from `todo/brief.md`, the one format the app reads (Your call, What changes, AI pick, Phase, Background, Why); leave out a line you cannot fill. Every fenced code block in a brief or work document gets a Copy button that copies its exact text, so a run sheet's SQL or command can be pasted as written.
 An item may also name the repositories its change touches (`repos <id> web-api,admin-api`, stored as `  - repos: web-api, admin-api`; no name clears it). The board card, the page row and detail, and the TUI row and detail show them.
@@ -482,11 +489,7 @@ feature driven through all four phases on a small CLI fixture. CI runs it on
 Linux, macOS and Windows. When `node` is on `PATH`, the selftest also runs the
 to-do suites (`node --test tests/todo*.test.mjs`).
 
-Last observed (2026-11-02, `bash tests/selftest.sh` in CI on main, macos-latest):
-133 selftest checks passed and the to-do suites reported 192 tests, 192
-passed, 0 failed, 0 skipped. Linux also passed 133 checks; Windows passed 131 and
-skipped 2 that need POSIX signals or permissions
-([run 40613802450](https://github.com/cskwork/sdlc-kit/actions/runs/40613802450)).
+Last observed (2026-12-04, v3.15.0 CI on PR #125 — all 5 checks passed across Linux, macOS, and Windows: `selftest` + `app` builds and Rust/Node parity suites, [run 47253317329](https://github.com/cskwork/sdlc-kit/actions/runs/47253317329)).
 The full selftest takes several minutes because it creates many throwaway git
 repositories.
 

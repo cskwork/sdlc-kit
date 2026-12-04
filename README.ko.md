@@ -257,22 +257,29 @@ Windows에서는 Git Bash나 WSL로 `sdlc.sh`를 실행하세요.
 ## 개인 to-do
 
 여러 프로젝트의 할 일을 사람이 읽을 수 있는 `~/.sdlc/todo.md` 하나에 모읍니다.
-트레이 배지, TUI, localhost 웹 페이지(기본은 보드, 목록은 버튼 하나로 전환)는 같은 파일을 실시간으로 보여 주고 고칩니다.
+트레이 배지, TUI, 데스크톱 앱, localhost 통합 웹 워크스페이스가 같은 파일을 실시간으로 보여 주고 고칩니다.
 다른 파일을 쓰려면 `SDLC_TODO`를 지정하세요.
 이 선택 기능에는 Node 18+가 필요하고, 핵심 루프는 여전히 bash만 있으면 됩니다.
 
 ```bash
 cargo build --release --manifest-path ~/sdlc-kit/todo/app/Cargo.toml   # 앱을 쓸 때 한 번 (Rust 1.88+)
 SDLC_TODO_LANG=ko bash ~/sdlc-kit/todo/app/install-macos.sh            # macOS: ~/Applications에도 추가
-node ~/sdlc-kit/todo/todo.mjs                     # 앱: 보드를 여는 트레이 배지 (앱을 빌드하지 않았으면 웹 링크가 있는 TUI)
+node ~/sdlc-kit/todo/todo.mjs                     # 앱: 워크스페이스를 여는 트레이 배지 (앱을 빌드하지 않았으면 웹 링크가 있는 TUI)
 node ~/sdlc-kit/todo/todo.mjs --ui tui,web        # tui, web, app 중 원하는 것
-node ~/sdlc-kit/todo/todo.mjs web --open          # 웹 페이지만 열기 (보드)
+node ~/sdlc-kit/todo/todo.mjs web --open          # 웹 페이지만 열기 (기본 / 통합 워크스페이스, 기존 보드는 /legacy)
 node ~/sdlc-kit/todo/todo.mjs add "Fix login ~/code/web https://acme.atlassian.net/browse/WEB-123" --by jira
 node ~/sdlc-kit/todo/todo.mjs next                # 첫 Open 항목
 node ~/sdlc-kit/todo/todo.mjs take <id> --json    # 작업자가 맡은 항목 하나와 그 답
 ```
 
-웹 페이지는 **보드**로 열리고, 보드에서 바로 답하고 승인합니다.
+**v3.15.0**부터 `/`는 **Quiet Monolith 통합 워크스페이스**로 열립니다(Bone 라이트 · Obsidian 다크 · 시스템 테마, 4방향 메뉴 도킹, 상세 열기 방식 사이드바·팝업·독립 새 창, `workspace.json`(`0600`) 원자적 저장). v3.15.0에서는 `/` 통합 워크스페이스가 한국어로 표시되며, 영어 기본값과 언어 전환 메뉴가 있는 기존 보드는 `/legacy`에 그대로 남아 있습니다.
+
+- **결정**: 승인·선택·프로토타입 게이트·막힘 항목을 맨 먼저 모아 AI 권장안, 문서 줄별 의견(Plannotator), 증거 이미지, 클릭 가능한 티켓 팝업 링크(`KEY ↗`), 읽기 전용 AI 질문 스트리밍, 터미널·명령 실행을 한 화면에서 처리합니다.
+- **할 일**: 기본 **칸반 보드**(목록 전환 및 **상태별 / 5단계별** `의도 · 계획 · 구현 · 근거 · 전달` 전환 지원)로 열립니다. 지금 실행 중인 에이전트(`todo-working.json`, 세부 작업, `#목표` 단계 기록)는 초록 강조 카드와 경과 시간 배지로 상단에 고정되고, 상단 단계 필터와 5칸 진행 레일로 상태를 한눈에 봅니다.
+- **조언자 · `#목표` 단계 추적**: 채널과 1:1 DM이 설치·로그인된 로컬 `claude` / `codex` CLI에 `/api/advisor-chat`으로 직접 연결됩니다(NDJSON 실시간 스트리밍, 읽기 전용 샌드박스, 조언자별 Claude `--resume` 세션 유지, Codex 롤링 요약 압축, `todo-advisor-chat/` 영구 기록). `#목표`(`todo/autopilot.mjs`)는 `workspace.json`에서 계획된 마일스톤(전략·조사 → 프로토타입)을 단계별로 추적하고 `prototype_gate`에서 정확히 멈춘 뒤(UI 틱은 `workspace.json`에 `prototype_gate`를 기록해 `/` 결정 화면에 띄우며, `node todo/autopilot.mjs tick`으로 진행할 때는 `todo.md`의 대기 게이트와 승인 후 완료도 함께 동기화합니다) 승인 후 전달 단계 완료까지 기록합니다(워크플로 상태와 게이트를 추적하며, AI 모델·빌드·배포를 직접 실행하지 않습니다).
+- **자동화 · 스킬**: `todo-feed.json`의 실시간 실행기 상태·실행 이력·알림·운영 지표/래칫(`health`)을 보여 주며, `workspace.json`에 저장되는 예약 실행 목록(실행 클릭 시 요청 시각 기록), 로컬 구독 한도(표시 전용), Hermes 프로필 감지, 조언자별 공통/역할 스킬 토글을 함께 제공합니다.
+
+기존 보드(`/legacy`)는 **보드**로 열리고, 보드에서 바로 답하고 승인합니다.
 열은 sdlc 단계입니다. 일반(sdlc 작업이 없는 항목, 있을 때만 보임), 의도, 계획, 구현, 검증, 배포, 그리고 최근 7일 완료(접혀 있음) 순이고, 이전 형식(`legacy`) 항목은 아래 접힌 상자에 있습니다.
 행은 다른 화면과 같은 상태로 누구 차례인지 나눕니다. 내 차례, 회신 대기, 막힘·환경 대기, 에이전트 차례이며, 에이전트가 작업 중인 카드에는 깜박이는 점이 붙습니다. 회신 대기 카드에는 누구를 기다리는지(`others` 문구의 첫 ` — ` 앞)가 한 줄로 보입니다.
 같은 티켓 링크를 가진 열린 항목은 카드 하나로 합칩니다. 14일 넘게 변화가 없는 카드는 토글 뒤에 숨기며, 내 차례·막힘·고정 카드는 숨기지 않습니다.
@@ -319,8 +326,8 @@ node ~/sdlc-kit/todo/todo.mjs take <id> --json    # 작업자가 맡은 항목 �
 
 피드 항목은 티켓 라벨(`WEB-123`)로, 없으면 카드 안 항목의 sdlc slug로 카드에 맞춥니다. `column`(단계 또는 `done`)은 카드의 열을 바꿉니다. `turn`(`you`, `others`, `blocked`, `agent`)은 to-do 상태가 에이전트 차례나 다른 사람 대기일 때만 행을 바꾸므로, 피드가 내 차례나 막힘을 가리는 일은 없습니다. `chip`은 카드에 표시됩니다. [실행]은 `runs`를 하루 타임라인으로, [건강]은 `health`와 `alerts`를 보여 줍니다. 키트는 여전히 티켓 API를 부르지 않고, 파일은 피드를 만드는 쪽이 씁니다.
 
-TUI와 웹 페이지는 영어나 한국어로 표시합니다. `--lang ko`(TUI 또는 `web`)를 주거나 `SDLC_TODO_LANG=ko`를 지정하세요. 플래그가 우선하고, 모르는 값이면 영어, 기본값도 영어입니다.
-TUI에서는 `L`, 웹 페이지에서는 언어 메뉴로 바꾸며 다시 시작하거나 새로 고칠 때까지 유지됩니다.
+TUI와 `/legacy` 웹 페이지는 영어나 한국어로 표시합니다. `--lang ko`(TUI 또는 `web`)를 주거나 `SDLC_TODO_LANG=ko`를 지정하세요. 플래그가 우선하고, 모르는 값이면 영어, 기본값도 영어입니다.
+TUI에서는 `L`, `/legacy` 웹 페이지에서는 언어 메뉴로 바꾸며 다시 시작하거나 새로 고칠 때까지 유지됩니다. v3.15.0의 `/` 통합 워크스페이스는 한국어(`ko`)로 표시됩니다.
 상태는 다음에 누가 움직일지 보여 줍니다. 내 차례(범위 승인·계획 승인·답변), 지금 작업 중(에이전트가 3분 안에 `working`으로 표시한 항목, 몇 분째·무슨 일인지 함께 보임), 에이전트 차례(아직 아무도 잡지 않음), 답변 전달됨 — 에이전트 수신 전, 시작 전, 막힘 — 조치 필요, 완료이며, 에이전트가 멈추는 행에는 그 사실을 적습니다.
 항목에는 마크다운 브리프를 붙일 수 있습니다(`brief <id> <절대 경로>` 또는 `add --brief PATH`, `  - brief: <경로>`로 저장). 앱과 페이지는 이를 sdlc 작업 문서처럼(At a glance, Questions for you, 전체 문서는 접음) 보여 주며 승인 버튼은 없습니다. 브리프는 앱이 읽는 하나뿐인 형식인 `todo/brief.md`(Your call, What changes, AI pick, Phase, Background, Why)로 쓰고, 채울 수 없는 줄은 뺍니다. 브리프나 작업 문서의 코드 블록(```)마다 [복사] 버튼이 붙어, 실행지의 SQL이나 명령을 쓰인 그대로 붙여 넣을 수 있습니다.
 항목에는 변경이 들어간 저장소도 적을 수 있습니다(`repos <id> web-api,admin-api`, `  - repos: web-api, admin-api`로 저장, 이름 없이 실행하면 지움). 앱 카드, 페이지 목록·상세, TUI 목록·상세에 항상 보입니다.
