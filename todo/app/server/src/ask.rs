@@ -32,15 +32,16 @@ impl Drop for Asking {
 }
 
 impl Server {
-    fn ask_command(&self, what: &str) -> Command {
+    fn script_command(&self, script: &str, what: &str) -> Command {
         let mut command = Command::new(run::on_path(&self.options.node));
-        command.arg(self.options.pages.join("ask.mjs")).args([what, "--file", &self.options.file]);
+        command.arg(self.options.pages.join(script)).args([what, "--file", &self.options.file]);
         let path = self.command_path();
         if !path.is_empty() { command.env("PATH", path); }
         super::child_env(&mut command);
         super::no_window(&mut command);
         command
     }
+    fn ask_command(&self, what: &str) -> Command { self.script_command("ask.mjs", what) }
     /// What is kept of the card's conversation ("show"), or a new one ("clear").
     pub(crate) fn ask_once(&self, what: &str, id: Option<&str>) -> Result<Reply, Fail> {
         let Some(id) = id else { return Fail::at(400, "invalid id") };
@@ -52,18 +53,19 @@ impl Server {
         if let Some(Json::Num(status)) = value.get("status") { return Fail::at(*status as u16, value.get("error").and_then(Json::text).unwrap_or_default()); }
         Ok(Reply::Json(value.stringify()))
     }
-    /// Streams one question's lines; closing the response stops the engine.
-    pub(crate) fn ask(&self, body: &Json, request: &http::Request, stream: &mut &TcpStream) -> Result<Reply, Fail> {
-        let text = |name: &str| body.get(name).and_then(Json::text);
-        let id = text("id");
-        match text("op").as_deref() { None => {} Some("clear") => return self.ask_once("clear", id.as_deref()), Some(_) => return Fail::at(400, "invalid operation") }
-        self.item_for(id.as_deref())?;
-        let Some(question) = text("text").filter(|t| !js::trim(t).is_empty() && js::units(js::trim(t)) <= TEXT_MAX) else { return Fail::at(400, "invalid text") };
-        let Some(engine) = text("engine") else { return Fail::at(400, "invalid engine") };
-        let lang = text("lang").filter(|l| LANGUAGES.contains(&l.as_str())).unwrap_or_else(|| self.options.lang.clone());
-        let detail = if text("detail").as_deref() == Some("dev") { "dev" } else { "plain" };
-        let line = object(vec![("id", Json::str(&id.unwrap_or_default())), ("engine", Json::str(&engine)), ("text", Json::str(&question)), ("lang", Json::str(&lang)), ("detail", Json::str(detail))]).stringify();
-        let mut command = self.ask_command("run");
+    /// Advisor chat state ("show"), session reset ("reset-session"), or clear ("clear").
+    pub(crate) fn advisor_chat_once(&self, what: &str, thread: Option<&str>) -> Result<Reply, Fail> {
+        let Some(thread) = thread.filter(|t| !js::trim(t).is_empty() && !t.contains(['\r', '\n'])) else { return Fail::at(400, "invalid thread") };
+        let mut command = self.script_command("advisor-chat.mjs", what);
+        command.args(["--thread", js::trim(thread)]);
+        let got = run::capture_limit(&mut command, None, Some(Duration::from_secs(20)), 4 * 1024 * 1024).map_err(|e| Fail::new(format!("advisor-chat: {e}")))?;
+        let out = String::from_utf8_lossy(&got.out).into_owned();
+        let Some(value) = json::parse(&out).filter(|v| matches!(v, Json::Obj(_)) && got.over.is_none()) else { return Fail::at(400, format!("advisor-chat: {}", js::trim(&String::from_utf8_lossy(&got.err)))) };
+        if let Some(Json::Num(status)) = value.get("status") { return Fail::at(*status as u16, value.get("error").and_then(Json::text).unwrap_or_default()); }
+        Ok(Reply::Json(value.stringify()))
+    }
+    fn stream_ndjson(&self, script: &str, line: &str, request: &http::Request, stream: &mut &TcpStream) -> Result<Reply, Fail> {
+        let mut command = self.script_command(script, "run");
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         let failed = |e: std::io::Error| Fail::new(format!("ask: {e}"));
         let mut asking = Asking { child: command.spawn().map_err(failed)? };
@@ -103,6 +105,50 @@ impl Server {
         }
         if chunked { let _ = stream.write_all(b"0\r\n\r\n"); }
         Ok(Reply::Done)
+    }
+    /// Streams one question's lines; closing the response stops the engine.
+    pub(crate) fn ask(&self, body: &Json, request: &http::Request, stream: &mut &TcpStream) -> Result<Reply, Fail> {
+        let text = |name: &str| body.get(name).and_then(Json::text);
+        let id = text("id");
+        match text("op").as_deref() { None => {} Some("clear") => return self.ask_once("clear", id.as_deref()), Some(_) => return Fail::at(400, "invalid operation") }
+        self.item_for(id.as_deref())?;
+        let Some(question) = text("text").filter(|t| !js::trim(t).is_empty() && js::units(js::trim(t)) <= TEXT_MAX) else { return Fail::at(400, "invalid text") };
+        let Some(engine) = text("engine") else { return Fail::at(400, "invalid engine") };
+        let lang = text("lang").filter(|l| LANGUAGES.contains(&l.as_str())).unwrap_or_else(|| self.options.lang.clone());
+        let detail = if text("detail").as_deref() == Some("dev") { "dev" } else { "plain" };
+        let line = object(vec![("id", Json::str(&id.unwrap_or_default())), ("engine", Json::str(&engine)), ("text", Json::str(&question)), ("lang", Json::str(&lang)), ("detail", Json::str(detail))]).stringify();
+        self.stream_ndjson("ask.mjs", &line, request, stream)
+    }
+    /// Streams one advisor-chat turn; closing the response stops the child CLI.
+    pub(crate) fn advisor_chat(&self, body: &Json, request: &http::Request, stream: &mut &TcpStream) -> Result<Reply, Fail> {
+        let text = |name: &str| body.get(name).and_then(Json::text);
+        let thread = text("thread");
+        match body.get("op") {
+            None => {}
+            Some(op) => match op.text().as_deref() {
+                Some("clear") => return self.advisor_chat_once("clear", thread.as_deref()),
+                Some("reset-session") => return self.advisor_chat_once("reset-session", thread.as_deref()),
+                _ => return Fail::at(400, "invalid operation"),
+            },
+        }
+        let Some(thread) = thread.filter(|t| !js::trim(t).is_empty() && !t.contains(['\r', '\n'])) else { return Fail::at(400, "invalid thread") };
+        let thread = js::trim(&thread).to_string();
+        let Some(question) = text("text").filter(|t| !js::trim(t).is_empty() && js::units(js::trim(t)) <= TEXT_MAX) else { return Fail::at(400, "invalid text") };
+        let lang = text("lang").filter(|l| LANGUAGES.contains(&l.as_str())).unwrap_or_else(|| self.options.lang.clone());
+        let mut fields = vec![
+            ("thread", Json::str(&thread)),
+            ("threadName", Json::str(&text("threadName").unwrap_or_default())),
+            ("threadPurpose", Json::str(&text("threadPurpose").unwrap_or_default())),
+            ("text", Json::str(&question)),
+            ("lang", Json::str(&lang)),
+            ("engine", Json::str(&text("engine").unwrap_or_default())),
+            ("dmAdvisorId", Json::str(&text("dmAdvisorId").unwrap_or_default())),
+        ];
+        if let Some(advisors) = body.get("advisors") { fields.push(("advisors", advisors.clone())); }
+        if let Some(members) = body.get("members") { fields.push(("members", members.clone())); }
+        if let Some(summary) = body.get("boardSummary") { fields.push(("boardSummary", summary.clone())); }
+        let line = object(fields).stringify();
+        self.stream_ndjson("advisor-chat.mjs", &line, request, stream)
     }
     /// A picture the item's own brief names on its Evidence line.
     pub(crate) fn evidence(&self, id: Option<String>, target: Option<String>) -> Result<Reply, Fail> {

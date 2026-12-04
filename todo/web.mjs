@@ -10,6 +10,7 @@ import * as core from './core.mjs';
 import { defaultLanguage, isLanguage, languages, translator } from './i18n.mjs';
 import { evidenceLinks, glanceOf, shellWord, statusOf, visibleText } from './status.mjs';
 import { TEXT_MAX } from './ask.mjs';
+import { discoverHermesProfiles, discoverQuotas, isWorkspaceState, readWorkspaceState, workspacePath, writeWorkspaceState } from './workspace-store.mjs';
 
 const execute = promisify(execFile);
 const defaultKit = fileURLToPath(new URL('../', import.meta.url));
@@ -23,7 +24,15 @@ const bodyLimit = 64 * 1024;
 const js = 'text/javascript; charset=utf-8';
 // Allow-list of served files; the page shares the language and status modules with the TUI.
 const assets = new Map([
-  ['/', ['page/index.html', 'text/html; charset=utf-8']],
+  ['/', ['workspace/index.html', 'text/html; charset=utf-8']],
+  ['/legacy', ['page/index.html', 'text/html; charset=utf-8']],
+  ['/workspace/boot.js', ['workspace/boot.js', js]],
+  ['/workspace/styles.css', ['workspace/styles.css', 'text/css; charset=utf-8']],
+  ['/workspace/app.js', ['workspace/app.js', js]],
+  ['/workspace/icons.js', ['workspace/icons.js', js]],
+  ['/workspace/defaults.js', ['workspace/defaults.js', js]],
+  ['/workspace/plannotator.js', ['workspace/plannotator.js', js]],
+  ['/workspace/markdown.js', ['page/markdown.js', js]],
   ['/app.js', ['page/app.js', js]],
   ['/app.css', ['page/app.css', 'text/css; charset=utf-8']],
   ['/markdown.js', ['page/markdown.js', js]],
@@ -297,19 +306,22 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
   const authorized = value => typeof value === 'string' && Buffer.byteLength(value) === expected.length && timingSafeEqual(Buffer.from(value), expected);
   const clients = new Set();
   let feedState = readFeed(feed);
+  const wsFile = workspacePath(file);
+  let workspaceUpdatedAt = 0;
   const payload = () => {
     const model = core.load(file);
     // The version hashes the item as loaded; the working marker is not part of it.
     return { items: core.withWorking(model.items, file).map((item, i) => ({ ...item, ...(item.exec ? { execPath: canExec ? resolveCommand(item.exec.argv[0], commandPath) : '', ...(canExec ? {} : { execUnsupported: true }) } : {}), version: core.itemVersion(model.items[i], model), turn: statusOf(item) })), file, lang,
       feed: feedState.feed, ...(feedState.error ? { feedError: feedState.error } : {}),
       // `serve` (this server) is fixed by restarting it; the app's own server by reinstalling the app.
-      kit: { running: runningKitVersion, disk: readKitVersion(kit), server: 'serve' } };
+      kit: { running: runningKitVersion, disk: readKitVersion(kit), server: 'serve' }, workspaceUpdatedAt };
   };
   const sendEvent = (res, value, event = '') => res.write(`${event ? `event: ${event}\n` : ''}data: ${JSON.stringify(value)}\n\n`);
   const broadcast = () => {
     try { const value = payload(); for (const res of clients) sendEvent(res, value); }
     catch (error) { for (const res of clients) sendEvent(res, { error: error.message }, 'error'); }
   };
+  const workspaceChanged = () => { workspaceUpdatedAt++; broadcast(); };
   if (!deferInitialSync) await core.sync(file, { kit });
   // Reads share one sync: each runs sdlc.sh status per item, so a burst of artifact requests
   // (one per open card) would otherwise queue many multi-second syncs and time the app out.
@@ -323,24 +335,25 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
   const childEnv = { ...process.env, PATH: commandPath };
   // A question about a card is one ask.mjs process, as in the app's server (todo/app/server/src/ask.rs).
   const askEnv = canExec ? childEnv : process.env;
-  const askScript = path.join(here, 'ask.mjs'), askings = new Set();
+  const askScript = path.join(here, 'ask.mjs'), advisorChatScript = path.join(here, 'advisor-chat.mjs'), askings = new Set();
   async function askOnce(what, id) {
     const { stdout } = await execute(process.execPath, [askScript, what, '--file', file, '--id', text(id, 'id')], { env: askEnv, timeout: 20000, maxBuffer: 1024 * 1024 });
     const value = JSON.parse(stdout);
     if (value.status) fail(value.status, value.error);
     return value;
   }
-  function ask(body, res) {
-    const question = typeof body.text === 'string' ? body.text.trim() : '';
-    itemFor(file, body.id);
-    if (!question || question.length > TEXT_MAX) fail(400, 'invalid text');
-    if (typeof body.engine !== 'string') fail(400, 'invalid engine');
-    const child = spawn(process.execPath, [askScript, 'run', '--file', file], { env: askEnv, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+  async function advisorChatOnce(what, thread) {
+    const { stdout } = await execute(process.execPath, [advisorChatScript, what, '--file', file, '--thread', text(thread, 'thread')], { env: askEnv, timeout: 20000, maxBuffer: 4 * 1024 * 1024 });
+    const value = JSON.parse(stdout);
+    if (value.status) fail(value.status, value.error);
+    return value;
+  }
+  function streamScript(script, payloadObj, res) {
+    const child = spawn(process.execPath, [script, 'run', '--file', file], { env: askEnv, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
     askings.add(child);
     child.stdin.on('error', () => { /* it ended first */ });
     // Its input stays open: the end of it is how the question is stopped.
-    const detail = body.detail === 'dev' ? 'dev' : 'plain';
-    child.stdin.write(`${JSON.stringify({ id: body.id, engine: body.engine, text: body.text, lang: isLanguage(body.lang) ? body.lang : lang, detail })}\n`);
+    child.stdin.write(`${JSON.stringify(payloadObj)}\n`);
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' });
     const beat = setInterval(() => res.write('\n'), 1000);
     // Whole lines only: a heartbeat must not land inside one.
@@ -357,6 +370,31 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
     child.once('close', ended);
     child.once('error', ended);
     res.on('close', () => { child.stdin.end(); setTimeout(() => child.kill('SIGKILL'), 5000).unref(); });
+  }
+  function ask(body, res) {
+    const question = typeof body.text === 'string' ? body.text.trim() : '';
+    itemFor(file, body.id);
+    if (!question || question.length > TEXT_MAX) fail(400, 'invalid text');
+    if (typeof body.engine !== 'string') fail(400, 'invalid engine');
+    const detail = body.detail === 'dev' ? 'dev' : 'plain';
+    streamScript(askScript, { id: body.id, engine: body.engine, text: body.text, lang: isLanguage(body.lang) ? body.lang : lang, detail }, res);
+  }
+  function advisorChat(body, res) {
+    const thread = text(body.thread, 'thread');
+    const question = typeof body.text === 'string' ? body.text.trim() : '';
+    if (!question || question.length > TEXT_MAX) fail(400, 'invalid text');
+    streamScript(advisorChatScript, {
+      thread,
+      threadName: typeof body.threadName === 'string' ? body.threadName : '',
+      threadPurpose: typeof body.threadPurpose === 'string' ? body.threadPurpose : '',
+      text: body.text,
+      lang: isLanguage(body.lang) ? body.lang : lang,
+      engine: typeof body.engine === 'string' ? body.engine : '',
+      advisors: Array.isArray(body.advisors) ? body.advisors : [],
+      members: Array.isArray(body.members) ? body.members : [],
+      dmAdvisorId: typeof body.dmAdvisorId === 'string' ? body.dmAdvisorId : '',
+      boardSummary: body.boardSummary && typeof body.boardSummary === 'object' ? body.boardSummary : null,
+    }, res);
   }
   // A run is recorded in todo.md before it starts and when it ends, so every server and tab sees it:
   // "exec started run=<id> pid=<server pid> server=<server nonce> — <command>" and "exec finished run=<id> — <result>".
@@ -485,6 +523,7 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
       if ((url.pathname === '/api' || url.pathname.startsWith('/api/')) && !authorized(req.headers['x-todo-token'])) fail(403, 'Forbidden');
       if (url.pathname === '/events' && !authorized(url.searchParams.get('t'))) fail(403, 'Forbidden');
       if (req.method !== 'GET' && (!origins.includes(req.headers.origin) ||
+          (url.pathname === '/api/workspace' && req.headers.origin !== `http://${req.headers.host}`) ||
           typeof req.headers['content-type'] !== 'string' || req.headers['content-type'].split(';')[0].trim().toLowerCase() !== 'application/json')) fail(403, 'Forbidden');
       if (req.method === 'GET') {
         if (assets.has(url.pathname)) {
@@ -501,6 +540,13 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
           json(200, { ok: true });
         } else if (url.pathname === '/api/feed') {
           json(200, feedState);
+        } else if (url.pathname === '/api/workspace') {
+          json(200, {
+            ...readWorkspaceState(wsFile),
+            hermesProfiles: discoverHermesProfiles(),
+            quotas: discoverQuotas(file),
+            capabilities: { canExec, hasLegacy: true },
+          });
         } else if (url.pathname === '/api/items') {
           await synced();
           json(200, payload());
@@ -512,6 +558,8 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
           json(200, item.brief && !gateIn(item) ? briefDocument(item) : await artifact(item, documentGate(item), kit, statusRunner));
         } else if (url.pathname === '/api/ask') {
           json(200, await askOnce('show', url.searchParams.get('id')));
+        } else if (url.pathname === '/api/advisor-chat') {
+          json(200, await advisorChatOnce('show', url.searchParams.get('thread')));
         } else if (url.pathname === '/api/evidence') {
           const { type, bytes } = evidence(itemFor(file, url.searchParams.get('id')), url.searchParams.get('src'));
           res.writeHead(200, { 'Content-Type': type });
@@ -528,11 +576,24 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
       }
       const body = await readBody(req);
       if (req.method !== 'POST') { json(405, { error: 'method not allowed' }); return; }
+      if (url.pathname === '/api/workspace') {
+        if (!isWorkspaceState(body.state)) fail(400, 'invalid state');
+        const state = writeWorkspaceState(wsFile, body.state);
+        workspaceChanged();
+        json(200, { ok: true, state });
+        return;
+      }
       let launch;
       if (url.pathname === '/api/ask') {
         if (body.op === 'clear') json(200, await askOnce('clear', body.id));
         else if (body.op !== undefined) fail(400, 'invalid operation');
         else ask(body, res);
+        return;
+      }
+      if (url.pathname === '/api/advisor-chat') {
+        if (body.op === 'clear' || body.op === 'reset-session') json(200, await advisorChatOnce(body.op, body.thread));
+        else if (body.op !== undefined) fail(400, 'invalid operation');
+        else advisorChat(body, res);
         return;
       }
       if (url.pathname === '/api/exec') {
@@ -595,6 +656,7 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
   const stopWatch = core.watch(file, broadcast), stopWorking = core.watchWorking(file, broadcast);
   // Polling stat survives a feed that does not exist yet and one replaced by rename.
   const stopFeed = core.watch(feed, () => { feedState = readFeed(feed); broadcast(); });
+  const stopWorkspace = core.watch(wsFile, workspaceChanged);
   const keepalive = setInterval(() => {
     for (const res of clients) res.write(': keepalive\n\n');
     if (pendingFinish.size) void flushFinishes();
@@ -603,7 +665,7 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
   let closing;
   const close = () => {
     if (!closing) {
-      stopWatch(); stopWorking(); stopFeed();
+      stopWatch(); stopWorking(); stopFeed(); stopWorkspace();
       clearInterval(keepalive);
       if (session && readSession(session)?.token === token) fs.rmSync(session, { force: true });
       for (const res of clients) res.end();

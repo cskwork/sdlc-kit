@@ -16,12 +16,13 @@ mod js;
 pub mod json;
 mod run;
 mod sync;
+mod workspace;
 
 use self::core::{Fail, Item, Model, Status};
 use json::{object, Json};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -132,6 +133,7 @@ struct Server {
     /// Open event streams.
     clients: Mutex<Vec<mpsc::SyncSender<Arc<str>>>>,
     feed: Mutex<Feed>,
+    workspace_updated: AtomicU64,
     syncing: Mutex<Option<Sync>>,
     search_path: OnceLock<String>,
     /// This server's nonce: it knows its own runs, whatever process id they carry.
@@ -277,11 +279,13 @@ pub fn start(options: Options) -> Result<Handle, String> {
     if options.sync_first { sync::sync(&list, &options.kit, "").map_err(|e| e.message)?; }
     let feed = Mutex::new(read_feed(&options.feed));
     // Where each file stands before anything can change it under the watcher.
-    let watched = [options.file.clone(), core::working_path(&options.file), options.feed.clone()].map(|f| (stat(&f), f));
+    let watched = [options.file.clone(), core::working_path(&options.file), options.feed.clone(),
+        workspace::workspace_path(&options.file)].map(|f| (stat(&f), f));
     let run_server = js::hex(&js::random::<4>()?);
     let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    let server = Arc::new(Server { options, port, token, list, publishing: Mutex::default(), clients: Mutex::default(), feed, syncing: Mutex::default(), search_path: OnceLock::new(), run_server,
+    let server = Arc::new(Server { options, port, token, list, publishing: Mutex::default(), clients: Mutex::default(), feed,
+        workspace_updated: AtomicU64::new(0), syncing: Mutex::default(), search_path: OnceLock::new(), run_server,
         resync: Mutex::default(), closing: AtomicBool::new(false), incomplete: AtomicBool::new(false), connections: AtomicUsize::new(0), strangers: Mutex::default() });
     server.mark_dead_runs().map_err(|e| e.message)?;
     let handle = Handle { server };
@@ -291,7 +295,7 @@ pub fn start(options: Options) -> Result<Handle, String> {
     }
 }
 /// Starts the threads and shares the session; on an error the caller closes the server, which ends those that started.
-fn begin(server: &Arc<Server>, listener: TcpListener, watched: [(Stat, String); 3]) -> Result<(), String> {
+fn begin(server: &Arc<Server>, listener: TcpListener, watched: [(Stat, String); 4]) -> Result<(), String> {
     let (accepting, watching) = (server.clone(), server.clone());
     spawn("todo-accept", move || accepting.accept(listener))?;
     spawn("todo-watch", move || watching.watch(watched))?;
@@ -346,8 +350,8 @@ fn stat(file: &str) -> Stat {
 }
 
 impl Server {
-    /// Polls the list, the working markers and the feed four times a second, as fs.watchFile does.
-    fn watch(self: Arc<Server>, mut files: [(Stat, String); 3]) {
+    /// Polls the list, the working markers, the feed and the workspace four times a second.
+    fn watch(self: Arc<Server>, mut files: [(Stat, String); 4]) {
         // The first look works the expiry out, and repeats it until it can.
         let mut view = View { expiry: None, retry: Some((Instant::now(), RETRY_FIRST)), flush_at: Instant::now() + KEEPALIVE };
         while !self.closing.load(Ordering::SeqCst) {
@@ -372,14 +376,15 @@ impl Server {
         });
         if started.is_err() && due.left > 1 { locked(&self.resync).get_or_insert(again); }
     }
-    fn look(&self, files: &mut [(Stat, String); 3], view: &mut View) {
-        let mut changed = [false; 3];
+    fn look(&self, files: &mut [(Stat, String); 4], view: &mut View) {
+        let mut changed = [false; 4];
         for (i, (known, file)) in files.iter_mut().enumerate() {
             let now = stat(file);
             changed[i] = now != *known;
             *known = now;
         }
         if changed[2] { *locked(&self.feed) = read_feed(&files[2].1); }
+        if changed[3] { self.workspace_updated.fetch_add(1, Ordering::SeqCst); }
         let news = changed.contains(&true) || view.expiry.is_some_and(|at| js::now_ms() >= at);
         // A frame or answer that had to leave something out asks for the whole list later.
         if self.incomplete.swap(false, Ordering::SeqCst) && view.retry.is_none() { view.retry = Some((Instant::now() + RETRY_FIRST, RETRY_FIRST)); }
@@ -473,6 +478,8 @@ impl Server {
         json::quote(&disk_kit_version(Path::new(&self.options.kit)), &mut out);
         // Compiled into the app: a newer kit needs the app rebuilt, not just restarted.
         out.push_str(",\"server\":\"app\"}");
+        out.push_str(",\"workspaceUpdatedAt\":");
+        out.push_str(&self.workspace_updated.load(Ordering::SeqCst).to_string());
         extra(&mut out);
         out.push('}');
         Ok(out)
@@ -576,7 +583,8 @@ impl Server {
     fn route(&self, request: &mut http::Request, stream: &mut &TcpStream) -> Result<Reply, Fail> {
         let hosts = [format!("127.0.0.1:{}", self.port), format!("localhost:{}", self.port)];
         let forbidden = || Fail::at(403, "Forbidden");
-        if !request.only("host").is_some_and(|host| hosts.iter().any(|h| h == host)) { return forbidden(); }
+        let host = request.only("host").filter(|host| hosts.iter().any(|h| h == *host));
+        if host.is_none() { return forbidden(); }
         let path = request.path.clone();
         if (path == "/api" || path.starts_with("/api/")) && !self.authorized(request.only("x-todo-token")) { return forbidden(); }
         if path == "/events" && !self.authorized(request.param("t").as_deref()) { return forbidden(); }
@@ -589,6 +597,7 @@ impl Server {
             let origin = request.only("origin").and_then(|o| o.strip_prefix("http://"));
             let json = request.all("content-type").first().is_some_and(|kind| js::trim(kind.split(';').next().unwrap_or("")).eq_ignore_ascii_case("application/json"));
             if !origin.is_some_and(|o| hosts.iter().any(|h| h == o)) || !json { return forbidden(); }
+            if path == "/api/workspace" && origin != host { return forbidden(); }
             return self.change(request, stream, &path);
         }
         if let Some((name, kind)) = asset(&path) {
@@ -609,8 +618,10 @@ impl Server {
                 Ok(Reply::Json(out))
             }
             "/api/items" => { self.synced().map_err(Fail::new)?; self.payload().map(Reply::Json) }
+            "/api/workspace" => Ok(Reply::Json(workspace::payload_json(&self.options.file, self.options.can_exec))),
             "/api/artifact" => self.artifact(request.param("id")).map(Reply::Json),
             "/api/ask" => self.ask_once("show", request.param("id").as_deref()),
+            "/api/advisor-chat" => self.advisor_chat_once("show", request.param("thread").as_deref()),
             "/api/evidence" => self.evidence(request.param("id"), request.param("src")),
             "/events" => self.events(request, stream),
             _ => Ok(Reply::Error(404, "not found".into())),
@@ -668,7 +679,15 @@ fn error_json(message: &str) -> String { object(vec![("error", Json::str(message
 fn asset(path: &str) -> Option<(&'static str, &'static str)> {
     const JS: &str = "text/javascript; charset=utf-8";
     Some(match path {
-        "/" => ("page/index.html", "text/html; charset=utf-8"),
+        "/" => ("workspace/index.html", "text/html; charset=utf-8"),
+        "/legacy" => ("page/index.html", "text/html; charset=utf-8"),
+        "/workspace/boot.js" => ("workspace/boot.js", JS),
+        "/workspace/styles.css" => ("workspace/styles.css", "text/css; charset=utf-8"),
+        "/workspace/app.js" => ("workspace/app.js", JS),
+        "/workspace/icons.js" => ("workspace/icons.js", JS),
+        "/workspace/defaults.js" => ("workspace/defaults.js", JS),
+        "/workspace/plannotator.js" => ("workspace/plannotator.js", JS),
+        "/workspace/markdown.js" => ("page/markdown.js", JS),
         "/app.js" => ("page/app.js", JS),
         "/app.css" => ("page/app.css", "text/css; charset=utf-8"),
         "/markdown.js" => ("page/markdown.js", JS),
@@ -727,7 +746,17 @@ impl Server {
         let (id, version) = (id.as_deref(), version.as_deref());
         let mut launch = None;
         match path {
+            "/api/workspace" => {
+                let Some(state @ Json::Obj(_)) = body.get("state") else { return Fail::at(400, "invalid state") };
+                if self.closing.load(Ordering::SeqCst) { return Fail::at(503, "server is closing"); }
+                let file = workspace::workspace_path(&self.options.file);
+                let saved = workspace::write_state(&file, state)?;
+                self.workspace_updated.fetch_add(1, Ordering::SeqCst);
+                if !self.broadcast(true) { self.incomplete.store(true, Ordering::SeqCst); }
+                return Ok(Reply::Json(format!("{{\"ok\":true,\"state\":{saved}}}")));
+            }
             "/api/ask" => return self.ask(&body, request, stream),
+            "/api/advisor-chat" => return self.advisor_chat(&body, request, stream),
             "/api/exec" => {
                 let result = self.run_item(id, version, body.get("path").and_then(Json::text).as_deref())?;
                 return Ok(self.stored(|out| { out.push_str(",\"exec\":"); result.write(out); }));

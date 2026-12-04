@@ -13,6 +13,9 @@ use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Manager, Monitor, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 pub const LABEL: &str = "board";
+pub const DETAIL_LABEL: &str = "detail";
+const DETAIL_SIZE: (f64, f64) = (760.0, 860.0);
+const DETAIL_MIN: (f64, f64) = (480.0, 520.0);
 
 /// The page's view to show; the list has none of its own, a narrow window shows it by itself.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,6 +54,7 @@ const BRIDGE: &str = r#"(() => {
     saveMemo: (id, text) => ask('save_memo', { id, text }),
     saveView: (size, font) => ask('save_view', { size, font }),
     openTerminal: (id, command) => ask('open_terminal', { id, command }),
+    openWindow: (kind, id) => ask('open_window', { kind, id: id || '' }),
     unsent: unsent => ask('unsent', { unsent }),
     quit: () => ask('quit'),
     // The view last picked on the tray, also before the page could listen.
@@ -181,7 +185,7 @@ pub fn show(app: &AppHandle, view: View) {
     let window = match (window, &target) {
         (Some(window), Some(session)) => { load(app, &window, session); window }
         // The page that was loaded shows by itself that its server is away; its drafts stay.
-        (Some(window), None) => { offline(app); window }
+        (Some(window), None) => { show_offline(app); window }
         (None, _) => match make(app, target.as_ref()) {
             Ok(window) => window,
             Err(error) => {
@@ -212,8 +216,14 @@ pub fn follow_server(app: &AppHandle, open: bool) {
     if let Some((session, _)) = next { load(app, &window, &session); }
 }
 
-/// Tells the shell's own page how things stand; does nothing while the board's page is loaded.
+/// Closes the detail tied to the offline session and updates the shell's own page.
 pub fn offline(app: &AppHandle) {
+    let _one = lock(&WINDOW);
+    show_offline(app);
+}
+
+fn show_offline(app: &AppHandle) {
+    close_detail(app);
     let Some(window) = app.get_webview_window(LABEL) else { return };
     if lock(&app.state::<Shell>().shared).page.as_deref() != Some(SHELL_ORIGIN) { return; }
     let words = serde_json::Value::from(offline_words(app)).to_string();
@@ -238,14 +248,20 @@ fn allow(app: &AppHandle, session: &Session) {
     let shell = app.state::<Shell>();
     if !lock(&shell.allowed).insert(session.port) { return; }
     let capability = crate::bridge::COMMANDS.iter().fold(
-        tauri::ipc::CapabilityBuilder::new(format!("board-{}", session.port)).local(false).remote(session.origin()).window(LABEL),
+        tauri::ipc::CapabilityBuilder::new(format!("board-{}", session.port))
+            .local(false).remote(session.origin()).window(LABEL).window(DETAIL_LABEL),
         |capability, command| capability.permission(format!("allow-{}", command.replace('_', "-"))));
     if let Err(error) = app.add_capability(capability) { eprintln!("sdlc-todo: the board may not ask the app for anything: {error}"); }
 }
 
 fn load(app: &AppHandle, window: &WebviewWindow, session: &Session) {
     let shell = app.state::<Shell>();
-    if !lock(&shell.shared).must_load(session) { return; }
+    let replaced = {
+        let shared = lock(&shell.shared);
+        if !shared.must_load(session) { return; }
+        shared.loaded.as_ref() != Some(session)
+    };
+    if replaced { close_detail(app); }
     let Ok(url) = address(session) else { return };
     if !keep(app, window) { return eprintln!("sdlc-todo: the page did not say what it holds; it stays until it does"); }
     *lock(&shell.picked) = None;
@@ -311,6 +327,58 @@ fn make(app: &AppHandle, session: Option<&Session>) -> Result<WebviewWindow, Str
     Ok(window)
 }
 
+/// Opens the detail that belongs to the current server session.
+pub fn open_detail(app: &AppHandle, kind: &str, id: &str) {
+    let (kind, id) = (kind.to_owned(), id.to_owned());
+    later(app, move |app| {
+        let _one = lock(&WINDOW);
+        let shell = app.state::<Shell>();
+        let session = {
+            let shared = lock(&shell.shared);
+            if shared.conn != Conn::Live || shared.leaving || shared.session != shared.loaded { return; }
+            shared.session.clone()
+        };
+        let Some(session) = session else { return };
+        let Ok(mut url) = address(&session) else { return };
+        url.query_pairs_mut().append_pair("window", &kind);
+        if !id.is_empty() { url.query_pairs_mut().append_pair("id", &id); }
+        allow(app, &session);
+        let window = if let Some(window) = app.get_webview_window(DETAIL_LABEL) {
+            if window.navigate(url).is_err() {
+                return eprintln!("sdlc-todo: the detail window could not load the server's page");
+            }
+            window
+        } else {
+            let (nav, popup) = (app.clone(), app.clone());
+            match WebviewWindowBuilder::new(app, DETAIL_LABEL, WebviewUrl::External(url))
+                .title(t(shell.lang(), "title"))
+                .visible(false).focused(false)
+                .inner_size(DETAIL_SIZE.0, DETAIL_SIZE.1).min_inner_size(DETAIL_MIN.0, DETAIL_MIN.1)
+                .initialization_script(BRIDGE)
+                .zoom_hotkeys_enabled(false)
+                .devtools(cfg!(debug_assertions))
+                .on_navigation(move |url| navigate(&nav, url.as_str()))
+                .on_new_window(move |url, _| { hand_off(&popup, url.as_str()); NewWindowResponse::Deny })
+                .on_document_title_changed(|window, title| { if !title.is_empty() { let _ = window.set_title(&title); } })
+                .build()
+            {
+                Ok(window) => {
+                    if let Some(board) = app.get_webview_window(LABEL) { place_detail(&board, &window); }
+                    window
+                }
+                Err(_) => return eprintln!("sdlc-todo: the detail window could not start"),
+            }
+        };
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    });
+}
+
+fn close_detail(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(DETAIL_LABEL) { let _ = window.destroy(); }
+}
+
 fn navigate(app: &AppHandle, to: &str) -> bool {
     let board = lock(&app.state::<Shell>().shared).session.as_ref().map(Session::origin).unwrap_or_default();
     match links::navigation(to, &board, SHELL_ORIGIN) {
@@ -370,6 +438,7 @@ fn free(app: &AppHandle) {
     // Words on their way to a page that has not taken them up yet wait for it.
     if lock(&app.state::<Shell>().carried).is_some() { return; }
     if window.destroy().is_err() { return; }
+    close_detail(app);
     {
         let shell = app.state::<Shell>();
         asked(&shell, None);
@@ -391,6 +460,39 @@ fn unit(scale: f64) -> f64 { if cfg!(target_os = "macos") { scale } else { 1.0 }
 fn free_area(monitor: &Monitor) -> Frame {
     let (area, unit) = (monitor.work_area(), unit(monitor.scale_factor()));
     Frame { x: f64::from(area.position.x) / unit, y: f64::from(area.position.y) / unit, width: f64::from(area.size.width) / unit, height: f64::from(area.size.height) / unit }
+}
+
+/// Uses the board's monitor, with an offset when neither side has room for the detail.
+fn place_detail(board: &WebviewWindow, detail: &WebviewWindow) {
+    let (Ok(Some(monitor)), Ok(board_pos), Ok(board_size), Ok(inner), Ok(outer)) =
+        (board.current_monitor(), board.outer_position(), board.outer_size(), detail.inner_size(), detail.outer_size())
+    else { return };
+    let screen = free_area(&monitor);
+    let scale = monitor.scale_factor();
+    let to_frame = unit(scale);
+    let to_logical = scale / to_frame;
+    let detail_unit = unit(detail.scale_factor().unwrap_or(scale));
+    let edges = (f64::from(outer.width.saturating_sub(inner.width)) / detail_unit,
+        f64::from(outer.height.saturating_sub(inner.height)) / detail_unit);
+    let width = (DETAIL_SIZE.0 * to_logical).min(screen.width - edges.0).max(DETAIL_MIN.0 * to_logical);
+    let height = (DETAIL_SIZE.1 * to_logical).min(screen.height - edges.1).max(DETAIL_MIN.1 * to_logical);
+    let x = f64::from(board_pos.x) / to_frame;
+    let gap = 24.0 * to_logical;
+    let right_of_board = x + f64::from(board_size.width) / to_frame + gap;
+    let left_of_board = x - width - edges.0 - gap;
+    let max_x = screen.x + (screen.width - width - edges.0).max(0.0);
+    let max_y = screen.y + (screen.height - height - edges.1).max(0.0);
+    let x = if (screen.x..=max_x).contains(&right_of_board) { right_of_board }
+        else if (screen.x..=max_x).contains(&left_of_board) { left_of_board }
+        else { x + gap };
+    let x = x.clamp(screen.x, max_x);
+    let y = (f64::from(board_pos.y) / to_frame + gap).clamp(screen.y, max_y);
+    if cfg!(target_os = "macos") {
+        let _ = detail.set_position(tauri::LogicalPosition::new(x, y));
+    } else {
+        let _ = detail.set_position(tauri::PhysicalPosition::new(x.round() as i32, y.round() as i32));
+    }
+    let _ = detail.set_size(tauri::LogicalSize::new(width / to_logical, height / to_logical));
 }
 
 /// Puts a new window at its saved place, or beside the ticket window.
