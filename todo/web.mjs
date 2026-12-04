@@ -29,6 +29,7 @@ const assets = new Map([
   ['/workspace/boot.js', ['workspace/boot.js', js]],
   ['/workspace/styles.css', ['workspace/styles.css', 'text/css; charset=utf-8']],
   ['/workspace/app.js', ['workspace/app.js', js]],
+  ['/workspace/decision-view.mjs', ['workspace/decision-view.mjs', js]],
   ['/workspace/icons.js', ['workspace/icons.js', js]],
   ['/workspace/i18n.js', ['workspace/i18n.js', js]],
   ['/workspace/defaults.js', ['workspace/defaults.js', js]],
