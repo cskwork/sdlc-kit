@@ -24,7 +24,7 @@ export const AUTO_STAGES = [
     auto: true,
     steps: [
       { id: 'strategy', advisorId: 'ceo', model: 'Claude Opus 5.5', effort: 'high', title: '목표 우선순위와 성공 기준 확정', handoffTo: 'rnd' },
-      { id: 'research', advisorId: 'rnd', model: 'GPT-6.2 Astra', effort: 'xhigh', title: '시장·기술·레포 근거 수집 및 대안 비교', handoffTo: 'pm' },
+      { id: 'research', advisorId: 'rnd', model: 'Claude Opus 5.5', effort: 'medium', title: '시장·기술·레포 근거 수집 및 대안 비교', handoffTo: 'pm' },
       { id: 'spec', advisorId: 'pm', model: 'Claude Opus 5.5', effort: 'medium', title: '핵심 사용자 동선과 완료 기준 정리', handoffTo: 'finops' },
       { id: 'budget', advisorId: 'finops', model: 'GPT-6.2 Sol', effort: 'high', title: '토큰·모델 예산 상한 배분', handoffTo: 'design' },
     ],
@@ -38,7 +38,7 @@ export const AUTO_STAGES = [
     auto: true,
     steps: [
       { id: 'design', advisorId: 'design', model: 'Claude Opus 5.5', effort: 'medium', title: '인터랙티브 디자인 프로토타입 설계', handoffTo: 'proto' },
-      { id: 'prototype', advisorId: 'proto', model: 'GPT-6.2 Astra', effort: 'high', title: '동작 프로토타입 구현 및 실측 데이터 연결', handoffTo: 'qa' },
+      { id: 'prototype', advisorId: 'proto', model: 'Claude Opus 5.5', effort: 'medium', title: '동작 프로토타입 구현 및 실측 데이터 연결', handoffTo: 'qa' },
       { id: 'proto-qa', advisorId: 'qa', model: 'GPT-6.2 Sol', effort: 'high', title: '프로토타입 1차 동작·접근성 점검', handoffTo: null },
     ],
   },

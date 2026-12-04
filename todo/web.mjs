@@ -30,6 +30,7 @@ const assets = new Map([
   ['/workspace/styles.css', ['workspace/styles.css', 'text/css; charset=utf-8']],
   ['/workspace/app.js', ['workspace/app.js', js]],
   ['/workspace/icons.js', ['workspace/icons.js', js]],
+  ['/workspace/i18n.js', ['workspace/i18n.js', js]],
   ['/workspace/defaults.js', ['workspace/defaults.js', js]],
   ['/workspace/plannotator.js', ['workspace/plannotator.js', js]],
   ['/workspace/markdown.js', ['page/markdown.js', js]],

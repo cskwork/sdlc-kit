@@ -125,21 +125,25 @@ export function pickEngineForAdvisor(advisor, engines, overrideId = '') {
 }
 
 const TOPIC_ROUTES = [
-  { pattern: /디자인|화면|동선|프로토타입|와이어|ui|ux|layout|design|prototype/i, ids: ['design', 'proto', 'pm'] },
-  { pattern: /마케팅|홍보|숏폼|영상|sns|런칭|캠페인|growth|marketing|launch/i, ids: ['mkt', 'sales', 'pm'] },
-  { pattern: /비용|예산|토큰|한도|구독|과금|roi|cost|budget|quota|finops/i, ids: ['finops', 'ceo'] },
-  { pattern: /영업|파트너|고객|제안|인터뷰|도입|sales|partner|customer/i, ids: ['sales', 'pm'] },
-  { pattern: /채용|조직|역할|권한|온보딩|인사|hr|role|team/i, ids: ['hr', 'ceo'] },
-  { pattern: /리서치|조사|근거|출처|실험|비교|벤치마크|research|benchmark|oauth|sso/i, ids: ['rnd', 'it'] },
-  { pattern: /테스트|검증|품질|회귀|장애|버그|qa|test|bug|regression/i, ids: ['qa', 'it'] },
-  { pattern: /개발|코드|구현|보안|인프라|배포|승격|api|db|sql|server|deploy|security|build/i, ids: ['it', 'qa'] },
-  { pattern: /기능|기획|요구사항|사용자|로드맵|우선순위|전략|feature|product|roadmap|strategy/i, ids: ['pm', 'ceo'] },
+  { pattern: /디자인|화면|동선|프로토타입|와이어|\b(?:ui|ux|poc|layout|design|prototype|figma)\b/i, ids: ['design', 'proto', 'pm'] },
+  { pattern: /마케팅|홍보|숏폼|영상|런칭|캠페인|\b(?:sns|growth|marketing|launch|content|brand)\b/i, ids: ['mkt', 'sales', 'pm'] },
+  { pattern: /비용|예산|토큰|한도|구독|과금|효율|모델|\b(?:roi|cost|budget|quota|finops|pricing|token)\b/i, ids: ['finops', 'ceo', 'it'] },
+  { pattern: /영업|파트너|고객|제안|인터뷰|도입|\b(?:sales|partner|customer|deal)\b/i, ids: ['sales', 'pm', 'mkt'] },
+  { pattern: /채용|조직|역할|권한|온보딩|인사|\b(?:hr|role|team|hiring|onboarding)\b/i, ids: ['hr', 'ceo'] },
+  { pattern: /리서치|조사|근거|출처|실험|비교|벤치마크|\b(?:research|benchmark|oauth|sso|architecture)\b/i, ids: ['rnd', 'it', 'pm'] },
+  { pattern: /테스트|검증|품질|회귀|장애|버그|\b(?:qa|test|tests|testing|bug|regression|release)\b/i, ids: ['qa', 'it', 'pm'] },
+  { pattern: /개발|코드|구현|보안|인프라|배포|승격|\b(?:api|db|sql|ci|cd|server|deploy|security|build|infra|android|ios|app)\b/i, ids: ['it', 'qa', 'rnd'] },
+  { pattern: /기능|기획|요구사항|사용자|로드맵|우선순위|전략|\b(?:feature|product|roadmap|strategy|priority)\b/i, ids: ['pm', 'ceo', 'design'] },
 ];
 
-export function selectSpeakers({ text, advisors = [], members = [], dmAdvisorId = '' }) {
+export function selectSpeakers({ text, advisors = [], members = [], dmAdvisorId = '', thread = '' }) {
   const byId = new Map(advisors.filter(a => a?.id).map(a => [a.id, a]));
   const byHandle = new Map(advisors.filter(a => a?.id).map(a => [String(a.handle || `@${a.id}`).toLowerCase(), a]));
   const picked = [];
+  const push = id => {
+    const found = byId.get(id);
+    if (found && !picked.some(a => a.id === found.id) && picked.length < MAX_SPEAKERS) picked.push(found);
+  };
   for (const m of String(text || '').matchAll(/(?:^|[^\w.@+-])(@[\w-]+)/g)) {
     const found = byHandle.get(m[1].toLowerCase());
     if (found && !picked.some(a => a.id === found.id)) picked.push(found);
@@ -147,9 +151,46 @@ export function selectSpeakers({ text, advisors = [], members = [], dmAdvisorId 
   }
   if (picked.length) return picked;
   if (dmAdvisorId && byId.has(dmAdvisorId)) return [byId.get(dmAdvisorId)];
-  const route = TOPIC_ROUTES.find(r => r.pattern.test(String(text || '')));
-  if (route) {
-    const match = route.ids.find(id => members.includes(id) && byId.has(id));
+
+  const raw = String(text || '');
+  const allowed = id => (members.length ? members.includes(id) : true) && byId.has(id);
+  const matched = TOPIC_ROUTES.filter(r => r.pattern.test(raw));
+
+  if (thread === 'room:roundtable') {
+    // Roundtable convenes 2-3 topic-relevant specialists (round-robin across matched topics so cross-functional questions get distinct disciplines).
+    for (let rank = 0; rank < MAX_SPEAKERS && picked.length < MAX_SPEAKERS; rank++) {
+      for (const route of matched) {
+        const id = route.ids[rank];
+        if (id && allowed(id)) push(id);
+        if (picked.length >= MAX_SPEAKERS) break;
+      }
+    }
+    if (picked.length === 1) {
+      for (const id of ['ceo', 'pm', 'it']) {
+        if (allowed(id)) push(id);
+        if (picked.length >= 2) break;
+      }
+      if (picked.length < 2) {
+        for (const id of members) {
+          if (allowed(id)) push(id);
+          if (picked.length >= 2) break;
+        }
+      }
+    }
+    if (!picked.length) {
+      for (const id of ['ceo', 'pm', 'it']) if (allowed(id)) push(id);
+    }
+    if (!picked.length) {
+      for (const id of members) {
+        if (byId.has(id)) push(id);
+        if (picked.length >= MAX_SPEAKERS) break;
+      }
+    }
+    if (picked.length) return picked;
+  }
+
+  if (matched.length) {
+    const match = matched[0].ids.find(allowed);
     if (match) return [byId.get(match)];
   }
   const fallback = members.find(id => byId.has(id)) || advisors[0]?.id;
@@ -377,12 +418,19 @@ function formatBoardSummary(boardSummary, file) {
   }
 }
 
-export function buildPrompt({ roots, boardText, summary, earlier, text, resume }) {
+export function buildPrompt({ roots, boardText, summary, earlier, text, resume, advisor, panel = [] }) {
+  const panelHandles = Array.isArray(panel) && panel.length > 1
+    ? panel.map(a => a.handle || `@${a.id}`).join(', ')
+    : '';
+  const panelNote = panelHandles
+    ? `Roundtable panel on this turn: ${panelHandles}. Speak strictly from your own discipline (${advisor?.specialty || advisor?.division || advisor?.name || 'your role'}); build on or challenge earlier panelists without repeating their points. Keep your turn crisp (3-5 bullets max).`
+    : '';
   return [
     !resume && roots.length ? `Folders you may read: ${roots.join(', ')}` : '',
     boardText ? fenced('board', cut(boardText, 3000)) : '',
     !resume && summary ? fenced('summary', summary) : '',
     earlier.length ? fenced('earlier', formatTurns(earlier)) : '',
+    panelNote,
     `User message: ${text}`,
   ].filter(Boolean).join('\n\n');
 }
@@ -528,7 +576,7 @@ export async function run(file, request, emit = () => {}) {
 
   const advisors = Array.isArray(request?.advisors) ? request.advisors : [];
   const members = Array.isArray(request?.members) ? request.members : [];
-  const speakers = selectSpeakers({ text, advisors, members, dmAdvisorId: request?.dmAdvisorId || '' });
+  const speakers = selectSpeakers({ text, advisors, members, dmAdvisorId: request?.dmAdvisorId || '', thread: info.key });
   if (!speakers.length) throw new ChatError('invalid', '응답할 조언자를 찾지 못했어요.', 400);
 
   const lang = request?.lang === 'en' ? 'en' : 'ko';
@@ -583,7 +631,7 @@ export async function run(file, request, emit = () => {}) {
         const prior = kept.messages.filter(m => m !== userMessage);
         const startIdx = resume ? Math.max(kept.contextStart || 0, prevSession.upto || 0) : Math.max(kept.contextStart || 0, prior.length - RECENT_WINDOW);
         const earlier = prior.slice(startIdx);
-        const input = buildPrompt({ roots, boardText, summary: kept.summary, earlier, text, resume });
+        const input = buildPrompt({ roots, boardText, summary: kept.summary, earlier, text, resume, advisor, panel: speakers });
         const common = { advisorId: advisor.id, program: engine.program, cwd, input, emit, touched, timeout };
         return engine.id === 'claude'
           ? runClaude({ ...common, args: claudeArgs({ engine, config, roots, system, session: sess, resume }) })
