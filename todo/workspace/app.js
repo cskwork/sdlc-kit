@@ -15,6 +15,7 @@ import {
   EN_ROOMS, EN_ADVISORS, EN_PRESETS, EN_COMMON_SKILLS, EN_SCHEDULES, EN_GOAL_STAGES,
 } from './i18n.js';
 import { icon } from './icons.js';
+import { createPrototypeView, isProjectPath } from './prototypes.js';
 import { parseDoc, viewerHtml, exportMarkdown, replyLine } from './plannotator.js';
 import { buildDecisionModel } from './decision-view.mjs';
 import { renderMarkdown, addCopyButtons } from './markdown.js';
@@ -178,6 +179,8 @@ const S = {
   artifacts: new Map(), // itemId -> { loading, error, data }
   asks: new Map(), // itemId -> { loaded, loading, streaming, engines, engine, messages, text, step, error, abort }
   advisorChats: new Map(), // threadKey -> { loaded, loading, engines, engineOverride, off, loadError, messages, session, summary, sending, abort, pendingUser, liveReplies, activeSpeaker, error, lastQuestion }
+  prototypeStatus: new Map(),
+  prototypeRetries: new Set(),
   inbox: { id: '', dev: false, tab: 'overview', mode: 'reply', composerLine: null, composerKind: 'comment', goalFeedback: '' },
   board: { composer: false, newIds: new Set(), confirmDelete: null, phaseFilter: 'all', kanbanGroup: 'status' },
   layer: { kind: '', id: '', subId: '', confirmPause: null, editingTitle: false },
@@ -197,8 +200,12 @@ function mergeWorkspace(saved) {
   for (const [k, allowed] of Object.entries(PREF_CHOICES)) {
     if (!allowed.includes(prefs[k])) prefs[k] = base.prefs[k];
   }
-  const order = Array.isArray(prefs.menuOrder) && prefs.menuOrder.length === MENU_IDS.length && MENU_IDS.every(id => prefs.menuOrder.includes(id))
-    ? prefs.menuOrder : [...MENU_IDS];
+  const order = Array.isArray(prefs.menuOrder) ? [...new Set(prefs.menuOrder.filter(id => MENU_IDS.includes(id)))] : [];
+  for (const id of MENU_IDS) {
+    if (order.includes(id)) continue;
+    const previous = MENU_IDS[MENU_IDS.indexOf(id) - 1];
+    order.splice(order.indexOf(previous) + 1, 0, id);
+  }
   const hidden = Array.isArray(prefs.menuHidden) ? prefs.menuHidden.filter(id => MENU_IDS.includes(id) && !PINNED_MENUS.includes(id)) : [];
   prefs.menuOrder = order;
   prefs.menuHidden = hidden;
@@ -559,6 +566,7 @@ function openLayerDialog(surface, kind, id = '') {
   S.layer.editingTitle = false;
   S.layer.confirmPause = null;
   if (kind === 'task') {
+    if (!S.prototypeRetries.has(id)) S.prototypeStatus.delete(id);
     const plan = S.ws.plansByItemId[id];
     S.layer.subId = plan?.subtasks?.find(s => s.status === 'working')?.id || plan?.subtasks?.[0]?.id || '';
     const it = itemById(id);
@@ -766,6 +774,7 @@ function setTab(id) {
   if (changed) {
     const main = $('#main');
     if (main) main.scrollTop = 0;
+    if (id === 'prototypes') void prototypeView?.refresh();
   }
 }
 
@@ -927,6 +936,7 @@ function renderTerminalCard(item, { stepped = false, primary = true } = {}) {
 function renderDecisionDetail(item) {
   const host = $('#decision');
   if (!host || !item) return;
+  void ensurePrototypeStatus(item);
   const ti = ticketInfoOf(item);
   const goal = goalForItem(item.id);
   const gate = gateOf(item);
@@ -959,6 +969,7 @@ function renderDecisionDetail(item) {
         <button type="button" class="btn btn-quiet btn-inline" data-action="open-task" data-id="${h(item.id)}">${h(tr('inbox.openTask'))}</button>
       </div>
       <h2 class="question" id="decision-q" tabindex="-1">${h(dm.headline)}</h2>
+      ${prototypeWorkerNotice(item)}
 
       ${dm.askText || dm.askHint ? `
         <div class="decision-ask">
@@ -1936,6 +1947,7 @@ function renderTaskDetail(host, id) {
     host.innerHTML = `<header class="drawer-head"><h2 id="layer-title">${h(tr('task.notFound'))}</h2>${layerCloseBtn(host)}</header><div class="drawer-body"><p class="meta">${h(tr('task.notFoundSub'))}</p></div>`;
     return;
   }
+  void ensurePrototypeStatus(item);
   const ti = ticketInfoOf(item);
   const plan = S.ws.plansByItemId[item.id];
   const goal = goalForItem(item.id);
@@ -1966,6 +1978,7 @@ function renderTaskDetail(host, id) {
         ${layerCloseBtn(host)}
       </header>
       <div class="drawer-body">
+        ${prototypeWorkerNotice(item)}
         ${needsHuman(item) ? `<div class="callout">
           <p class="callout-kicker">${h(tr('task.needsCallout'))}</p>
           <p class="callout-text">${h(decisionModelFor(item, { art: S.artifacts.get(item.id)?.data || null, goal: goalForItem(item.id), gate: gateOf(item), ticketLabel: ti?.label || '' }).calloutText || item.sdlc?.action || tr('task.needsFallback'))}</p>
@@ -2290,6 +2303,7 @@ async function submitDecompose(raw) {
 async function sendItemOp(op, item, extra = {}) {
   const out = await api('/api/item', { method: 'POST', body: { op, id: item.id, version: item.version, ...extra } });
   applyPayload(out);
+  reportPrototypeLaunchFailure(item, out.launch);
   return out;
 }
 
@@ -2362,11 +2376,130 @@ async function askAi(item, question) {
 }
 
 /* ───────────── Master Render ───────────── */
+let prototypeView;
+
+function prototypeRevisionOf(item) {
+  return item?.sdlc?.slug?.match(/^prototype-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/)?.[1] || '';
+}
+
+const workerFailurePrefix = 'Sol prototype worker failed — ';
+
+function prototypeWorkerNotice(item) {
+  if (item.done || !prototypeRevisionOf(item)) return '';
+  const status = S.prototypeStatus.get(item.id);
+  const event = item.events?.findLast(entry => entry.who === 'agent' &&
+    (entry.what.startsWith(workerFailurePrefix) || entry.what === 'Sol prototype worker restarted'));
+  const eventError = event?.what.startsWith(workerFailurePrefix) ? event.what.slice(workerFailurePrefix.length) : '';
+  const detail = status?.version === item.version && status.error !== undefined ? status.error : eventError;
+  const canResume = status?.version === item.version && status.canResume;
+  if (!detail && !canResume) return '';
+  const retrying = S.prototypeRetries.has(item.id);
+  const action = retrying ? 'task.prototypeWorkerRetrying' : detail ? 'task.prototypeWorkerRetry' : 'task.prototypeWorkerResume';
+  return `<section class="callout">
+    <p class="callout-kicker">${h(tr(detail ? 'task.prototypeWorkerFailed' : 'task.prototypeWorkerReady'))}</p>
+    ${detail ? `<p class="callout-text" role="status">${h(detail)}</p>` : ''}
+    <button type="button" class="btn" data-action="retry-prototype" data-id="${h(item.id)}" ${retrying ? 'disabled' : ''}>${h(tr(action))}</button>
+  </section>`;
+}
+
+async function ensurePrototypeStatus(item) {
+  const id = prototypeRevisionOf(item);
+  if (!id || item.done || S.prototypeStatus.get(item.id)?.version === item.version) return;
+  const status = { version: item.version };
+  S.prototypeStatus.set(item.id, status);
+  try {
+    const { draft } = await api('/api/prototypes', { method: 'POST', body: { op: 'get', id } });
+    if (draft.itemId === item.id) {
+      status.error = draft.launchError || '';
+      status.canResume = Boolean(draft.canResume);
+    }
+  } catch {
+    // Board events still expose recorded failures if the saved draft is unavailable.
+  }
+  if (S.prototypeStatus.get(item.id) !== status) return;
+  if (S.tab === 'inbox' && S.inbox.id === item.id) renderDecisionDetail(itemById(item.id));
+  if ((WINDOW_KIND === 'task' && WINDOW_ID === item.id) || S.layer.id === item.id) renderOpenDetail();
+}
+
+function reportPrototypeLaunchFailure(item, launch) {
+  if (!prototypeRevisionOf(item) || !launch?.startsWith('failed:')) return;
+  const current = itemById(item.id) || item;
+  const detail = launch.slice('failed:'.length).trim();
+  S.prototypeStatus.set(item.id, { version: current.version, error: detail });
+  toast(`${tr('task.prototypeWorkerFailed')} ${detail}`, { label: tr('inbox.openTask'), run: () => openDetailLayer('task', item.id) });
+  renderAll();
+}
+
+async function retryPrototype(item) {
+  const id = prototypeRevisionOf(item);
+  if (!id || item.done || S.prototypeRetries.has(item.id)) return;
+  S.prototypeRetries.add(item.id);
+  renderAll();
+  try {
+    const out = await api('/api/prototypes', { method: 'POST', body: { op: 'implement', id } });
+    S.prototypeStatus.delete(item.id);
+    applyPayload(await api('/api/items'));
+    if (out.launch?.startsWith('failed:')) reportPrototypeLaunchFailure(item, out.launch);
+    else toast(tr(['started', 'running'].includes(out.launch) ? 'task.prototypeWorkerRunning' : 'task.prototypeWorkerQueued'));
+  } catch (error) {
+    toast(`${tr('task.prototypeWorkerRetryError')} ${error.message}`);
+  } finally {
+    S.prototypeRetries.delete(item.id);
+    renderAll();
+  }
+}
+
+function jiraPrototypeSources() {
+  return S.items.flatMap(item => {
+    const link = ticketInfoOf(item);
+    if (!link || !(ticketOf(item) || /\/browse\/[A-Z][A-Z0-9]+-\d+/.test(link.url))) return [];
+    return [{
+      id: item.id,
+      label: `${link.label} · ${item.title}`,
+      ticket: link.label,
+      reference: link.url,
+      project: isProjectPath(item.project) ? item.project : '',
+      fields: [item.title, ...(item.notes || [])],
+      hasBrief: Boolean(item.brief),
+      version: item.version,
+    }];
+  });
+}
+
+function advisorPrototypeSources() {
+  return [
+    ...S.ws.rooms.map(room => ({ id: `room:${room.id}`, label: roomDisplay(room).name })),
+    ...S.ws.advisors.map(advisor => ({ id: `dm:${advisor.id}`, label: advName(advisor) })),
+  ];
+}
+
+async function revealPrototypeItem(id) {
+  if (!itemById(id)) applyPayload(await api('/api/items'));
+  if (!itemById(id)) return false;
+  if (S.tab !== 'prototypes') return true;
+  S.board.phaseFilter = 'all';
+  setTab('board');
+  const card = $(`#panel-board [data-action="open-task"][data-id="${CSS.escape(id)}"]`);
+  for (let parent = card?.parentElement; parent; parent = parent.parentElement) {
+    if (parent instanceof HTMLDetailsElement) parent.open = true;
+  }
+  card?.focus();
+  openDetailLayer('task', id);
+  return true;
+}
+
 function renderCurrentPanel() {
   if (WINDOW_KIND) { renderOpenDetail(); return; }
   if (S.tab === 'inbox') renderInbox();
   else if (S.tab === 'board') renderBoard();
   else if (S.tab === 'advisors') renderAdvisors();
+  else if (S.tab === 'prototypes') {
+    prototypeView ||= createPrototypeView($('#panel-prototypes'), {
+      api, h, icon, viewHead, jiraSources: jiraPrototypeSources, advisorSources: advisorPrototypeSources,
+      advisorName: id => advName(advisorById(id)), revealItem: revealPrototypeItem,
+    });
+    prototypeView.render(L());
+  }
   else if (S.tab === 'automation') renderAutomation();
   else if (S.tab === 'skills') renderSkills();
 }
@@ -2397,6 +2530,7 @@ const ACTIONS = {
   'skip-main': () => { $('#main')?.focus(); },
   'open-ticket': (el, e) => { e.preventDefault(); openTicket(el.dataset.url || el.getAttribute('href')); },
   'open-task': el => openDetailLayer('task', el.dataset.id),
+  'retry-prototype': el => { const item = itemById(el.dataset.id); if (item) void retryPrototype(item); },
   'open-bot': el => openDetailLayer('bot', el.dataset.id || S.chat.advisorId),
   'open-org': () => openDetailLayer('org', ''),
 
@@ -2471,6 +2605,7 @@ const ACTIONS = {
     try {
       const out = await api('/api/approve', { method: 'POST', body: { id: item.id, version: item.version, gate: el.dataset.gate, sha: el.dataset.sha, words } });
       applyPayload(out);
+      reportPrototypeLaunchFailure(item, out.launch);
       toast(tr('toast.approved'));
     } catch (err) { toast(tr('toast.approveFail', { err: err.message })); }
   },
@@ -2487,7 +2622,7 @@ const ACTIONS = {
     if (!item) return;
     try {
       const out = await sendItemOp('fix', item);
-      toast(tr('toast.fixSent', { launch: out.launch ? ` (${out.launch})` : '' }));
+      if (!out.launch?.startsWith('failed:')) toast(tr('toast.fixSent', { launch: out.launch ? ` (${out.launch})` : '' }));
     } catch (err) { toast(tr('toast.fixFail', { err: err.message })); }
   },
   'hold-item': el => {

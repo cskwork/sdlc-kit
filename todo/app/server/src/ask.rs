@@ -32,7 +32,7 @@ impl Drop for Asking {
 }
 
 impl Server {
-    fn script_command(&self, script: &str, what: &str) -> Command {
+    pub(super) fn script_command(&self, script: &str, what: &str) -> Command {
         let mut command = Command::new(run::on_path(&self.options.node));
         command.arg(self.options.pages.join(script)).args([what, "--file", &self.options.file]);
         let path = self.command_path();

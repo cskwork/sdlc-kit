@@ -35,7 +35,14 @@ fn read(item: &Item, kit: &str) -> Result<Option<Reading>, Fail> {
         },
         Err(failed) => (None, failed.text()),
     };
-    let current = current.unwrap_or_else(|| Sdlc { state: "BLOCKED".into(), action: one_line(&error), ..previous.clone() });
+    let current = current.unwrap_or_else(|| {
+        // Prototype handoff reserves the slug before Sol creates the intent artifact.
+        if core::is_prototype_slug(&previous.slug) && previous.phase == "intent" && previous.state.is_empty() &&
+            (error.contains(&format!("feature not found: {}", previous.slug)) || error.contains("no .sdlc/config.md found")) {
+            return previous.clone();
+        }
+        Sdlc { state: "BLOCKED".into(), action: one_line(&error), ..previous.clone() }
+    });
     Ok(Some(Reading { id: item.id.clone(), project: item.project.clone(), previous, current }))
 }
 /// Runs of line breaks as one space, trimmed.

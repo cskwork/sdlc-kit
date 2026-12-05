@@ -1,9 +1,7 @@
 # Work the personal to-do
 
-Work the first Open item in its project; stop there whenever it needs the human.
-Follow `<kit>/SKILL.md` and its phase files for all sdlc work.
-Use Node 18+; `<kit>` is the kit's absolute path.
-Prefix the commands below with `node <kit>/todo/todo.mjs` unless they name `sdlc.sh`.
+Follow `<kit>/SKILL.md` and its phase files. Use Node 18+ and the kit's absolute path.
+Prefix commands with `node <kit>/todo/todo.mjs` unless they name `sdlc.sh`.
 
 ## Select
 
@@ -11,19 +9,17 @@ Run `next --json`; use its exit code.
 
 - `0`: work the returned item.
 - `10`: stop and tell the human what the item waits for.
+- `16`: prototype routed to GPT-6.2 Sol. Stop and report any `launch` failure.
 - `20`: stop and report the returned error text.
 - `30`: stop; nothing remains.
 
-`0` also returns a block the human asked you to fix: clear it per sdlc rules or `wait` for the human.
-
-Never skip the first item, even when waiting or blocked.
-A worker owning specific items reads one with `take <id> --json`: same exit codes and `replies` as `next`; it marks replies read, so the item waits for the human again until sdlc.sh moves on.
+`0` includes requested fixes. Work the first ordinary item and stop when it waits or blocks. The board routes prototypes separately.
+Use `take <id> --json` for assigned items. It has the same exit codes and consumes replies only when it hands out work.
 Use the returned `id` for mutations; a shared slug is ambiguous.
 
 ## Work
 
-Fold the human's `replies` from `next --json` into the artifact.
-Treat an answer as input, never approval; a changed artifact needs approval again.
+Fold replies into the artifact. An answer is input. A changed artifact needs approval again.
 
 While working, run `working <id> "<step>"` at least every 60 s; `working <id> --off` when you stop.
 If the item has a project, `cd` there.
@@ -46,7 +42,7 @@ When your wait ends without a human reply, run `resume <id> ["note"]`.
 If QA answers first, use `others <id> "who"`.
 After `bash <kit>/sdlc.sh close ...` succeeds, run `done <id> "<result>"`.
 
-For explanations or research, answer directly, run `done <id> "<result>"`, then `next --json` again.
+For explanations or research, answer directly, then `done <id> "<result>"` and `next --json`.
 
 ## Record chat decisions
 
@@ -62,8 +58,7 @@ Leave web approvals to the human; only sdlc.sh records gate approval.
 
 ## Schedule the host
 
-The host runs the model, never the kit.
-Use one worker per list.
+Use one host worker per list. The prototype runner follows the selected project's SDLC gates.
 
 - Claude Code: `/loop 15m follow <kit>/todo/AGENT.md`.
 - cron/launchd: schedule `claude -p "follow <kit>/todo/AGENT.md"` or `codex exec "follow <kit>/todo/AGENT.md"`.

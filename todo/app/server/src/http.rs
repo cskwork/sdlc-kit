@@ -172,18 +172,23 @@ pub fn read_request(stream: &mut &TcpStream) -> Result<Request, Bad> {
     Ok(Request { method: method.into(), path, query, headers, http11: version == "HTTP/1.1", rest })
 }
 
-pub const HEADERS: &str = "Content-Security-Policy: default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\
-X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\n";
+macro_rules! response_headers {
+    ($policy:literal) => { concat!("Content-Security-Policy: ", $policy, "\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\n") };
+}
+pub const HEADERS: &str = response_headers!("default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+const PREVIEW_HEADERS: &str = response_headers!("default-src 'none'; frame-ancestors 'self'; sandbox allow-scripts; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; base-uri 'none'; form-action 'none'");
 
 pub fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK", 400 => "Bad Request", 403 => "Forbidden", 404 => "Not Found", 405 => "Method Not Allowed", 408 => "Request Timeout",
-        409 => "Conflict", 413 => "Payload Too Large", 431 => "Request Header Fields Too Large", 503 => "Service Unavailable", _ => "Error",
+        409 => "Conflict", 413 => "Payload Too Large", 431 => "Request Header Fields Too Large", 500 => "Internal Server Error",
+        502 => "Bad Gateway", 503 => "Service Unavailable", 504 => "Gateway Timeout", _ => "Error",
     }
 }
 /// Answers and closes the connection; `body` is left out for HEAD.
 pub fn answer(stream: &mut &TcpStream, request: &Request, status: u16, kind: &str, content: &[u8]) {
-    let head = format!("HTTP/1.1 {status} {}\r\n{HEADERS}Content-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", reason(status), content.len());
+    let headers = if status == 200 && request.path == "/workspace/prototype-preview.html" { PREVIEW_HEADERS } else { HEADERS };
+    let head = format!("HTTP/1.1 {status} {}\r\n{headers}Content-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", reason(status), content.len());
     if stream.write_all(head.as_bytes()).is_ok() && request.method != "HEAD" { let _ = stream.write_all(content); }
     // A plain GET has nothing left to read.
     let bodyless = request.method == "GET" && request.rest.is_empty() && request.all("content-length").is_empty() && request.all("transfer-encoding").is_empty();

@@ -494,12 +494,12 @@ function briefPath(value) {
   return brief;
 }
 export async function add(file, text, options = {}) {
-  const parsed = parseText(text);
+  const parsed = options.exactTitle ? { title: text, project: '', link: null } : parseText(text);
   const brief = briefPath(options.brief);
   const project = normalizeProject(options.project ?? parsed.project), slug = line(options.slug || '');
   return mutate(file, model => {
     if (slug) {
-      const existing = model.items.find(i => i.project === project && i.sdlc?.slug === slug);
+      const existing = model.items.find(i => i.sdlc?.slug === slug && (options.uniqueSlug || i.project === project));
       if (existing) return existing;
     }
     const title = line(parsed.title || slug);
@@ -543,6 +543,8 @@ export const reply = (file, id, words, version) => update(file, id, item => { it
 // human's own todo-agent.json may name a command that starts one now ({id} {kit} {project}).
 // What an sdlc work folder may be called: it becomes part of a path.
 export const slugPattern = /^[a-z0-9][a-z0-9._-]{0,79}$/;
+export const prototypeIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const isPrototypeItem = item => item.sdlc?.slug.startsWith('prototype-') && prototypeIdPattern.test(item.sdlc.slug.slice('prototype-'.length));
 // The human's todo-agent.json, or null when there is none.
 export function agentConfig(file) {
   const where = agentPath(file);
@@ -562,11 +564,15 @@ function launch([program, ...args], cwd) {
     child.once('spawn', () => { child.unref(); resolve('started'); });
   });
 }
-export async function requestFix(file, id, version, { kit = defaultKit } = {}) {
+export async function requestFix(file, id, version, { kit = defaultKit, searchPath } = {}) {
   const item = await update(file, id, item => {
     if (item.done || item.status !== 'blocked' || item.error) throw Object.assign(new Error('only a blocked sdlc item can be fixed by an agent'), { code: 2, status: 409 });
     event(item, 'human', fixRequest);
   }, version);
+  if (isPrototypeItem(item)) {
+    const { launchPrototype } = await import('./prototype-worker.mjs');
+    return { item, launch: await launchPrototype(file, item.id, { kit, searchPath, resume: true }) };
+  }
   let argv;
   try { argv = agentCommand(file, 'fix', { id: item.id, kit, project: item.project || '' }); }
   catch (error) { return { item, launch: `failed: ${error.message}` }; }
@@ -700,7 +706,11 @@ async function readStatus(item, kit) {
     current = JSON.parse(stdout).features.find(f => f.slug === previous.slug);
     if (!current || !current.state) throw new Error(`feature not found: ${previous.slug}`);
   } catch (error) {
-    current = { ...previous, state: 'BLOCKED', action: line((error.stderr || error.message).replace(/[\r\n]+/g, ' ')) };
+    const message = (error.stderr || error.message).replace(/[\r\n]+/g, ' ');
+    // The prototype handoff reserves its slug before the worker creates the intent artifact.
+    const awaitingIntent = isPrototypeItem(item) && previous.phase === 'intent' && !previous.state &&
+      (message.includes(`feature not found: ${previous.slug}`) || message.includes('no .sdlc/config.md found'));
+    current = awaitingIntent ? previous : { ...previous, state: 'BLOCKED', action: line(message) };
   }
   return { id: item.id, project: item.project, previous, current };
 }
@@ -740,29 +750,43 @@ async function synced(file, kit, fn, only) {
   }
 }
 export const sync = (file, { kit = defaultKit, only = '' } = {}) => synced(file, kit, model => model, only);
-function handOut(item) {
+function handOut(item, prototypeWorker) {
   const result = { code: item.fixRequested ? 0 : { workable: 0, waiting: 10, others: 15, blocked: 20 }[item.status], item: { ...item, events: [...item.events], replies: replies(item) } };
   if (item.error) result.item.sdlc = { ...item.sdlc, state: 'BLOCKED', action: item.error };
+  if (result.code === 0 && isPrototypeItem(item) && prototypeWorker !== item.sdlc.slug) return { ...result, code: 16 };
   // A reply lets the agent read a gate answer once; only sdlc.sh can open the gate.
   if (result.code === 0 && item.sdlc?.state === 'NEEDS-HUMAN' && result.item.replies.length) event(item, 'sdlc', `NEEDS-HUMAN — ${item.sdlc.action}`);
   else if (result.code === 0 && (item.unread || item.fixRequested)) event(item, 'agent', 'read replies');
   return result;
 }
-export const next = (file, { kit = defaultKit } = {}) => synced(file, kit, model => {
-  // An item waiting on someone else is passed by: nobody here can act on it.
-  const item = model.items.find(i => !i.done && i.status !== 'others');
-  return item ? handOut(item) : { code: 30, item: null };
+export const next = (file, { kit = defaultKit, prototypeWorker = '' } = {}) => synced(file, kit, model => {
+  // The prototype launcher owns its own work, even when it waits for a project or approval.
+  const item = model.items.find(i => !i.done && i.status !== 'others' &&
+    (prototypeWorker ? i.sdlc?.slug === prototypeWorker : !isPrototypeItem(i)));
+  return item ? handOut(item, prototypeWorker) : { code: 30, item: null };
 });
 // A worker that owns one item (not the top-down queue) reads its replies the same way.
-export const take = (file, id, { kit = defaultKit } = {}) => synced(file, kit, model => {
+export const take = (file, id, { kit = defaultKit, prototypeWorker = '' } = {}) => synced(file, kit, model => {
   const item = findItem(model, id);
   if (item.done) fail(`item is done: ${id}`, 1);
-  return handOut(item);
+  return handOut(item, prototypeWorker);
 });
 export function watch(file, onChange) {
-  const listener = (current, previous) => { if (current.mtimeMs !== previous.mtimeMs || current.ctimeMs !== previous.ctimeMs || current.ino !== previous.ino || current.size !== previous.size) onChange(); };
-  fs.watchFile(file, { interval: 250 }, listener);
-  return () => fs.unwatchFile(file, listener);
+  const target = path.resolve(file instanceof URL ? fileURLToPath(file) : file);
+  let previous, stopped = false, timer;
+  // watchFile takes its first snapshot asynchronously and can miss an edit right after registration.
+  try { previous = fs.statSync(target); } catch { /* a missing or inaccessible file has no snapshot */ }
+  const poll = () => fs.stat(target, (error, stat) => {
+    if (stopped) return;
+    timer = setTimeout(poll, 250);
+    const current = error ? undefined : stat;
+    const changed = current?.mtimeMs !== previous?.mtimeMs || current?.ctimeMs !== previous?.ctimeMs ||
+      current?.ino !== previous?.ino || current?.size !== previous?.size;
+    previous = current;
+    if (changed) onChange();
+  });
+  timer = setTimeout(poll, 250);
+  return () => { stopped = true; clearTimeout(timer); };
 }
 
 // Which items an agent works on right now: todo-working.json beside todo.md, { id: { what, since, beat } } in ISO

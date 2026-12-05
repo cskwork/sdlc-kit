@@ -14,6 +14,7 @@ mod http;
 mod js;
 #[doc(hidden)]
 pub mod json;
+mod prototype;
 mod run;
 mod sync;
 mod workspace;
@@ -597,7 +598,7 @@ impl Server {
             let origin = request.only("origin").and_then(|o| o.strip_prefix("http://"));
             let json = request.all("content-type").first().is_some_and(|kind| js::trim(kind.split(';').next().unwrap_or("")).eq_ignore_ascii_case("application/json"));
             if !origin.is_some_and(|o| hosts.iter().any(|h| h == o)) || !json { return forbidden(); }
-            if path == "/api/workspace" && origin != host { return forbidden(); }
+            if matches!(path.as_str(), "/api/workspace" | "/api/prototypes") && origin != host { return forbidden(); }
             return self.change(request, stream, &path);
         }
         if let Some((name, kind)) = asset(&path) {
@@ -689,6 +690,9 @@ fn asset(path: &str) -> Option<(&'static str, &'static str)> {
         "/workspace/decision-view.mjs" => ("workspace/decision-view.mjs", JS),
         "/workspace/defaults.js" => ("workspace/defaults.js", JS),
         "/workspace/plannotator.js" => ("workspace/plannotator.js", JS),
+        "/workspace/prototypes.js" => ("workspace/prototypes.js", JS),
+        "/workspace/prototypes.css" => ("workspace/prototypes.css", "text/css; charset=utf-8"),
+        "/workspace/prototype-preview.html" => ("workspace/prototype-preview.html", "text/html; charset=utf-8"),
         "/workspace/markdown.js" => ("page/markdown.js", JS),
         "/app.js" => ("page/app.js", JS),
         "/app.css" => ("page/app.css", "text/css; charset=utf-8"),
@@ -759,6 +763,7 @@ impl Server {
             }
             "/api/ask" => return self.ask(&body, request, stream),
             "/api/advisor-chat" => return self.advisor_chat(&body, request, stream),
+            "/api/prototypes" => return self.prototype_request(&body).map(Reply::Json),
             "/api/exec" => {
                 let result = self.run_item(id, version, body.get("path").and_then(Json::text).as_deref())?;
                 return Ok(self.stored(|out| { out.push_str(",\"exec\":"); result.write(out); }));
@@ -773,11 +778,16 @@ impl Server {
                 Some("done") => core::done(list, id, version)?,
                 Some("undone") => core::undone(list, id, version)?,
                 Some("delete") => core::remove(list, id, version)?,
-                Some("reply") => core::reply(list, id, version, &line(body.get("text"), "reply", usize::MAX)?)?,
+                Some("reply") => {
+                    let reply = line(body.get("text"), "reply", usize::MAX)?;
+                    if let Some(id) = core::reply(list, id, version, &reply)? { launch = Some(self.launch_prototype(&id, Some(&reply))); }
+                }
                 Some("fix") => launch = Some(self.fix(id, version)?),
                 _ => return Fail::at(400, "invalid operation"),
             },
-            "/api/approve" => self.approve(&body, id, version)?,
+            "/api/approve" => {
+                if let Some(id) = self.approve(&body, id, version)? { launch = Some(self.launch_prototype(&id, None)); }
+            }
             _ => return Ok(Reply::Error(404, "not found".into())),
         }
         Ok(self.stored(|out| if let Some(launch) = &launch { out.push_str(",\"launch\":"); json::quote(launch, out); }))
@@ -786,7 +796,8 @@ impl Server {
     /// Records the fix request and starts the agent todo-agent.json names, if it names one.
     fn fix(&self, id: Option<&str>, version: Option<&str>) -> Result<String, Fail> {
         let file = &self.options.file;
-        let (id, project) = core::request_fix(&self.list, id, version)?;
+        let (id, project, prototype) = core::request_fix(&self.list, id, version)?;
+        if prototype { return Ok(self.launch_prototype(&id, None)); }
         let config = setting("SDLC_TODO_AGENT").unwrap_or_else(|| js::join(&js::dirname(file), &["todo-agent.json"]));
         let text = match std::fs::read(&config) {
             Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
@@ -844,14 +855,14 @@ impl Server {
         let bytes = std::fs::read(&file).map_err(|e| Fail::io(&e, "open", &file))?;
         Ok(document(gate, &file, &bytes))
     }
-    fn approve(&self, body: &Json, id: Option<&str>, version: Option<&str>) -> Result<(), Fail> {
+    fn approve(&self, body: &Json, id: Option<&str>, version: Option<&str>) -> Result<Option<String>, Fail> {
         let blank = match body.get("words") { None => true, Some(Json::Str(words)) => js::trim(&words.lossy()).is_empty(), _ => false };
         let typed = if blank { String::new() } else { line(body.get("words"), "words", 500)? };
         let (gate, sha) = (body.get("gate").and_then(Json::text).unwrap_or_default(), body.get("sha").and_then(Json::text).unwrap_or_default());
         if !matches!(gate.as_str(), "intent" | "plan") || sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) { return Fail::at(400, "invalid approval"); }
         let words = if typed.is_empty() { format!("approved as shown in the to-do web page (version {})", sha[..12].to_ascii_lowercase()) } else { typed };
         let kit = &self.options.kit;
-        core::update(&self.list, id, version, &mut |model, at| {
+        let prototype = core::update(&self.list, id, version, &mut |model, at| {
             let item = &mut model.items[at];
             core::project_path(&item.project)?;
             let shown = gate_of(item, false);
@@ -862,14 +873,14 @@ impl Server {
             run::exec_file("bash", &[&sync::script(kit), "approve", &gate, &slug, "--human", &words, "--sha", &sha], Some(&js::dirname(&store)))
                 .or_else(|failed| Fail::at(409, failed.text()))?;
             item.events.push(core::Event { at: js::stamp(), who: "human".into(), what: format!("approved {gate} — \"{words}\"") });
-            Ok(())
+            Ok(core::is_prototype_slug(&slug).then(|| item.id.clone()))
         })?;
         // The approval is recorded; a status refresh that fails now is tried again by the watcher.
         if let Err(error) = sync::sync(&self.list, kit, "") {
             eprintln!("to-do sync: {}", error.message);
             *locked(&self.resync) = Some(Resync { at: Instant::now() + RETRY_FIRST, wait: RETRY_FIRST, left: RESYNC_TRIES });
         }
-        Ok(())
+        Ok(prototype)
     }
 }
 

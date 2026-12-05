@@ -323,9 +323,13 @@ export async function runTui({ file, kit, web, lang = defaultLanguage }) {
       case 'edit':
         result = await change(item => { item.title = effect.text; humanEvent(item, 'edited'); });
         remember('edit'); message(t('tui.edited')); break;
-      case 'reply':
-        await change(item => { item.waiting = ''; item.suggest = ''; humanEvent(item, `reply — ${effect.text}`); });
-        message(t('tui.replied')); break;
+      case 'reply': {
+        const item = await change(item => { item.waiting = ''; item.suggest = ''; humanEvent(item, `reply — ${effect.text}`); });
+        const launch = core.isPrototypeItem(item) ? await import('./prototype-worker.mjs').then(worker =>
+          worker.launchPrototype(file, item.id, { kit, resume: true, projectReply: effect.text })) : '';
+        message(launch.startsWith('failed: ') ? fixMessage(t, launch) : t('tui.replied'));
+        break;
+      }
       case 'fix': {
         const { launch } = await core.requestFix(file, effect.id, effect.item.version, { kit });
         message(fixMessage(t, launch)); break;

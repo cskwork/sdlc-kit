@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Prototype preview</title>
+<script>
+  addEventListener('message', function showPrototype(event) {
+    // The response sandbox gives this frame an opaque origin. Trust only the board that framed it.
+    if (parent === window || event.source !== parent || event.origin !== new URL(location.href).origin ||
+        event.data?.type !== 'sdlc-prototype-preview' || typeof event.data.html !== 'string' ||
+        event.data.html.length > 512 * 1024) return;
+    removeEventListener('message', showPrototype);
+    document.open();
+    document.write(event.data.html);
+    document.close();
+  });
+</script>
+</html>

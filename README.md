@@ -350,7 +350,24 @@ As of **v3.16.0**, `/` opens the **Quiet Monolith unified workspace** in **Engli
 - **Decisions** opens first: triages approvals, choices, prototype gates, and blocks with AI recommendations, line-by-line document annotations (Plannotator), evidence screenshots, clickable ticket popup links (`KEY ↗`), read-only AI Ask streaming, and **Open Terminal** / **Copy command** actions (also available inside the Task Detail drawer, plus the `X` shortcut and a read-only copy chip for backticked commands inside waiting notes).
 - **Tasks** defaults to a **color-coded Kanban board** (with a one-click **List** switcher and **By status / By stage** `Intent · Plan · Build · Evidence · Deliver` grouping). Live working agents (`todo-working.json` heartbeats, active subtasks, or `#goals` stage records) pin to the top of columns with emerald cards, pulsing status badges, elapsed time, 5-segment stage rails, and an interactive stage filter bar.
 - **Advisors & Staged Goals (`#goals`)**: connects channels and 1:1 advisor DMs directly to your installed, signed-in `claude` and `codex` CLIs via `/api/advisor-chat` (streaming NDJSON, read-only project sandbox, per-advisor Claude `--resume` sessions, Codex rolling context summary compaction, and persistent per-thread history under `todo-advisor-chat/`). `#roundtable` seats all 11 advisors and automatically convenes 2–3 topic-relevant specialists when no `@mention` is used (`@rnd` and `@proto` default to `Claude Opus 5.5 medium`). `#goals` (`todo/autopilot.mjs`) is a staged goal tracker in `workspace.json` that steps through planned milestones (strategy/research → prototype), pauses strictly at the human `prototype_gate` (surfaced in the `/` Decisions inbox when stepped in the UI; running `node todo/autopilot.mjs tick` also syncs a `wait` gate—and post-approval completion—to `todo.md`), and tracks post-approval handoffs to completion (it tracks workflow state and gates; it does not run models, builds, or releases itself).
+- **Prototypes** lets you try a proposed change in an interactive HTML draft before requesting implementation. [Review a prototype](#review-a-prototype-before-implementation)
 - **Automation & Skills**: displays live runner status, runs, alerts, and operational/ratchet health metrics from `todo-feed.json` (`health`), alongside workspace-stored schedule entries (`workspace.json`, where clicking run records a request timestamp), display-only local subscription quotas, Hermes profile discovery, and per-advisor common/role skill toggles.
+
+### Review a prototype before implementation
+
+The **Prototypes** menu is available in v3.18.0. This example shows a proposal to add favorites to consultation notes.
+
+| AS-IS · Before | TO-BE · After |
+| :---: | :---: |
+| ![Consultation notes before the favorites controls were added](docs/assets/workspace-prototype-before-en.webp) | ![Consultation notes with favorites controls in the proposed version](docs/assets/workspace-prototype-after-en.webp) |
+
+1. Sign in to the local **Codex CLI** with access to **GPT-6.2 Sol**. Open **Prototypes** in the workspace and choose a source. Write a request in **Direct input**, select a section of a Jira-linked task or paste one under **Jira excerpt**, or choose a message or section under **Advisor record**. You can also import a local `.txt`, `.md`, `.markdown`, or `.json` record and select an excerpt.
+2. Optionally enter the local **Project folder**, then select **Generate HTML draft**. The draft is stored locally and can be reopened from **Saved drafts**. If you change the source, generate a new draft before recording your review.
+3. Try **AS-IS** and **TO-BE** using the switch inside the draft. Use **Full screen** for a larger preview or **Download HTML** to open the same interactive draft as a standalone file.
+4. Select **Mark as reviewed**, then **Request implementation**. The workspace opens one task linked to that draft on the board. If you left the project folder blank, reply on the task with its local path. Sol follows the project's usual SDLC process, including the configured approval gates.
+5. If the handoff stops, use **Retry Sol handoff** or **Start or resume Sol** on the saved draft or linked task when available. The handoff uses the same task.
+
+### Classic board
 
 The classic board at `/legacy` opens on the **board**, where you answer and approve without leaving it.
 Columns follow the sdlc phase: General (items with no sdlc work, shown only when there are some), Intent, Plan, Build, Evidence, Deliver, then Done for the last 7 days, collapsed; older-format (`legacy`) items sit in a collapsed box below.
