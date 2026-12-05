@@ -11,6 +11,8 @@ import { defaultLanguage, isLanguage, languages, translator } from './i18n.mjs';
 import { evidenceLinks, glanceOf, shellWord, statusOf, visibleText } from './status.mjs';
 import { TEXT_MAX } from './ask.mjs';
 import { discoverHermesProfiles, discoverQuotas, isWorkspaceState, readWorkspaceState, workspacePath, writeWorkspaceState } from './workspace-store.mjs';
+import { prototypeRequest } from './prototype-bridge.mjs';
+import { launchPrototype } from './prototype-worker.mjs';
 
 const execute = promisify(execFile);
 const defaultKit = fileURLToPath(new URL('../', import.meta.url));
@@ -22,6 +24,8 @@ const runningKitVersion = readKitVersion(defaultKit);
 const here = fileURLToPath(new URL('./', import.meta.url));
 const bodyLimit = 64 * 1024;
 const js = 'text/javascript; charset=utf-8';
+const boardPolicy = "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+const previewPolicy = "default-src 'none'; frame-ancestors 'self'; sandbox allow-scripts; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; base-uri 'none'; form-action 'none'";
 // Allow-list of served files; the page shares the language and status modules with the TUI.
 const assets = new Map([
   ['/', ['workspace/index.html', 'text/html; charset=utf-8']],
@@ -34,6 +38,9 @@ const assets = new Map([
   ['/workspace/i18n.js', ['workspace/i18n.js', js]],
   ['/workspace/defaults.js', ['workspace/defaults.js', js]],
   ['/workspace/plannotator.js', ['workspace/plannotator.js', js]],
+  ['/workspace/prototypes.js', ['workspace/prototypes.js', js]],
+  ['/workspace/prototypes.css', ['workspace/prototypes.css', 'text/css; charset=utf-8']],
+  ['/workspace/prototype-preview.html', ['workspace/prototype-preview.html', 'text/html; charset=utf-8']],
   ['/workspace/markdown.js', ['page/markdown.js', js]],
   ['/app.js', ['page/app.js', js]],
   ['/app.css', ['page/app.css', 'text/css; charset=utf-8']],
@@ -509,7 +516,7 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
     // ("cannot reach the to-do list"). Answer each request on its own connection; /events stays open.
     res.shouldKeepAlive = false;
     if (pendingFinish.size) await flushFinishes();
-    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    res.setHeader('Content-Security-Policy', boardPolicy);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Cache-Control', 'no-store');
@@ -525,12 +532,13 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
       if ((url.pathname === '/api' || url.pathname.startsWith('/api/')) && !authorized(req.headers['x-todo-token'])) fail(403, 'Forbidden');
       if (url.pathname === '/events' && !authorized(url.searchParams.get('t'))) fail(403, 'Forbidden');
       if (req.method !== 'GET' && (!origins.includes(req.headers.origin) ||
-          (url.pathname === '/api/workspace' && req.headers.origin !== `http://${req.headers.host}`) ||
+        (['/api/workspace', '/api/prototypes'].includes(url.pathname) && req.headers.origin !== `http://${req.headers.host}`) ||
           typeof req.headers['content-type'] !== 'string' || req.headers['content-type'].split(';')[0].trim().toLowerCase() !== 'application/json')) fail(403, 'Forbidden');
       if (req.method === 'GET') {
         if (assets.has(url.pathname)) {
           const [name, type] = assets.get(url.pathname);
           const content = fs.readFileSync(path.join(here, name));
+          if (url.pathname === '/workspace/prototype-preview.html') res.setHeader('Content-Security-Policy', previewPolicy);
           res.writeHead(200, { 'Content-Type': type });
           res.end(content);
         } else if (url.pathname === '/proof') {
@@ -585,6 +593,10 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
         json(200, { ok: true, state });
         return;
       }
+      if (url.pathname === '/api/prototypes') {
+        json(200, await prototypeRequest(file, body, { kit, searchPath: askEnv.PATH }));
+        return;
+      }
       let launch;
       if (url.pathname === '/api/ask') {
         if (body.op === 'clear') json(200, await askOnce('clear', body.id));
@@ -622,8 +634,13 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
               model.items.splice(firstDone < 0 ? model.items.length : firstDone, 0, current);
             }, version); break;
           case 'delete': await core.remove(file, id, version); break;
-          case 'reply': await core.reply(file, id, text(body.text, 'reply'), version); break;
-          case 'fix': ({ launch } = await core.requestFix(file, id, version, { kit })); break;
+          case 'reply': {
+            const reply = text(body.text, 'reply');
+            const item = await core.reply(file, id, reply, version);
+            if (core.isPrototypeItem(item)) launch = await launchPrototype(file, item.id, { kit, searchPath: askEnv.PATH, resume: true, projectReply: reply });
+            break;
+          }
+          case 'fix': ({ launch } = await core.requestFix(file, id, version, { kit, searchPath: askEnv.PATH })); break;
           default: fail(400, 'invalid operation');
         }
       } else if (url.pathname === '/api/approve') {
@@ -632,7 +649,7 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
         const typed = blank ? '' : text(body.words, 'words', 500);
         if (!['intent', 'plan'].includes(body.gate) || typeof body.sha !== 'string' || !/^[a-f0-9]{64}$/i.test(body.sha)) fail(400, 'invalid approval');
         const words = typed || `approved as shown in the to-do web page (version ${body.sha.slice(0, 12).toLowerCase()})`;
-        await core.update(file, body.id, async item => {
+        const item = await core.update(file, body.id, async item => {
           if (approvalGate(item) !== body.gate) fail(409, 'approval gate changed');
           try {
             const store = await projectStore(item, kit, statusRunner);
@@ -641,6 +658,7 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
           item.events.push({ at: core.stamp(), who: 'human', what: `approved ${body.gate} — "${words}"` });
         }, body.version ?? null);
         await core.sync(file, { kit });
+        if (core.isPrototypeItem(item)) launch = await launchPrototype(file, item.id, { kit, searchPath: askEnv.PATH, resume: true });
       } else { json(404, { error: 'not found' }); return; }
       json(200, launch ? { ...payload(), launch } : payload());
     } catch (error) {

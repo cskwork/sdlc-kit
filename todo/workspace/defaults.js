@@ -2,10 +2,10 @@
 // plus the pure helpers that turn a goal into role subtasks and answer a chat from the live to-do state.
 // Nothing here talks to the server; app.js merges these with the saved state and persists the result.
 
-export const MENU_IDS = ['inbox', 'board', 'advisors', 'automation', 'skills'];
+export const MENU_IDS = ['inbox', 'board', 'advisors', 'prototypes', 'automation', 'skills'];
 export const PINNED_MENUS = ['inbox', 'board'];
 export const MENU_LABEL = { inbox: '결정', board: '할 일', advisors: '조언자', automation: '자동화', skills: '스킬' };
-export const MENU_ICON = { inbox: 'inbox', board: 'board', advisors: 'advisors', automation: 'automation', skills: 'skills' };
+export const MENU_ICON = { inbox: 'inbox', board: 'board', advisors: 'advisors', prototypes: 'window', automation: 'automation', skills: 'skills' };
 
 export const MODELS = ['Claude Opus 5.5', 'GPT-6.2 Sol', 'GPT-6.2 Astra', 'Gemini 4 Neon'];
 export const MODEL_SHORT = { 'Claude Opus 5.5': 'Opus 5.5', 'GPT-6.2 Sol': 'Sol 6.2', 'GPT-6.2 Astra': 'Astra 6.2', 'Gemini 4 Neon': 'Neon 4' };

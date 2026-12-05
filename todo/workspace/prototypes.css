@@ -1,0 +1,254 @@
+#panel-prototypes {
+  inline-size: 100%;
+  max-inline-size: none;
+  margin-inline: 0;
+}
+
+.proto-grid {
+  display: grid;
+  grid-template-columns: minmax(17rem, 21rem) minmax(0, 1fr);
+  gap: clamp(1rem, 2.2vw, 2rem);
+  align-items: start;
+}
+
+.proto-source, .proto-review {
+  min-inline-size: 0;
+  padding: clamp(1rem, 1.7vw, 1.5rem);
+  border-radius: var(--r);
+  background: var(--raised);
+}
+
+.proto-source {
+  background: var(--plate);
+}
+
+.proto-source h2, .proto-review h2 {
+  margin: 0;
+  font-size: 1.25rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.proto-meta, .proto-empty {
+  color: var(--ink-2);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.proto-meta {
+  font-size: .9375rem;
+}
+
+.proto-source h2 + .proto-meta {
+  margin-block-start: .25rem;
+}
+
+.proto-source-tabs {
+  margin-block: 1rem;
+  background: var(--bg);
+}
+
+.proto-source-tabs .seg-btn {
+  padding-inline: .625rem;
+}
+
+.proto-fields {
+  display: grid;
+  gap: .75rem;
+}
+
+.proto-fields textarea {
+  resize: vertical;
+}
+
+.proto-fields select, .proto-library select {
+  min-inline-size: 0;
+  text-overflow: ellipsis;
+}
+
+.proto-quote {
+  max-block-size: 12rem;
+  margin: .125rem 0 0;
+  padding: .75rem 1rem;
+  border-inline-start: 2px solid var(--control);
+  background: var(--bg);
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.proto-generate {
+  inline-size: 100%;
+  min-block-size: 3rem;
+  margin-block-start: 1rem;
+}
+
+#panel-prototypes button:disabled {
+  cursor: default;
+  opacity: .55;
+}
+
+.proto-details {
+  margin-block-start: .75rem;
+}
+
+.proto-details summary {
+  min-block-size: 2.75rem;
+  align-content: center;
+  cursor: pointer;
+  color: var(--ink-2);
+}
+
+.proto-review-head, .proto-review-line, .proto-frame-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .5rem 1rem;
+  align-items: center;
+}
+
+.proto-review-head > div:first-child {
+  min-inline-size: 0;
+}
+
+.proto-draft-title {
+  margin-block-start: .125rem;
+}
+
+.proto-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .375rem;
+}
+
+.proto-actions button, .proto-problem button, .proto-source .btn {
+  min-block-size: 2.75rem;
+}
+
+.proto-library {
+  display: flex;
+  gap: .5rem;
+  align-items: end;
+  margin-block: 1rem;
+}
+
+.proto-library .field {
+  flex: 1;
+  min-inline-size: 0;
+  max-inline-size: 27rem;
+}
+
+.proto-library .icon-btn {
+  min-inline-size: 2.75rem;
+  min-block-size: 3rem;
+}
+
+.proto-viewport {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  block-size: clamp(22rem, 55svh, 36rem);
+  border: 1px solid var(--hair);
+  border-radius: var(--r);
+  background: var(--plate);
+  overflow: hidden;
+}
+
+.proto-frame-toolbar {
+  min-block-size: 2.75rem;
+  padding: .25rem .75rem;
+  border-block-end: 1px solid var(--hair);
+  color: var(--ink-2);
+  background: var(--plate);
+}
+
+.proto-file-name {
+  display: inline-flex;
+  gap: .375rem;
+  align-items: center;
+  min-inline-size: 0;
+  font: .875rem/1.5 var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.proto-screen {
+  flex: 1;
+  min-block-size: 0;
+  display: grid;
+  place-items: center;
+}
+
+.proto-screen iframe {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  border: 0;
+  color-scheme: light;
+}
+
+.proto-empty {
+  max-inline-size: 34ch;
+  padding: 1rem;
+  text-align: center;
+}
+
+.proto-viewport:fullscreen, .proto-viewport.proto-expanded {
+  inline-size: 100%;
+  block-size: 100dvh;
+  border: 0;
+  border-radius: 0;
+}
+
+.proto-viewport.proto-expanded {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+}
+
+.proto-review-foot {
+  margin-block-start: 1rem;
+}
+
+.proto-review-foot .proto-meta {
+  margin-block-start: .375rem;
+}
+
+.proto-state {
+  margin: 0;
+  font-size: .9375rem;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.proto-state[data-ready="true"] {
+  color: var(--live);
+}
+
+.proto-error {
+  margin-block: .625rem;
+  overflow-wrap: anywhere;
+}
+
+.proto-flow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem 1.5rem;
+  margin: 1rem 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink-2);
+  font-size: .9375rem;
+}
+
+.proto-flow [aria-current="step"] {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+@media (max-width: 59em) {
+  .proto-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

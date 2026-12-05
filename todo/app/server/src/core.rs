@@ -37,6 +37,15 @@ impl Fail {
 pub struct Event { pub at: String, pub who: String, pub what: String }
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Sdlc { pub slug: String, pub phase: String, pub state: String, pub action: String }
+pub fn is_prototype_slug(slug: &str) -> bool {
+    let Some(id) = slug.strip_prefix("prototype-") else { return false; };
+    id.len() == 36 && id.bytes().enumerate().all(|(at, byte)| match at {
+        8 | 13 | 18 | 23 => byte == b'-',
+        14 => byte == b'4',
+        19 => b"89ab".contains(&byte),
+        _ => byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte),
+    })
+}
 #[derive(Clone, PartialEq, Debug)]
 pub struct Exec { pub argv: Vec<Text>, pub cwd: Text, pub why: Text }
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -803,22 +812,22 @@ pub fn undone(list: &List, id: Option<&str>, version: Option<&str>) -> Result<()
         Ok(())
     })
 }
-pub fn reply(list: &List, id: Option<&str>, version: Option<&str>, words: &str) -> Result<(), Fail> {
+pub fn reply(list: &List, id: Option<&str>, version: Option<&str>, words: &str) -> Result<Option<String>, Fail> {
     update(list, id, version, &mut |model, at| {
         let item = &mut model.items[at];
         for text in [&mut item.waiting, &mut item.others, &mut item.suggest, &mut item.run] { text.clear(); }
         item.exec = None;
         event(item, "human", &format!("reply — {}", line(words)?));
-        Ok(())
+        Ok(item.sdlc.as_ref().filter(|sdlc| is_prototype_slug(&sdlc.slug)).map(|_| item.id.clone()))
     })
 }
 /// The item a fix was requested for: its id and project.
-pub fn request_fix(list: &List, id: Option<&str>, version: Option<&str>) -> Result<(String, String), Fail> {
+pub fn request_fix(list: &List, id: Option<&str>, version: Option<&str>) -> Result<(String, String, bool), Fail> {
     update(list, id, version, &mut |model, at| {
         let item = &mut model.items[at];
         if item.done || item.status != Status::Blocked || item.relative { return Fail::at(409, "only a blocked sdlc item can be fixed by an agent"); }
         event(item, "human", FIX_REQUEST);
-        Ok((item.id.clone(), item.project.clone()))
+        Ok((item.id.clone(), item.project.clone(), item.sdlc.as_ref().is_some_and(|sdlc| is_prototype_slug(&sdlc.slug))))
     })
 }
 

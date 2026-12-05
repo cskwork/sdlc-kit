@@ -171,9 +171,20 @@ async function main() {
     }
     case 'next': case 'take': {
       arity(command === 'take' ? 1 : 0);
-      const result = command === 'take' ? await core.take(file, args[0], { kit }) : await core.next(file, { kit });
-      if (flags.json) console.log(JSON.stringify(result.item ? summary(result.item, undefined, await execPaths([result.item])) : null));
-      else if (result.item) console.log(`${result.item.id} [${result.item.status}] ${result.item.title}${result.item.sdlc?.action ? ` — ${result.item.sdlc.action}` : result.item.waiting ? ` — ${result.item.waiting}` : ''}`);
+      const prototypeWorker = process.env.SDLC_TODO_PROTOTYPE_WORKER || '';
+      const options = { kit, prototypeWorker };
+      const result = command === 'take' ? await core.take(file, args[0], options)
+        : prototypeWorker ? await core.take(file, prototypeWorker, options) : await core.next(file, options);
+      const launch = result.code === 16 ? await import('./prototype-worker.mjs').then(worker => worker.launchPrototype(file, result.item.id, { kit })) : '';
+      if (flags.json) {
+        const shown = result.item ? summary(result.item, undefined, await execPaths([result.item])) : null;
+        if (launch) shown.launch = launch;
+        console.log(JSON.stringify(shown));
+      } else if (result.item) {
+        const { item } = result;
+        const action = launch ? `Sol prototype worker: ${launch}` : item.sdlc?.action || item.waiting;
+        console.log(`${item.id} [${item.status}] ${item.title}${action ? ` — ${action}` : ''}`);
+      }
       process.exitCode = result.code;
       return;
     }
