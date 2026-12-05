@@ -1006,6 +1006,32 @@ test('watch observes an external file edit within one second and can be stopped'
   stop();
 });
 
+test('watch keeps its initial snapshot while Node cannot start async file polling', { skip: process.platform === 'win32' }, async t => {
+  const { root, file } = scratch(t);
+  const gate = join(root, 'gate');
+  execFileSync('mkfifo', [gate]);
+  writeFileSync(file, 'Original');
+  const source = `
+    import fs from 'node:fs';
+    import { watch } from ${JSON.stringify(new URL('../todo/core.mjs', import.meta.url).href)};
+    const [file, gate] = process.argv.slice(1);
+    // This blocks the only libuv worker until the write opens the other end.
+    const blocked = fs.promises.open(gate, 'r');
+    const changed = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { stop(); reject(new Error('missed the first edit')); }, 1000);
+      const stop = watch(file, () => { stop(); clearTimeout(timer); resolve(fs.readFileSync(file, 'utf8')); });
+    });
+    fs.writeFileSync(file, 'Edit made before the async watcher baseline');
+    fs.closeSync(fs.openSync(gate, 'w'));
+    await (await blocked).close();
+    console.log(await changed);
+  `;
+  const { stdout } = await runFile(process.execPath, ['--input-type=module', '-e', source, file, gate], {
+    env: { ...process.env, UV_THREADPOOL_SIZE: '1' }, timeout: 5000
+  });
+  assert.equal(stdout.trim(), 'Edit made before the async watcher baseline');
+});
+
 test('CLI malformed commands exit 2 and missing ids exit 1 without altering the file', async t => {
   const { file } = scratch(t);
   await core.add(file, 'Keep me');

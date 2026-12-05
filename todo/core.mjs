@@ -772,9 +772,21 @@ export const take = (file, id, { kit = defaultKit, prototypeWorker = '' } = {}) 
   return handOut(item, prototypeWorker);
 });
 export function watch(file, onChange) {
-  const listener = (current, previous) => { if (current.mtimeMs !== previous.mtimeMs || current.ctimeMs !== previous.ctimeMs || current.ino !== previous.ino || current.size !== previous.size) onChange(); };
-  fs.watchFile(file, { interval: 250 }, listener);
-  return () => fs.unwatchFile(file, listener);
+  const target = path.resolve(file instanceof URL ? fileURLToPath(file) : file);
+  let previous, stopped = false, timer;
+  // watchFile takes its first snapshot asynchronously and can miss an edit right after registration.
+  try { previous = fs.statSync(target); } catch { /* a missing or inaccessible file has no snapshot */ }
+  const poll = () => fs.stat(target, (error, stat) => {
+    if (stopped) return;
+    timer = setTimeout(poll, 250);
+    const current = error ? undefined : stat;
+    const changed = current?.mtimeMs !== previous?.mtimeMs || current?.ctimeMs !== previous?.ctimeMs ||
+      current?.ino !== previous?.ino || current?.size !== previous?.size;
+    previous = current;
+    if (changed) onChange();
+  });
+  timer = setTimeout(poll, 250);
+  return () => { stopped = true; clearTimeout(timer); };
 }
 
 // Which items an agent works on right now: todo-working.json beside todo.md, { id: { what, since, beat } } in ISO
