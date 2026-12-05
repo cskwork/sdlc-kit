@@ -409,9 +409,11 @@
         <button type="button" class="ws-tab" role="tab" id="ws-tab-decisions" data-ws-tab="decisions" aria-selected="true" aria-controls="ws-panel" tabindex="0" data-i18n="ws-t-decisions">Decisions</button>
         <button type="button" class="ws-tab" role="tab" id="ws-tab-kanban" data-ws-tab="kanban" aria-selected="false" aria-controls="ws-panel" tabindex="-1" data-i18n="ws-t-kanban">Task board</button>
         <button type="button" class="ws-tab" role="tab" id="ws-tab-advisors" data-ws-tab="advisors" aria-selected="false" aria-controls="ws-panel" tabindex="-1" data-i18n="ws-t-advisors">Advisors</button>
+        <button type="button" class="ws-tab" role="tab" id="ws-tab-prototype-before" data-ws-tab="prototype-before" aria-selected="false" aria-controls="ws-panel" tabindex="-1" data-i18n="ws-t-prototype-before">Prototype before</button>
+        <button type="button" class="ws-tab" role="tab" id="ws-tab-prototype-after" data-ws-tab="prototype-after" aria-selected="false" aria-controls="ws-panel" tabindex="-1" data-i18n="ws-t-prototype-after">Prototype after</button>
       </div>
 
-      <figure class="app-frame" id="ws-panel" role="tabpanel" aria-labelledby="ws-tab-decisions">
+      <figure class="app-frame" id="ws-panel" role="tabpanel" aria-labelledby="ws-tab-decisions" tabindex="0">
         <div class="app-bar" aria-hidden="true"><i></i><i></i><i></i><span class="app-title" id="ws-bar-title">sdlc-kit · Decisions</span></div>
         <div class="app-stage">
           <img id="ws-shot" src="./assets/workspace-decisions-en.webp" width="1600" height="1000" alt="sdlc-kit Decisions view showing an awaiting decision, AI recommendation, terminal command action, and one-click choice buttons." decoding="async">
@@ -419,6 +421,7 @@
         <figcaption class="app-cap" id="ws-caption">Waiting approvals, choices, and AI recommendations appear first. When a step requires running a command yourself, one button opens Terminal with it typed in or copies it cleanly.</figcaption>
       </figure>
 
+      <p class="note" data-i18n="ws-prototype-guide">Review a feature in interactive HTML, open the preview full screen, or download the draft. Once you mark it as reviewed, requesting implementation opens one linked board task and follows the project’s approval gates. <a href="https://github.com/cskwork/sdlc-kit/blob/main/README.md#review-a-prototype-before-implementation">Prototype walkthrough</a></p>
       <ul class="ws-grid">
         <li>
           <h3 data-i18n="ws-c1-t">Tray app or browser</h3>
@@ -430,7 +433,7 @@
         </li>
         <li>
           <h3 data-i18n="ws-c3-t">Local files, your own AI tools</h3>
-          <p data-i18n="ws-c3-p">Everything stays on your computer in plain files with no cloud account. Advisor chats use the AI tools you already signed into, read-only.</p>
+          <p data-i18n="ws-c3-p">Board records and drafts are stored in local files. Advisor chats use your signed-in tools in read-only mode. Prototypes use a signed-in Codex CLI with access to GPT-6.2 Sol.</p>
         </li>
       </ul>
     </div>
@@ -465,7 +468,7 @@
         </div>
         <div>
           <dt><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M9 12h12"/></svg><span data-i18n="g6-t">One calm workspace for decisions, tasks, and advisors</span></dt>
-          <dd data-i18n="g6-d">An optional local workspace and desktop app bring waiting decisions, a live task board, and specialist advisor chats into one window, in English or Korean. Decisions appear first with a recommendation and terminal action; tasks color-code active helpers in Kanban or list view; advisor roundtables bring in topic-relevant specialists read-only when you ask; and staged goals pause at a prototype checkpoint until you approve.</dd>
+          <dd data-i18n="g6-d">The optional workspace and desktop app bring waiting decisions, a live task board, specialist advisor chats, and interactive prototypes into one window in English or Korean. Decisions show recommendations and terminal actions. Tasks show active helpers in Kanban or list view. Advisor roundtables call relevant specialists in read-only mode, and staged goals pause at a prototype approval checkpoint.</dd>
         </div>
       </dl>
     </div>
@@ -479,7 +482,7 @@
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></svg>
           <span data-i18n="lim-h">What it cannot do</span>
         </h2>
-        <p data-i18n="lim-p">The core kit records and counts without running an AI itself (only the optional workspace's Ask and advisor chat invoke your own installed AI tool when you send a message), so the work is only as careful as the AI tool you use. It saves the words of each approval but cannot prove who said them. A scenario with nowhere to run cannot pass, so some work stops and waits for you. The records stay on the computer where the work runs and are not saved with the project, so back them up.</p>
+        <p data-i18n="lim-p">The core kit records and counts. The optional workspace uses your installed AI tools for Ask, advisor chats, and prototype generation and handoff, so the work is only as careful as the AI tool you use. The kit saves the words of each approval but cannot prove who said them. A scenario with nowhere to run cannot pass, so some work stops and waits for you. The records stay on the computer where the work runs and are not saved with the project, so back them up.</p>
       </div>
     </div>
   </section>

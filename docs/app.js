@@ -68,12 +68,15 @@
     "ws-t-decisions": "결정",
     "ws-t-kanban": "할 일 보드",
     "ws-t-advisors": "조언자",
+    "ws-t-prototype-before": "프로토타입 변경 전",
+    "ws-t-prototype-after": "프로토타입 변경 후",
+    "ws-prototype-guide": ["HTML 초안을 직접 조작하고, 전체 화면으로 보거나 파일로 다운로드할 수 있습니다. 검토 완료 후 구현을 요청하면 연결된 할 일 한 건을 보드에서 열고 프로젝트의 승인 절차를 따릅니다. ", ["a", { href: "https://github.com/cskwork/sdlc-kit/blob/main/README.ko.md#구현-전에-프로토타입-검토하기" }, "프로토타입 사용 방법"]],
     "ws-c1-t": "트레이 앱 또는 브라우저",
     "ws-c1-p": "메뉴 막대에 조용히 상주하며 기다리는 건수를 알려 주고, 누르면 전체 화면이 열립니다. 설정에서 영어·한국어와 밝은·어두운 테마를 바로 바꿉니다.",
     "ws-c2-t": "진행 상황을 한눈에",
     "ws-c2-p": "지금 일하는 AI 작업은 초록색 카드와 경과 시간, 5단계 진행 막대로 맨 위에 고정되어 누구 차례인지 바로 알 수 있습니다.",
     "ws-c3-t": "로컬 파일과 내 AI 도구",
-    "ws-c3-p": "별도 클라우드 계정 없이 모든 기록이 내 컴퓨터의 일반 파일에 남습니다. 조언자 대화는 이미 로그인한 내 AI 도구를 읽기 전용으로 호출합니다.",
+    "ws-c3-p": "보드 기록과 초안은 로컬 파일로 저장합니다. 조언자 대화는 로그인한 AI 도구를 읽기 전용으로 호출합니다. 프로토타입 기능은 GPT-6.2 Sol을 사용할 수 있는 계정으로 Codex CLI에 로그인해야 쓸 수 있습니다.",
     "why-h": "달라지는 점",
     "why-lede": "AI는 모든 단계에서 같은 규칙을 따릅니다. 그래서 다음이 달라집니다.",
     "g1-t": "중요한 것은 사람이 확인합니다",
@@ -87,9 +90,9 @@
     "g5-t": "검증한 것만 납품합니다",
     "g5-d": "납품한 결과가 검사한 버전과 다르면 작업을 닫을 수 없습니다. 위험한 작업은 어떤 설정에서든 사람의 허락이 먼저 필요합니다. 데이터 삭제, 저장된 데이터의 구조 변경, 다른 시스템이 기대는 약속의 변경, 보안, 인프라, 이 컴퓨터 밖으로 작업을 내보내는 일이 여기에 해당합니다. 작업 중에 읽은 글은 참고 자료로만 다루고, 지시는 사람에게서만 받습니다.",
     "g6-t": "결정·할 일·조언자를 한 화면에",
-    "g6-d": "선택 기능인 로컬 워크스페이스와 데스크톱 앱이 기다리는 결정, 실시간 작업 보드, 조언자 대화를 한 창에 모으며 영어와 한국어를 모두 지원합니다. 결정 화면은 AI 권장안과 터미널 명령 버튼을 맨 앞에 두고, 할 일 보드는 실행 중인 AI를 칸반·목록에서 단계별 색상으로 보여 주며, 라운드테이블은 물을 때만 주제에 맞는 조언자를 읽기 전용으로 부르고, 단계별 목표는 프로토타입 승인 지점에서 멈춰 확인을 기다립니다.",
+    "g6-d": "선택 기능인 워크스페이스와 데스크톱 앱은 결정, 실시간 작업 보드, 조언자 대화, 조작할 수 있는 프로토타입을 한 창에 모읍니다. 화면 언어는 한국어와 영어를 지원합니다. 결정 화면은 AI 권장안과 터미널 명령 버튼을 먼저 보여 주고, 할 일 보드는 칸반이나 목록에서 실행 중인 AI를 보여 줍니다. 라운드테이블은 질문에 맞는 조언자를 읽기 전용으로 호출하며, 단계별 목표는 프로토타입 승인 지점에서 확인을 기다립니다.",
     "lim-h": "할 수 없는 일",
-    "lim-p": "핵심 키트는 기록하고 셀 뿐 AI를 직접 돌리지 않으며(선택 기능인 워크스페이스의 질문·조언자 대화만 메시지를 보낼 때 설치된 내 AI 도구를 호출합니다), 작업의 꼼꼼함은 쓰는 AI 도구에 달려 있습니다. 승인할 때의 말은 저장하지만 누가 말했는지는 증명하지 못합니다. 실행할 곳이 없는 시나리오는 통과할 수 없으므로, 어떤 작업은 멈춰서 사람을 기다립니다. 기록은 작업하는 컴퓨터에만 남고 프로젝트와 함께 저장되지 않으니 따로 백업해 두세요.",
+    "lim-p": "핵심 키트는 작업의 승인과 검증 결과를 기록합니다. 선택 기능인 워크스페이스는 질문, 조언자 대화, 프로토타입 초안 생성과 구현 인계에 설치된 AI 도구를 사용합니다. 작업의 품질은 어떤 AI 도구를 쓰는지에 따라 달라집니다. 키트는 승인 문구를 저장하지만 승인한 사람의 신원을 증명하지는 못합니다. 실행할 환경이 없는 시나리오는 통과할 수 없어 작업이 멈출 수 있습니다. 기록은 작업한 컴퓨터에 저장되므로 따로 백업해 두세요.",
     "inst-h": "설치하는 분께",
     "inst-lede": ["여기부터는 명령어를 씁니다. 세 단계면 프로젝트에 설치되며, 자세한 내용은 ", ["a", { href: "https://github.com/cskwork/sdlc-kit/blob/main/README.ko.md#빠른-시작" }, "GitHub의 README"], "에 있습니다. 그다음에는 평소 말로 변경을 요청하면 됩니다."],
     "st1-n": ["컴퓨터마다 한 번. 두 번째 줄은 Claude Code 기준이며, 쓰는 도구의 스킬 폴더에 연결하세요. 스킬 폴더가 없으면 ", code("AGENTS.md"), ", ", code("CLAUDE.md"), ", ", code("GEMINI.md"), " 중 해당 파일에 ", code("For SDLC work, read ~/sdlc-kit/SKILL.md and follow it."), "을 넣으세요."],
@@ -152,6 +155,34 @@
         src: "./assets/workspace-advisors-ko.webp",
         alt: "출시 질문에 기획, 개발·인프라, QA 조언자가 로그인된 Claude와 Codex로 차례로 답하는 sdlc-kit 라운드테이블 화면.",
         cap: "라운드테이블에 물으면 주제에 맞는 분야별 조언자 2~3명이 로그인된 내 AI 도구로 읽기 전용 답변을 남깁니다. 대화 기록은 저장되고 조언자별 세션이 따로 이어집니다."
+      }
+    },
+    "prototype-before": {
+      en: {
+        title: "sdlc-kit · Prototype · AS-IS",
+        src: "./assets/workspace-prototype-before-en.webp",
+        alt: "AS-IS consultation notes preview showing two notes, including Appointment reschedule, with no star buttons.",
+        cap: "The current consultation notes view shows two notes. Select Prototype after to see the proposed favorites controls."
+      },
+      ko: {
+        title: "sdlc-kit · 프로토타입 · 변경 전",
+        src: "./assets/workspace-prototype-before-ko.webp",
+        alt: "월별 청구서의 변경 전 미리보기. 납부 완료와 미납 항목을 포함해 전체 2건이 표시됩니다.",
+        cap: "현재 월별 청구서에는 납부 완료와 미납 항목이 함께 표시됩니다. 변경 후 화면에서 미납 항목을 고르는 기능을 확인할 수 있습니다."
+      }
+    },
+    "prototype-after": {
+      en: {
+        title: "sdlc-kit · Prototype · TO-BE",
+        src: "./assets/workspace-prototype-after-en.webp",
+        alt: "TO-BE consultation notes preview showing both notes, with Appointment reschedule starred and an on-screen confirmation.",
+        cap: "In the proposed view, the reviewer starred Appointment reschedule. Both notes remain visible."
+      },
+      ko: {
+        title: "sdlc-kit · 프로토타입 · 변경 후",
+        src: "./assets/workspace-prototype-after-ko.webp",
+        alt: "미납만 보기를 선택한 월별 청구서의 변경 후 미리보기. 11월 미납 항목 한 건이 표시됩니다.",
+        cap: "변경 후 화면에서 미납만 보기를 선택하자 11월 미납 청구서 한 건이 표시됩니다."
       }
     }
   };
