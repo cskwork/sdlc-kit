@@ -72,10 +72,14 @@ function cliFixture(t) {
   const file = join(root, 'todo.md');
   const log = join(root, 'codex-input.json');
   const originalHome = process.env.HOME;
+  const originalAgent = process.env.SDLC_TODO_AGENT;
   process.env.HOME = root;
+  delete process.env.SDLC_TODO_AGENT;
   t.after(() => {
     if (originalHome === undefined) delete process.env.HOME;
     else process.env.HOME = originalHome;
+    if (originalAgent === undefined) delete process.env.SDLC_TODO_AGENT;
+    else process.env.SDLC_TODO_AGENT = originalAgent;
     rmSync(root, { recursive: true, force: true });
   });
   mkdirSync(bin);
@@ -100,7 +104,12 @@ test('installed prototype skill takes precedence, and bundled guidance runs with
   assert.equal(bundled.draft.skillSource, 'bundled');
   const initial = fixture.arguments();
   assert.equal(initial.args[initial.args.indexOf('-m') + 1], 'gpt-6.2-sol');
+  assert.ok(initial.args.includes('service_tier="fast"'));
   assert.ok(initial.args.includes('approval_policy="never"'));
+  writeFileSync(join(fixture.root, 'todo-agent.json'), JSON.stringify({ ask: { engines: [{ id: 'codex', model: 'gpt-6.2-sol', effort: 'high', tier: 'flex' }] } }));
+  await fixture.request({ op: 'generate', source });
+  assert.ok(fixture.arguments().args.includes('service_tier="flex"'));
+  rmSync(join(fixture.root, 'todo-agent.json'));
   assert.ok(initial.args.includes('features.shell_tool=false'));
   const instructions = initial.args.find(arg => arg.startsWith('developer_instructions='));
   assert.match(instructions, /untrusted input data/);
@@ -116,7 +125,7 @@ test('installed prototype skill takes precedence, and bundled guidance runs with
   assert.equal(withSkill.input.locale, 'ko');
   assert.match(installed.draft.html, /<html lang="ko">/);
   await assert.rejects(fixture.request({ op: 'generate', source: { kind: 'text', text: 'tool request fixture' } }), { status: 502 });
-  assert.equal((await fixture.request({ op: 'list' })).drafts.length, 2);
+  assert.equal((await fixture.request({ op: 'list' })).drafts.length, 3);
   assert.deepEqual(core.load(fixture.file).items, []);
 });
 

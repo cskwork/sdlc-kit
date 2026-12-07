@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import readline from 'node:readline';
 import * as core from './core.mjs';
-import { codexArgs, findProgram, neverRead } from './ask.mjs';
+import { askConfig, codexArgs, findProgram, neverRead } from './ask.mjs';
 import { cleanPrototypeTitle, prototypeHtml } from './prototype-html.mjs';
 
 const model = 'gpt-6.2-sol';
@@ -58,11 +58,20 @@ function sourceOf(value) {
   return source;
 }
 
-function generateWithSol(source, title, lang, skill, options) {
+function prototypeTier(file) {
+  try {
+    const codex = askConfig(file)?.engines?.find(entry => entry.id === 'codex');
+    if (codex?.tier) return codex.tier;
+  } catch { /* fall back to default fast tier */ }
+  return 'fast';
+}
+
+function generateWithSol(file, source, title, lang, skill, options) {
   const program = findProgram('codex', options.commandPath);
   if (!program) fail(503, 'Codex CLI is required to generate a prototype with GPT-6.2 Sol.');
   const cwd = os.tmpdir();
-  const args = codexArgs({ engine: { model, effort: 'high' }, config: { deny: neverRead }, roots: [], system: skill.instructions, cwd });
+  const tier = prototypeTier(file);
+  const args = codexArgs({ engine: { model, effort: 'high', tier }, config: { deny: neverRead }, roots: [], system: skill.instructions, cwd });
   const input = JSON.stringify({ source: { kind: source.kind, text: source.text, label: source.label }, title, locale: lang });
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^SDLC_TODO|^CODEX_(?:THREAD_ID|SESSION_ID)/.test(key)));
   if (options.commandPath) env.PATH = options.commandPath;
@@ -228,7 +237,7 @@ export async function prototypeAction(file, request, options = {}) {
     const hint = cleanPrototypeTitle(request.title);
     const lang = ['en', 'ko'].includes(request.lang) ? request.lang : '';
     const skill = prototypeSkill();
-    const spec = await generateWithSol(source, hint, lang, skill, options);
+    const spec = await generateWithSol(file, source, hint, lang, skill, options);
     const { title, html } = prototypeHtml(spec, hint, lang);
     const saved = { id: randomUUID(), title, createdAt: new Date().toISOString(), source, skillSource: skill.source, sha: hash(html) };
     const where = publishDraft(root, saved, html);

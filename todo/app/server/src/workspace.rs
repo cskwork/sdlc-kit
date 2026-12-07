@@ -194,6 +194,203 @@ fn quotas_in(todo_dir: &str, cswap_dir: &str) -> Vec<Json> {
     quotas
 }
 
+const BYTES_PER_GIB: f64 = (1_u64 << 30) as f64;
+
+fn recommend_lanes(cpu_cores: usize, perf_cores: Option<usize>, mem_total_gb: Option<f64>) -> usize {
+    let cpu_rec = perf_cores.filter(|&cores| cores > 0)
+        .map_or(cpu_cores / 3, |cores| cores - 1).max(1);
+    let mem_rec = mem_total_gb.filter(|&gb| gb > 0.0)
+        .map_or(cpu_rec, |gb| (((gb - 12.0) / 6.0).floor() as usize).max(1));
+    cpu_rec.min(mem_rec).clamp(1, 8)
+}
+
+#[derive(Default)]
+struct HostSample {
+    cpu_model: Option<&'static str>,
+    perf_cores: Option<usize>,
+    eff_cores: Option<usize>,
+    mem_total: Option<u64>,
+    mem_available: Option<u64>,
+    cpu_busy_pct: Option<f64>,
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn load_averages() -> [Option<f64>; 2] {
+    #[cfg(target_os = "macos")]
+    use libc::getloadavg;
+    // The Linux libc exports getloadavg, but the Rust libc crate does not declare it.
+    #[cfg(target_os = "linux")]
+    unsafe extern "C" {
+        fn getloadavg(loadavg: *mut libc::c_double, count: libc::c_int) -> libc::c_int;
+    }
+    let mut loads = [0.0; 2];
+    // SAFETY: the array has space for both requested doubles.
+    let count = unsafe { getloadavg(loads.as_mut_ptr(), loads.len() as libc::c_int) };
+    std::array::from_fn(|i| {
+        (count > i as libc::c_int && loads[i].is_finite() && loads[i] >= 0.0)
+            .then(|| (loads[i] * 100.0).round() / 100.0)
+    })
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn load_averages() -> [Option<f64>; 2] {
+    [None, None]
+}
+
+#[cfg(target_os = "macos")]
+mod mach {
+    use super::HostSample;
+    use std::ffi::CStr;
+    use std::mem::{size_of, MaybeUninit};
+    use std::ptr;
+    use std::sync::{Mutex, OnceLock};
+
+    #[derive(Default)]
+    struct Hardware {
+        cpu_model: Option<String>,
+        perf_cores: Option<usize>,
+        eff_cores: Option<usize>,
+        mem_total: Option<u64>,
+    }
+
+    fn sysctl<T>(name: &CStr, mut value: T) -> Option<T> {
+        let mut len = size_of::<T>();
+        // SAFETY: callers provide integer or byte-array storage, valid for any bytes written.
+        // The kernel gets its size and a null input pointer for a read-only query.
+        let result = unsafe {
+            libc::sysctlbyname(name.as_ptr(), ptr::from_mut(&mut value).cast(), &mut len, ptr::null_mut(), 0)
+        };
+        (result == 0).then_some(value)
+    }
+
+    fn core_count(name: &CStr) -> Option<usize> {
+        sysctl(name, 0_u32).filter(|&count| count > 0).map(|count| count as usize)
+    }
+
+    fn host_port() -> libc::mach_port_t {
+        // Retain a single send right for the process lifetime. libc deprecates this
+        // binding in favor of a separate crate, which this server does not need.
+        static HOST: OnceLock<libc::mach_port_t> = OnceLock::new();
+        #[allow(deprecated)]
+        *HOST.get_or_init(|| unsafe { libc::mach_host_self() })
+    }
+
+    fn available_memory() -> Option<u64> {
+        let mut stats = MaybeUninit::<libc::vm_statistics64>::zeroed();
+        let mut count = libc::HOST_VM_INFO64_COUNT;
+        // SAFETY: the output buffer has the layout and size required by HOST_VM_INFO64.
+        let result = unsafe {
+            libc::host_statistics64(host_port(), libc::HOST_VM_INFO64, stats.as_mut_ptr().cast(), &mut count)
+        };
+        if result != libc::KERN_SUCCESS { return None; }
+        // The buffer starts zeroed to cover trailing fields omitted by older kernels.
+        let stats = unsafe { stats.assume_init() };
+        let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        let pages = u64::from(stats.free_count) + u64::from(stats.inactive_count) + u64::from(stats.speculative_count);
+        (page_size > 0).then(|| pages * page_size as u64)
+    }
+
+    fn cpu_busy_pct() -> Option<f64> {
+        static PREVIOUS: Mutex<Option<[u32; 4]>> = Mutex::new(None);
+        let mut previous = PREVIOUS.lock().ok()?;
+        let mut ticks = [0_u32; 4];
+        let mut count = libc::HOST_CPU_LOAD_INFO_COUNT;
+        // SAFETY: HOST_CPU_LOAD_INFO writes four 32-bit counters into this array.
+        let result = unsafe {
+            libc::host_statistics(host_port(), libc::HOST_CPU_LOAD_INFO, ticks.as_mut_ptr().cast(), &mut count)
+        };
+        if result != libc::KERN_SUCCESS || count != libc::HOST_CPU_LOAD_INFO_COUNT { return None; }
+        let before = previous.replace(ticks)?;
+        let deltas: [u64; 4] = std::array::from_fn(|i| u64::from(ticks[i].wrapping_sub(before[i])));
+        let total: u64 = deltas.iter().sum();
+        let idle = deltas[libc::CPU_STATE_IDLE as usize];
+        (total > 0).then(|| ((total - idle) as f64 / total as f64 * 100.0).round())
+    }
+
+    pub(super) fn sample() -> HostSample {
+        static HARDWARE: OnceLock<Hardware> = OnceLock::new();
+        let info = HARDWARE.get_or_init(|| Hardware {
+            cpu_model: sysctl(c"machdep.cpu.brand_string", [0_u8; 128]).and_then(|bytes| {
+                let brand = CStr::from_bytes_until_nul(&bytes).ok()?.to_str().ok()?;
+                Some(brand.trim().chars().take(80).collect())
+            }),
+            perf_cores: core_count(c"hw.perflevel0.physicalcpu"),
+            eff_cores: core_count(c"hw.perflevel1.physicalcpu"),
+            mem_total: sysctl(c"hw.memsize", 0_u64),
+        });
+        HostSample {
+            cpu_model: info.cpu_model.as_deref(),
+            perf_cores: info.perf_cores,
+            eff_cores: info.eff_cores,
+            mem_total: info.mem_total,
+            mem_available: available_memory(),
+            cpu_busy_pct: cpu_busy_pct(),
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+use mach::sample as host_sample;
+
+#[cfg(target_os = "linux")]
+fn host_sample() -> HostSample {
+    use std::sync::OnceLock;
+
+    static CPU_MODEL: OnceLock<Option<String>> = OnceLock::new();
+    let cpu_model = CPU_MODEL.get_or_init(|| {
+        fs::read_to_string("/proc/cpuinfo").ok()?.lines()
+            .filter_map(|line| line.split_once(':'))
+            .find(|(name, _)| name.trim() == "model name")
+            .map(|(_, model)| model.trim().chars().take(80).collect())
+    });
+    let memory = fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    let mem_bytes = |name| {
+        let kb = memory.lines().find_map(|line| line.strip_prefix(name))?
+            .split_whitespace().next()?.parse::<u64>().ok()?;
+        kb.checked_mul(1024)
+    };
+    HostSample {
+        cpu_model: cpu_model.as_deref(),
+        mem_total: mem_bytes("MemTotal:"),
+        mem_available: mem_bytes("MemAvailable:"),
+        ..HostSample::default()
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn host_sample() -> HostSample {
+    HostSample::default()
+}
+
+fn host_telemetry() -> Json {
+    let sample = host_sample();
+    let cpu_cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+    let [load1, load5] = load_averages();
+    let busy = sample.cpu_busy_pct.or_else(|| load1.map(|load| (load / cpu_cores as f64 * 100.0).round().min(100.0)));
+    let total = sample.mem_total.filter(|&bytes| bytes > 0);
+    let available = sample.mem_available.zip(total).map(|(available, total)| available.min(total));
+    let to_gib = |bytes| bytes as f64 / BYTES_PER_GIB;
+    let to_display_gib = |bytes| (to_gib(bytes) * 100.0).round() / 100.0;
+    let used_pct = total.zip(available).map(|(total, available)| ((total - available) as f64 / total as f64 * 100.0).round());
+    let recommended = recommend_lanes(cpu_cores, sample.perf_cores, total.map(to_gib));
+    let number = |value: Option<f64>| value.filter(|n| n.is_finite()).map_or(Json::Null, Json::Num);
+    object(vec![
+        ("cpuModel", sample.cpu_model.map_or(Json::Null, Json::str)),
+        ("cpuCores", Json::Num(cpu_cores as f64)),
+        ("perfCores", number(sample.perf_cores.map(|n| n as f64))),
+        ("effCores", number(sample.eff_cores.map(|n| n as f64))),
+        ("load1", number(load1)),
+        ("load5", number(load5)),
+        ("cpuBusyPct", number(busy)),
+        ("memTotalGb", number(total.map(to_display_gib))),
+        ("memAvailableGb", number(available.map(to_display_gib))),
+        ("memUsedPct", number(used_pct)),
+        ("recommendedLanes", Json::Num(recommended as f64)),
+        ("comfortableLanes", Json::Num(recommended.saturating_sub(1).max(1) as f64)),
+        ("maxSafeLanes", Json::Num((recommended + 1).min(8) as f64)),
+    ])
+}
+
 pub fn payload_json(todo_file: &str, can_exec: bool) -> String {
     let (state, error) = read_state(&workspace_path(todo_file));
     let mut payload = format!("{{\"state\":{state},\"error\":");
@@ -202,7 +399,9 @@ pub fn payload_json(todo_file: &str, can_exec: bool) -> String {
     hermes_profiles().write(&mut payload);
     payload.push_str(",\"quotas\":");
     quotas(todo_file).write(&mut payload);
-    payload.push_str(&format!(",\"capabilities\":{{\"canExec\":{can_exec},\"hasLegacy\":true}}}}"));
+    payload.push_str(&format!(",\"capabilities\":{{\"canExec\":{can_exec},\"hasLegacy\":true}},\"host\":"));
+    host_telemetry().write(&mut payload);
+    payload.push('}');
     payload
 }
 
@@ -230,6 +429,42 @@ mod tests {
 
     impl Drop for Scratch {
         fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+
+    #[test]
+    fn recommends_lanes_from_performance_cores_and_memory() {
+        assert_eq!(recommend_lanes(10, Some(4), Some(32.0)), 3);
+        assert_eq!(recommend_lanes(8, None, Some(16.0)), 1);
+        assert_eq!(recommend_lanes(10, None, Some(24.0)), 2);
+        assert_eq!(recommend_lanes(14, Some(14), Some(64.0)), 8);
+        assert_eq!(recommend_lanes(14, None, Some(64.0)), 4);
+        assert_eq!(recommend_lanes(12, Some(0), None), 4);
+        assert_eq!(recommend_lanes(1, None, None), 1);
+    }
+
+    #[test]
+    fn workspace_payload_contains_finite_host_telemetry() {
+        let dir = Scratch::new();
+        let payload = json::parse(&payload_json(&dir.at("todo.md"), true)).unwrap();
+        let host = payload.get("host").unwrap();
+        assert!(matches!(host.get("cpuModel"), Some(Json::Str(_) | Json::Null)));
+        for name in ["perfCores", "effCores", "load1", "load5", "cpuBusyPct",
+            "memTotalGb", "memAvailableGb", "memUsedPct"] {
+            match host.get(name) {
+                Some(Json::Num(n)) => assert!(n.is_finite() && *n >= 0.0, "{name}: {n}"),
+                Some(Json::Null) => (),
+                other => panic!("{name}: {other:?}"),
+            }
+        }
+        let positive_integer = |name| match host.get(name) {
+            Some(Json::Num(n)) if n.is_finite() && *n >= 1.0 && n.fract() == 0.0 => *n as usize,
+            other => panic!("{name}: {other:?}"),
+        };
+        positive_integer("cpuCores");
+        let recommended = positive_integer("recommendedLanes");
+        assert!((1..=8).contains(&recommended));
+        assert_eq!(positive_integer("comfortableLanes"), recommended.saturating_sub(1).max(1));
+        assert_eq!(positive_integer("maxSafeLanes"), (recommended + 1).min(8));
     }
 
     #[test]

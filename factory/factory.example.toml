@@ -1,0 +1,311 @@
+# Copy to factory.toml. Relative project_root starts at this file's directory;
+# state_dir and repos start at project_root. Python 3.11+, Bash, and Git required.
+project_root = "."
+state_dir = ".factory"
+repos = "services/*"
+key_pattern = '[A-Z][A-Z0-9]+-\d+'
+key_marker = "[{key}]"
+base_branch = "origin/main"
+branch_prefixes = ["fix/", "feat/"]
+duplicate_window_seconds = 1500
+lock_stale_seconds = 10800
+command_timeout_seconds = 300
+launch_timeout_seconds = 60
+worker_timeout_seconds = 5500
+runbook = "templates/RUNBOOK.template.md"
+
+# Optional local board snapshot. SDLC_TODO_FEED overrides this path.
+# A relative path here is resolved alongside factory.toml.
+# [board_feed]
+# out = "~/.sdlc/todo-feed.json"
+
+[worker]
+# Tell confirm-dialog hooks that nobody is attending. Default: an empty map.
+env = { BLAST_RADIUS_UNATTENDED = "1" }
+
+# Minimal launch environment for every agent the factory launches (orchestrator, workers,
+# dreamer) and for the judge. Writing off to state_dir/min-env disables it and [judge]
+# extra_args. Example: Claude Code skips its auto memory index with this variable. Only drop
+# context an unattended agent does not need: keep settings sources (and their safety hooks)
+# loaded, and never use this to switch hooks off.
+[launch]
+env = { CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1" }
+
+# Optional metric ratchets. An empty [ratchet] enables the built-in metrics.
+# The first idle or completed tick sets a baseline. Later ticks check once a day.
+# [ratchet]
+# [ratchet.commands]
+# open_incidents = ["python3", "adapters/count_open_incidents.py"]
+
+[lessons]
+escalate_count = 3
+window_days = 14
+cooldown_days = 7
+# Optional closed list of lesson classes (lowercase names; "other" is always allowed).
+# When set, `factory.state lesson` requires a class; a class other than "other" groups
+# recurrences by kind + class instead of by the normalized what. Unset: the default list
+# brief, requirements, scope, verification, deploy, lost-run, decision, capacity, other
+# is accepted but optional.
+# classes = ["brief", "requirements", "scope", "verification", "deploy", "lost-run", "decision", "capacity", "other"]
+
+# Optional memory dreaming: after an idle tick, at most once a day, run command_check
+# (exit 10 = due, 0 = not due) and, when due, launch one agent with command_brief's output
+# as its prompt (the [dream] role's model, default the orchestrator's). Argv lists or shlex
+# strings, no shell. Omit to disable; off in state_dir/dream also disables it.
+# [dream]
+# command_check = ["bash", "/path/to/sdlc-kit/sdlc.sh", "dream", "--check"]
+# command_brief = ["bash", "/path/to/sdlc-kit/sdlc.sh", "dream"]
+# role = "orchestrator"
+
+# Owner liveness is opt-in for existing configurations. Both switches can also
+# be disabled by writing off to state_dir/liveness or 0 to state_dir/drain.
+[liveness]
+enabled = true
+
+[drain]
+enabled = true
+
+# Optional: a provider's content filter refusing the task is not a failure of the work.
+# When every pattern (Python regex) matches the worker result or stderr, check-result
+# returns failureType=model-refusal and retryWorker; the orchestrator retries that unit
+# once with this worker role. A failed retry is human-risk.
+[drain.model_refusal]
+patterns = ["OUTPUT_SCHEMA_FAILED", "(?i)cybersecurity"]
+retry_worker = "fallback"
+
+# TOML insertion order is promotion order. Never infer approval from this order.
+[env_branches]
+dev = "origin/dev"
+stg = "origin/stg"
+prd = "origin/main"
+
+# Commands are argv arrays (recommended) or shlex-quoted strings, never shell.
+# Placeholder expansion happens after splitting, preserving spaces in arguments.
+# Literal braces in commands must be doubled: {{ and }}.
+[launcher]
+# Scope the list to this factory, including workers and archived agents. Choose a
+# distinct factory label for every state directory. Never use status-only cleanup.
+list_cmd = ["paseo", "agent", "ls", "--json", "-a", "--label", "factory=example"]
+inspect_cmd = ["paseo", "agent", "inspect", "{id}", "--json"]
+archive_cmd = ["paseo", "agent", "archive", "{id}"]
+# Optional adapter: cancel only the exact agent, then inspect/list to confirm it stopped.
+cancel_cmd = ["paseo", "stop", "{id}", "--json"]
+logs_cmd = ["paseo", "agent", "logs", "{id}"]
+run_label_args = ["--label", "run={token}"]
+key_label_args = ["--label", "key={key}"]
+attempt_label_args = ["--label", "attempt={attempt}"]
+# Adapt these flags if your runner uses a different way to pass agent environment.
+env_args = ["--env", "{name}={value}"]
+parent_env_keys = ["PASEO_AGENT_ID", "PASEO_WORKSPACE_ID"]
+command = ["paseo", "run", "--provider", "{provider}", "--model", "{model}", "--thinking", "{thinking}", "--mode", "{mode}", "--cwd", "{cwd}", "--label", "factory=example", "--label", "role={role}"]
+
+# Dotted JSON field paths; omit list_field for a raw list or {"agents": [...]}.
+[launcher.fields]
+id = "id"
+status = "status"
+archived = "archived"
+labels = "labels"
+key = "key"
+inspect_status = "Status"
+inspect_archived = "Archived"
+
+# Map external status strings to running, idle, or closed.
+[launcher.status_map]
+running = "running"
+idle = "idle"
+closed = "closed"
+finished = "closed"
+completed = "closed"
+
+# Optional model policy. Patterns are case-sensitive fnmatch patterns for role model IDs.
+# [models]
+# forbidden = ["claude-fable-*"]
+
+[roles.waker]
+provider = "codex"
+model = "gpt-6-luna"
+thinking = "low"
+mode = "read-only"
+
+[roles.orchestrator]
+provider = "claude"
+model = "claude-opus-5-5"
+thinking = "high"
+mode = "default"
+
+[roles.workers.builder]
+provider = "codex"
+model = "gpt-6.1-sol"
+thinking = "high"
+mode = "workspace-write"
+
+[roles.workers.reviewer]
+provider = "claude"
+model = "claude-opus-5-5"
+thinking = "medium"
+mode = "read-only"
+
+[roles.workers.fallback]
+provider = "claude"
+model = "claude-opus-5-5"
+thinking = "high"
+mode = "default"
+
+[intake]
+# Adapter prints exactly one JSON object to stdout; see the runbook contract.
+scan_cmd = ["python3", "adapters/intake.py"]
+# Total wall seconds for one scan including its retry. Keep it below the tick budget:
+# a scan killed by the tick cannot record its own failure until the next scan.
+scan_budget_seconds = 300
+
+# Optional queue/tracker reconciliation. The intake adapter may add
+# "queueStatuses":{"PROJ-123":"Released"} for keys already in queue.json. Every tick the
+# guard removes items whose status maps to done or whose stage is a done stage, and turns
+# human-risk into reporter when the status maps to awaiting-reporter. Keys owned by another
+# run are left alone. Unmapped statuses change nothing; omit the table to disable.
+[reconcile]
+done_stages = ["shipped"]
+[reconcile.status_map]
+"Released" = "done"
+"Release verified" = "done"
+"Staging verified" = "done"
+"QA requested" = "awaiting-reporter"
+"Staging QA requested" = "awaiting-reporter"
+
+# Worktrees the orchestrator may remove from a worker's cleanup:<path> artifacts with
+# python3 -m factory.cleanup --config CONFIG --result RESULT --execute. Roots are relative
+# to project_root; a target outside them is kept. A promoted merge branch (tip contained in
+# an env_branches ref) is deleted with its worktree.
+[cleanup]
+roots = ["worktrees"]
+merge_branch_prefix = "merge/"
+
+[notify]
+# Optional trusted argv adapter. Empty disables notifications; no shell is used.
+cmd = [] # e.g. ["python3", "adapters/notify.py", "{message}"]
+
+# Planner-readable ticket comments (factory.comment_check). Defaults cover English
+# developer terms; add locale terms the planners would not read.
+[comments]
+max_chars = 800
+terms = [] # e.g. ["쿼리", "커밋", "빌드", "브랜치"]
+allow = []
+[comments.patterns] # name = regex, reported like built-in rules
+# repository = '\bmy-service-(?:api|web)\b'
+
+[triage]
+mode = "shadow"
+classifier_cmd = [] # Optional adapter reads {events:[...]} on stdin, returns predictions.
+confidence_threshold = 0.9
+timeout_seconds = 45
+
+[ci]
+view_cmd = ["python3", "adapters/ci.py", "--job", "{job}", "--build", "{build}", "--context", "{context}"]
+[ci.fields]
+status = "status"
+result = "result"
+commit = "commit"
+
+# Each probe exits 0 ready, a configured human exit code for human action,
+# otherwise unavailable. Probe stdout/stderr is never copied to verifier JSON.
+[preflight.probes.network]
+cmd = ["python3", "adapters/probe.py", "network"]
+human_exit_codes = [10]
+human_action = "Connect the required network"
+
+[preflight.probes.service]
+requires = ["network"]
+cmd = ["python3", "adapters/probe.py", "service"]
+human_exit_codes = [10]
+
+# Optional listing probe: success requires at least one nonblank line, with every
+# line matching the full regex. Output stays out of verifier JSON.
+# [preflight.probes.resources]
+# cmd = ["python3", "adapters/list_resources.py"]
+# stdout_pattern = 'resource/[a-z0-9-]+'
+
+# Where a human decides: "html" (default) opens a local decision page with one-time-token
+# buttons. "app", "tui" and "web" are views of the sdlc-kit to-do list (~/.sdlc/todo.md;
+# SDLC_TODO overrides the file. SDLC_KIT overrides the enclosing sdlc-kit or the
+# standalone fallback ~/.agents/skills/sdlc-kit. The to-do surface needs
+# Node 18+). With a to-do surface no page or server starts: each decision is a waiting
+# "[decision D<n>]" item and the human's reply is the decision ("approve", a number, an option
+# id or label, or "hold"). notify.cmd alerts also update one "[factory alert]" item.
+[decisions]
+surface = "html"
+
+[decisions.approval]
+on_approve = ["python3", "adapters/approve.py", "--key", "{key}", "--decision", "{decision_id}", "--note", "{note}"]
+
+[decisions.sql]
+# Supply your own importable DB-API module. No database driver is bundled.
+connector_module = "example_connector"
+allowed_config_names = ["sandbox"]
+expected_host_prefixes = ["sandbox-"]
+forbidden_host_substrings = ["prd", "prod", "production"]
+host_query = "SELECT @@hostname"
+[decisions.sql.configs.sandbox]
+# Connector-specific connect(**kwargs); keep credentials outside version control.
+database = "sandbox"
+
+# Read-only verification before approval creation; no migration DDL is executed.
+[migrations]
+repo = "services/example"
+glob = "docs/db/migration/*.sql"
+base = "origin/stg"
+head = "HEAD"
+sql_config = "sandbox"
+expect_host = "sandbox-"
+default_schema = "sandbox"
+
+# Optional judge: an independent model answers low-risk decisions; omit the table to keep it
+# off. state_dir/judge (off|shadow|on) overrides mode; on a to-do surface the pinned
+# "[factory] judge: on|shadow|off" item switches it. {schema} expands to the verdict JSON schema;
+# stdout may be the verdict JSON or a Claude envelope with structured_output.
+[judge]
+mode = "on"
+command = ["claude", "-p", "--model", "claude-opus-5-5", "--effort", "medium", "--output-format", "json", "--no-session-persistence", "--allowedTools", "Read", "Grep", "Glob", "--json-schema", "{schema}"]
+timeout_seconds = 900
+min_confidence = 0.8
+human_only = ["security-plan", "product-scope", "prod-data"] # choice humanReason values only a person answers
+risk_per_key_per_day = 2
+setting_title = "[factory] judge"
+# Appended to command while the minimal launch environment is on (state_dir/min-env not off).
+# The judge only reads, so a Claude Code judge can drop tools, MCP servers and slash commands.
+extra_args = ["--tools", "Read,Grep,Glob", "--strict-mcp-config", "--disable-slash-commands"]
+
+# Optional Judge policy defaults. Set runtime overrides with
+# python3 -m factory.judge --config factory.toml policy --set lowRiskChoices=off minConfidence=85%
+# or reply "policy lowRiskChoices=off minConfidence=85%" on the pinned Judge item.
+# The command saves the supplied keys in state_dir/judge-policy.json.
+# The bounds below apply to policy values. Without an override, existing min_confidence settings still apply.
+# [judge.policy]
+# ticketFiling = false           # In the state file, false is shadow and true enables auto-filing.
+# devPromotion = true
+# stgPromotion = true
+# lowRiskChoices = true
+# minConfidence = 0.80          # 0.50–0.99, defaults to [judge] min_confidence.
+# ticketFilingMinConfidence = 0.90 # 0.60–0.99, defaults to [discovery] min_confidence.
+
+# Promotion approval from the tracker: approved by=judge when someone other than the operator
+# moved the ticket to qa_done_status after the operator's latest result comment (with media).
+# facts_cmd prints the tracker JSON described in the README; comment_cmd reads the comment on
+# stdin and prints the new comment id. Reporter waits at these stages resume on that status.
+[judge.promotion]
+qa_done_status = "QA done"
+stages = ["promotion"]
+facts_cmd = ["python3", "adapters/tracker_facts.py", "{key}"]
+comment_cmd = ["python3", "adapters/tracker_comment.py", "{key}"]
+nudge_template = "{reporter} The change is deployed and its result is in the comment above. If it works for you, please move this ticket to '{status}'; the factory then continues automatically. If something needs fixing, reply here."
+
+# Optional discovery policy for candidates supplied by a project adapter. Shadow opens a
+# local sdlc-kit approval card, on calls file_cmd, and off blocks both. Mode precedence is
+# FACTORY_DISCOVERY_MODE, state_dir/discovery = off, ticketFiling in judge-policy.json,
+# state_dir/discovery, then this section's mode (default shadow). No scanner is bundled.
+# A filing adapter reads the candidate JSON
+# on stdin and prints {"jiraKey":"PROJ-123","jiraUrl":"https://example.atlassian.net/browse/PROJ-123"}.
+# [discovery]
+# mode = "shadow"
+# label = "ai-self-discovered"
+# min_confidence = 0.9
+# file_cmd = ["python3", "adapters/file_discovery.py", "{id}"]

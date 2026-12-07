@@ -262,6 +262,7 @@ fn start() -> Result<(), String> {
         let _ = notify_rust::set_application(if bundled { "dev.sdlc-kit.todo" } else { "com.apple.Terminal" });
     }
     let args = args(sdlc_todo_server::session_path(), |name| std::env::var_os(name).map(|value| value.to_string_lossy().to_string()), std::env::args().skip(1), std::env::current_exe().ok())?;
+    sdlc_todo_server::attach_app_log(&args.session.with_file_name("todo-app.log"));
     let lang = Lang::parse(&args.lang);
     let prefs_file = args.session.with_file_name("todo-app.json");
     let (prefs, prefs_error) = Prefs::load(&prefs_file);

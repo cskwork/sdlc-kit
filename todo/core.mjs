@@ -838,7 +838,9 @@ export async function working(file, id, what, { off = false, now = new Date() } 
   const marks = readWorking(file, now.getTime()), previous = marks[item.id];
   if (off) delete marks[item.id];
   else marks[item.id] = { what: label ?? previous?.what ?? '', since: previous?.since ?? now.toISOString(), beat: now.toISOString() };
-  await atomicWrite(workingPath(file), `${JSON.stringify(marks)}\n`, () => true, 0o600);
+  const target = workingPath(file);
+  await atomicWrite(target, `${JSON.stringify(marks)}\n`, () => true, 0o600);
+  try { cleanupTemps(target); } catch { /* cleanup is best-effort for unlocked heartbeats */ }
   return marks[item.id] || null;
 }
 // Calls onChange when a marker is written and when the oldest live one expires, so a marker nobody refreshes

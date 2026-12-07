@@ -8,7 +8,7 @@ import {
   DEFAULT_PREFS, PREF_CHOICES, GOAL_ROOM_ID, ROOMS, DECOMPOSE_PRESETS,
   GOAL_TRACK, AUTO_STAGES, stageById, defaultState,
   createAutoGoalRecord, advanceGoalStep, requestPrototypeRevision, approvePrototypeAndLaunch, prototypePlan,
-  decomposeGoal,
+  decomposeGoal, DEFAULT_JUDGE_POLICY, JUDGE_POLICY_SWITCHES, JUDGE_CONFIDENCE_RANGE,
 } from './defaults.js';
 import {
   t, normalizeLang, LANG_CHOICES, LANG_LABELS,
@@ -17,7 +17,14 @@ import {
 import { icon } from './icons.js';
 import { createPrototypeView, isProjectPath } from './prototypes.js';
 import { parseDoc, viewerHtml, exportMarkdown, replyLine } from './plannotator.js';
-import { buildDecisionModel } from './decision-view.mjs';
+import {
+  buildDecisionModel, sortRunsNewestFirst, kitStaleInfo, criticalAlerts, findLiveJudgeItem,
+  normalizeFeedJudge, normalizeFeedDiscoveries, judgeVerdictsForKey, filterJudgeVerdicts, JUDGE_FILTERS,
+  normalizeJudgePolicy, formatJudgePolicyCommand, judgePoliciesMatch,
+  sortTasksByPriority, sortDoneNewestFirst, normalizeFeedJobs, formatRunJobCommand, isJobRunnable,
+  cleanDecisionTitle, FACTORY_FIX_TAG_RX,
+  LANES_RANGE, normalizeHostTelemetry, normalizeParallelLanes, formatLanesCommand, evaluateLanesLoad,
+} from './decision-view.mjs';
 import { renderMarkdown, addCopyButtons } from './markdown.js';
 import { gateOf, statusOf, ticketOf, glanceOf, evidenceLinks, feedEntryOf, displayCommand, shellWord, visibleText } from '../status.mjs';
 
@@ -83,8 +90,8 @@ function commonSkillDisplay(s) {
 function schedDisplay(j) {
   const def = DEFAULT_SCHED_MAP.get(j.id);
   const en = EN_SCHEDULES[j.id];
-  if (L() === 'en' && en && (!def || j.name === def.name)) return { name: en.name, cadence: en.cadence };
-  return { name: j.name, cadence: j.cadence };
+  if (L() === 'en' && en && (!def || j.name === def.name)) return { name: en.name, cadence: en.cadence, desc: en.desc || '' };
+  return { name: j.name, cadence: j.cadence, desc: (def && j.name === def.name ? def.desc : j.desc) || '' };
 }
 function stageDisplay(id) {
   const st = stageById(id);
@@ -166,6 +173,10 @@ const S = {
   conn: 'connecting',
   canExec: false,
   items: [],
+  kit: null,
+  dismissedAlerts: new Set(),
+  pendingCarry: null,
+  carriedDrafts: { replyById: new Map(), askById: new Map(), add: '', chat: '', proto: '' },
   feed: null,
   feedError: '',
   workspaceUpdatedAt: null,
@@ -186,6 +197,13 @@ const S = {
   layer: { kind: '', id: '', subId: '', confirmPause: null, editingTitle: false },
   chat: { room: GOAL_ROOM_ID, dm: null, advisorId: WINDOW_KIND === 'bot' && WINDOW_ID ? WINDOW_ID : 'ceo' },
   autoView: 'jobs',
+  jobRuns: new Set(), // job ids whose manual run request is in flight
+  judgeFilter: 'all',
+  judgeDraft: null, // unsaved Settings edits to S.ws.judgePolicy; null when Settings shows the saved policy
+  host: null, // normalized CPU/memory telemetry from GET /api/workspace `host`; null on older servers
+  hostLoading: false,
+  lanesSending: false,
+  lanesPending: null, // `lanes <N>` value sent to the factory that its feed has not confirmed yet
   skills: { view: 'common', bot: 'all' },
   open: new Set(['log']),
   lastTypingAt: 0,
@@ -224,7 +242,10 @@ function mergeWorkspace(saved) {
   }));
   const cleanCommonSkills = (Array.isArray(saved.commonSkills) && saved.commonSkills.length ? saved.commonSkills : base.commonSkills)
     .map(s => ({ ...s, enabled: Boolean(s?.enabled), locked: Boolean(s?.locked) }));
-  const cleanSchedules = (Array.isArray(saved.schedules) && saved.schedules.length ? saved.schedules : base.schedules)
+  // Saved jobs keep their switch and last request; default jobs added in later releases are appended.
+  const savedSchedules = Array.isArray(saved.schedules) && saved.schedules.length ? saved.schedules.filter(j => j && typeof j === 'object' && j.id) : [];
+  const savedJobIds = new Set(savedSchedules.map(j => j.id));
+  const cleanSchedules = (savedSchedules.length ? [...savedSchedules, ...base.schedules.filter(j => !savedJobIds.has(j.id))] : base.schedules)
     .map(j => ({ ...j, enabled: Boolean(j?.enabled) }));
   const legacyRoundtableMembers = 'ceo,rnd,pm,finops,hr';
   const fullRoundtable = base.rooms.find(r => r.id === 'roundtable');
@@ -251,9 +272,11 @@ function mergeWorkspace(saved) {
     memosByItemId: saved.memosByItemId && typeof saved.memosByItemId === 'object' ? saved.memosByItemId : {},
     heldItemIds: Array.isArray(saved.heldItemIds) ? saved.heldItemIds : [],
     schedules: cleanSchedules,
-    judgeMode: saved.judgeMode === 'off' ? 'off' : 'on',
+    judgeMode: ['on', 'shadow', 'off'].includes(saved.judgeMode) ? saved.judgeMode : 'on',
+    judgePolicy: normalizeJudgePolicy(saved.judgePolicy, DEFAULT_JUDGE_POLICY),
     fullAutoMode: saved.fullAutoMode !== false,
     autoGoals: Array.isArray(saved.autoGoals) ? saved.autoGoals : [],
+    maxLanes: Number.isInteger(saved.maxLanes) && saved.maxLanes >= LANES_RANGE.min && saved.maxLanes <= LANES_RANGE.max ? saved.maxLanes : null,
   };
 }
 
@@ -385,6 +408,7 @@ async function api(url, { method = 'GET', body } = {}) {
 async function loadWorkspace(silent = false) {
   try {
     const data = await api('/api/workspace');
+    S.host = normalizeHostTelemetry(data.host);
     S.hermesProfiles = Array.isArray(data.hermesProfiles) ? data.hermesProfiles : [];
     S.quotas = Array.isArray(data.quotas) ? data.quotas : [];
     if (data.capabilities) S.canExec = Boolean(data.capabilities.canExec);
@@ -396,6 +420,7 @@ async function loadWorkspace(silent = false) {
     }
     S.wsReadOnlyError = '';
     S.ws = mergeWorkspace(data.state);
+    S.board.kanbanGroup = S.ws.prefs.kanbanGroup;
     cacheDisplayPrefs();
     renderAll();
   } catch (err) {
@@ -406,6 +431,7 @@ async function loadWorkspace(silent = false) {
 function applyPayload(data) {
   if (!data || typeof data !== 'object') return;
   if (Array.isArray(data.items)) S.items = data.items;
+  if (data.kit && typeof data.kit === 'object') S.kit = data.kit;
   if ('feed' in data) S.feed = data.feed;
   if ('feedError' in data) S.feedError = data.feedError || '';
   if (typeof data.canExec === 'boolean') S.canExec = data.canExec;
@@ -414,12 +440,11 @@ function applyPayload(data) {
   if (prevWsAt !== null && S.workspaceUpdatedAt !== prevWsAt && wsSavePending === 0 && !saveTimer && Date.now() - lastLocalWsAt > 1200) {
     void loadWorkspace(true);
   }
-  // Keep selected decision valid
-  const pending = decisionItems();
-  if (!S.inbox.id || !pending.some(d => d.id === S.inbox.id)) {
-    S.inbox.id = pending[0]?.id || heldDecisionItems()[0]?.id || '';
-  }
+  // Keep selected decision valid and drop carried drafts for resolved items
+  reconcileInboxSelection();
   renderAll();
+  restoreCarry();
+  tellUnsent();
   if (S.inbox.id) ensureArtifact(S.inbox.id);
 }
 
@@ -450,6 +475,44 @@ function renderConn() {
     el.hidden = true;
     el.textContent = '';
   }
+  renderTopBanners();
+}
+
+function renderTopBanners() {
+  const host = $('#top-banners');
+  if (!host || WINDOW_KIND) return;
+  host.setAttribute('aria-label', tr('banner.noticesAria'));
+  const rows = [];
+  const stale = kitStaleInfo(S.kit);
+  if (stale.stale) {
+    const key = stale.server === 'serve' ? 'banner.kitStaleServe' : 'banner.kitStaleApp';
+    rows.push(`<div class="top-banner is-stale" data-testid="kit-stale-banner" role="status">
+      <span class="top-banner-main"><span class="badge">${h(tr('banner.kitStaleBadge'))}</span><span>${h(tr(key, { running: stale.running, disk: stale.disk }))}</span></span>
+    </div>`);
+  }
+  const badAlerts = criticalAlerts(S.feed).filter(a => !S.dismissedAlerts.has(a.text));
+  for (const alert of badAlerts) {
+    rows.push(`<div class="top-banner is-bad" data-testid="critical-alert-banner" role="alert">
+      <span class="top-banner-main"><span class="badge tone-risk">${h(tr('auto.alertBad'))}</span><span>${h(alert.text)}</span></span>
+      <span class="top-banner-actions">
+        ${S.tab !== 'automation' ? `<button type="button" class="btn btn-quiet" data-action="tab" data-id="automation">${h(tr('banner.openAuto'))}</button>` : ''}
+        <button type="button" class="btn btn-quiet" data-action="dismiss-alert" data-text="${h(alert.text)}" aria-label="${h(tr('banner.dismiss'))}">${h(tr('banner.dismiss'))}</button>
+      </span>
+    </div>`);
+  }
+  if (!rows.length) {
+    if (!host.hidden || host.dataset.sig) {
+      host.hidden = true;
+      host.innerHTML = '';
+      host.dataset.sig = '';
+    }
+    return;
+  }
+  const html = rows.join('');
+  if (!host.hidden && host.dataset.sig === html) return;
+  host.hidden = false;
+  host.dataset.sig = html;
+  host.innerHTML = html;
 }
 
 /* ───────────── Ticket Popup & Follow (matching sdlc-kit board.js) ───────────── */
@@ -698,7 +761,7 @@ function workingCount() {
 function feedRunsFor(item) {
   const key = ticketOf(item) || item?.link?.label;
   if (!key || !Array.isArray(S.feed?.runs)) return [];
-  return S.feed.runs.filter(r => r.key === key).slice(0, 12);
+  return sortRunsNewestFirst(S.feed.runs.filter(r => r.key === key)).slice(0, 12);
 }
 
 function splitDevSection(markdown) {
@@ -744,13 +807,15 @@ function renderNav() {
   if (!nav || WINDOW_KIND) return;
   const pendingCount = decisionItems().length;
   const activeGoals = S.ws.autoGoals.filter(g => g.status === 'running' || g.stage === 'prototype_gate').length;
+  const badAlertCount = criticalAlerts(S.feed).length;
   preserve(nav, () => {
     nav.innerHTML = `
       <span class="brand">${BRAND}<span class="brand-name">SDLC</span></span>
       <div class="nav-items">
         ${orderedMenu().map(id => {
           const badge = id === 'inbox' && pendingCount ? `<span class="nav-count" aria-label="${pendingCount}">${pendingCount}</span>`
-            : id === 'advisors' && activeGoals ? `<span class="nav-count" aria-label="${activeGoals}">${activeGoals}</span>` : '';
+            : id === 'advisors' && activeGoals ? `<span class="nav-count" aria-label="${activeGoals}">${activeGoals}</span>`
+              : id === 'automation' && badAlertCount ? `<span class="nav-count tone-risk" aria-label="${badAlertCount}">${badAlertCount}</span>` : '';
           return `<button type="button" class="nav-btn" data-testid="tab-${id}" data-action="tab" data-id="${id}"
             aria-controls="panel-${id}" ${S.tab === id ? 'aria-current="page"' : ''} title="${h(menuLabel(id))}">
             <span class="nav-icon">${icon(MENU_ICON[id], 20)}</span>
@@ -770,7 +835,9 @@ function setTab(id) {
   S.tab = id;
   for (const panel of $$('.panel')) panel.hidden = panel.dataset.view !== id;
   renderCurrentPanel();
+  applyCarriedToDom();
   renderNav();
+  renderTopBanners();
   if (changed) {
     const main = $('#main');
     if (main) main.scrollTop = 0;
@@ -804,10 +871,16 @@ function renderInbox() {
           </div>
         </div>`;
     });
+    tellUnsent();
     return;
   }
+  const prevId = S.inbox.id;
   const current = all.find(it => it.id === S.inbox.id) || pending[0] || held[0];
   if (current) S.inbox.id = current.id;
+  if (prevId && current && current.id !== prevId) {
+    if ($('#inbox-reply-input')) $('#inbox-reply-input').value = '';
+    if ($('#inbox-ask-input')) $('#inbox-ask-input').value = '';
+  }
   ensureArtifact(current.id);
 
   if (!$('#decision', panel)) {
@@ -823,6 +896,8 @@ function renderInbox() {
   $('#inbox-head').innerHTML = viewHead('inbox', tr('inbox.title'), sub);
   renderDecisionList(pending, held);
   renderDecisionDetail(current);
+  applyCarriedToDom();
+  tellUnsent();
 }
 
 function decisionModelFor(item, { art = null, goal = null, gate = '', ticketLabel = '' } = {}) {
@@ -847,7 +922,7 @@ function renderDecisionList(pending, held) {
     const dm = decisionModelFor(it, { art, goal, gate, ticketLabel: ti?.label || '' });
     return `<li><button type="button" class="dl-item${cur ? ' is-selected' : ''}${heldFlag ? ' is-done' : ''}" data-action="select-decision" data-id="${h(it.id)}" ${cur ? 'aria-current="true"' : ''}>
       ${ti ? `<span class="dl-key">${h(ti.label)}</span>` : ''}
-      <span class="dl-title">${h(dm.listTitle)}</span>
+      <span class="dl-title"${dm.rawTitle ? ` title="${h(dm.rawTitle)}"` : ''}>${h(dm.listTitle)}</span>
       <span class="dl-meta">${h(dm.kindLabel)}</span>
     </button></li>`;
   };
@@ -950,7 +1025,7 @@ function renderDecisionDetail(item) {
   const heldFlag = isHeld(item.id);
   const activeTab = evTabs().some(([id]) => id === S.inbox.tab) ? S.inbox.tab : 'overview';
   S.inbox.tab = activeTab;
-  const hasDevInfo = Boolean(split.hasDev || item.sdlc || item.error || (dm.rawWaiting && dm.rawWaiting !== dm.askText));
+  const hasDevInfo = Boolean(split.hasDev || item.sdlc || item.error || dm.devDetails.length || (dm.rawWaiting && dm.rawWaiting !== dm.askText));
   const hasStep2 = Boolean(dm.hasCommand && (dm.suggestButtonLabel || dm.choiceButtons.length));
   const isGateAction = Boolean(goal?.stage === 'prototype_gate' || (gate && art?.sha));
   const showFixBtn = !isGateAction && !dm.choiceButtons.length && item.status === 'blocked' && !item.error;
@@ -968,7 +1043,7 @@ function renderDecisionDetail(item) {
         ${feedEntry?.chip && feedEntry.chip !== dm.modeTag ? `<span class="sep">${h(feedEntry.chip)}</span>` : ''}
         <button type="button" class="btn btn-quiet btn-inline" data-action="open-task" data-id="${h(item.id)}">${h(tr('inbox.openTask'))}</button>
       </div>
-      <h2 class="question" id="decision-q" tabindex="-1">${h(dm.headline)}</h2>
+      <h2 class="question" id="decision-q" tabindex="-1"${dm.rawTitle ? ` title="${h(dm.rawTitle)}"` : ''}>${h(dm.headline)}</h2>
       ${prototypeWorkerNotice(item)}
 
       ${dm.askText || dm.askHint ? `
@@ -999,6 +1074,8 @@ function renderDecisionDetail(item) {
               </dl>
             </details>` : ''}
         </div>` : ''}
+
+      ${judgeFoldHtml(item, 'decision')}
 
       ${renderTerminalCard(item, { stepped: hasStep2, primary: !isGateAction })}
 
@@ -1047,8 +1124,9 @@ function renderDecisionDetail(item) {
       ${hasDevInfo ? `
         <button type="button" class="btn btn-quiet btn-inline" data-action="dev-toggle" aria-expanded="${S.inbox.dev}" aria-controls="dev-doc">${h(tr('inbox.devBtn'))} ${icon(S.inbox.dev ? 'up' : 'down', 16)}</button>
         <div class="dev-doc doc" id="dev-doc" ${S.inbox.dev ? '' : 'hidden'}>
+          ${dm.devDetails.length ? `<dl class="decision-facts">${dm.devDetails.map(d => `<div class="decision-fact"><dt>${h(d.label)}</dt><dd class="mono">${h(d.text)}</dd></div>`).join('')}</dl>` : ''}
           ${dm.rawWaiting ? `<p class="meta mono">${h(dm.rawWaiting)}</p>` : ''}
-          ${split.hasDev ? renderMarkdown(split.dev) : (item.error || item.sdlc?.action ? `<p class="mono">${h(item.error || item.sdlc.action)}</p>` : (!dm.rawWaiting ? `<p class="mono">${h(tr('inbox.devEmpty'))}</p>` : ''))}
+          ${split.hasDev ? renderMarkdown(split.dev) : (item.error || item.sdlc?.action ? `<p class="mono">${h(item.error || item.sdlc.action)}</p>` : (!dm.rawWaiting && !dm.devDetails.length ? `<p class="mono">${h(tr('inbox.devEmpty'))}</p>` : ''))}
         </div>` : ''}
 
       <div class="tabs" role="tablist" aria-label="${h(tr('inbox.evAria'))}">
@@ -1276,6 +1354,8 @@ function workingActivityOf(item) {
 
 function cleanTitle(item, ti) {
   const raw = String(item?.title || '');
+  // Factory-fix cards carry raw diagnostics; show the plain sentence (callers keep `raw` in the title tooltip).
+  if (FACTORY_FIX_TAG_RX.test(raw.trim())) return cleanDecisionTitle(raw, ti?.label || '', L()).text;
   if (!ti?.label) return raw;
   const escaped = ti.label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const stripped = raw.replace(new RegExp(`^\\[${escaped}\\]\\s*`), '');
@@ -1296,9 +1376,12 @@ function phaseRailHtml(phase, compact = false) {
   return `<div class="phase-rail${compact ? ' phase-rail-sm' : ''}" role="img" aria-label="${h(label)}" title="${h(label)}">${segs}</div>`;
 }
 
-function sortLiveFirst(list) {
-  return [...list].sort((a, b) => Number(workingActivityOf(b).live) - Number(workingActivityOf(a).live));
+function priorityCtx(item) {
+  const feedEntry = feedEntryOf(S.feed, [item]);
+  return { live: workingActivityOf(item).live, phase: phaseOf(item), feedEntry, hasGate: Boolean(gateOf(item)) };
 }
+const sortByPriority = list => sortTasksByPriority(list, priorityCtx);
+const sortDone = list => sortDoneNewestFirst(list, item => feedEntryOf(S.feed, [item]));
 
 function renderBoardBar(allOpen, mode) {
   const cur = S.board.phaseFilter || 'all';
@@ -1315,15 +1398,16 @@ function renderBoardBar(allOpen, mode) {
       <span>${h(label)}</span><span class="count">${count}</span>
     </button>`;
   return `<div class="board-bar">
+    ${mode === 'kanban' ? `<div class="seg board-group-switch" role="group" aria-label="${h(tr('board.groupAria'))}">
+      <button type="button" class="seg-btn" data-testid="kanban-group-status" data-action="kanban-group" data-id="status" aria-pressed="${group === 'status'}">${h(tr('board.groupStatus'))}</button>
+      <button type="button" class="seg-btn" data-testid="kanban-group-stage" data-action="kanban-group" data-id="stage" aria-pressed="${group === 'stage'}">${h(tr('board.groupStage'))}</button>
+    </div>` : ''}
     <div class="phase-filter" role="group" aria-label="${h(tr('board.filterAria'))}">
       ${btn('all', tr('board.filterAll'), allOpen.length)}
       ${btn('working', tr('board.filterRunning'), liveCount, `col-working${liveCount ? ' is-pulse' : ''}`)}
       ${SDLC_PHASES.map(p => btn(p, phaseLabelOf(p), counts[p], `phase-${p}`)).join('')}
     </div>
-    ${mode === 'kanban' ? `<div class="seg board-group-switch" role="group" aria-label="${h(tr('board.groupAria'))}">
-      <button type="button" class="seg-btn" data-testid="kanban-group-status" data-action="kanban-group" data-id="status" aria-pressed="${group === 'status'}">${h(tr('board.groupStatus'))}</button>
-      <button type="button" class="seg-btn" data-testid="kanban-group-stage" data-action="kanban-group" data-id="stage" aria-pressed="${group === 'stage'}">${h(tr('board.groupStage'))}</button>
-    </div>` : ''}
+    <p class="board-sort meta" data-testid="board-sort" title="${h(tr('board.priorityOrderTitle'))}">${h(tr('board.priorityOrder'))}</p>
   </div>`;
 }
 
@@ -1336,10 +1420,10 @@ function renderBoard() {
   const filter = S.board.phaseFilter || 'all';
   const match = it => filter === 'all' ? true : filter === 'working' ? workingActivityOf(it).live : phaseOf(it) === filter;
   const filtered = {
-    needs: sortLiveFirst(raw.needs.filter(match)),
-    working: sortLiveFirst(raw.working.filter(match)),
-    others: raw.others.filter(match),
-    done: filter === 'all' ? raw.done : [],
+    needs: sortByPriority(raw.needs.filter(match)),
+    working: sortByPriority(raw.working.filter(match)),
+    others: sortByPriority(raw.others.filter(match)),
+    done: filter === 'all' ? sortDone(raw.done) : [],
   };
   const mode = S.ws.prefs.boardView || 'kanban';
   const group = S.board.kanbanGroup || 'status';
@@ -1391,12 +1475,13 @@ function renderWorkingColumnCards(working) {
 }
 
 function renderKanban({ needs, working, others, done }) {
+  const doneEmpty = (S.board.phaseFilter || 'all') !== 'all' ? tr('board.empty.doneFiltered') : tr('board.empty.done');
   const hasLiveWorking = working.some(it => workingActivityOf(it).live);
   const cols = [
     ['needs', tr('board.col.needs'), needs, tr('board.empty.needs')],
     ['working', tr('board.col.working'), working, tr('board.empty.working')],
     ['others', tr('board.col.others'), others, tr('board.empty.others')],
-    ['done', tr('board.col.done'), done.slice(0, 20), tr('board.empty.done')],
+    ['done', tr('board.col.done'), done.slice(0, 20), doneEmpty],
   ];
   return `<div class="kanban" role="region" aria-label="${h(tr('board.kanbanStatusAria'))}">${cols.map(([id, label, list, empty]) => `
     <section class="kcol kcol-${id}" aria-labelledby="kcol-${id}">
@@ -1416,9 +1501,9 @@ function renderStageKanban(openFiltered, done) {
     if (p in byStage) byStage[p].push(it);
     else general.push(it);
   }
-  const rest = [...general, ...done.slice(0, 20)];
+  const rest = [...sortByPriority(general), ...done.slice(0, 20)];
   return `<div class="kanban kanban-stages" role="region" aria-label="${h(tr('board.kanbanStageAria'))}">${SDLC_PHASES.map((p, idx) => {
-    const list = sortLiveFirst(byStage[p]);
+    const list = sortByPriority(byStage[p]);
     const hasLive = list.some(it => workingActivityOf(it).live);
     return `<section class="kcol kcol-${p}" aria-labelledby="kcol-stage-${p}">
       <h2 class="kcol-head" id="kcol-stage-${p}">
@@ -1435,6 +1520,13 @@ function renderStageKanban(openFiltered, done) {
   </details>` : ''}`;
 }
 
+const KSEP = '<span class="sep" aria-hidden="true"></span>';
+function originBadgeHtml(feedEntry) {
+  return feedEntry?.origin === 'self-discovered'
+    ? `<span class="badge badge-origin" title="${h(tr('board.originTitle'))}">${h(tr('board.originDiscovered'))}</span>`
+    : '';
+}
+
 function kanbanCard(item, colId, inStageView = false) {
   const ti = ticketInfoOf(item);
   const meta = itemPlanMeta(item);
@@ -1449,13 +1541,12 @@ function kanbanCard(item, colId, inStageView = false) {
     : colId === 'others' ? ' is-others'
     : SDLC_PHASES.includes(phase) ? ` is-phase-${phase}` : '';
   const phaseLabel = phaseLabelOf(phase);
-  const phaseIdx = SDLC_PHASES.indexOf(phase);
   const showChip = feedEntry?.chip && feedEntry.chip !== phaseLabel;
   const serviceLabel = feedEntry?.service || (item.project ? item.project.split(/[\\/]/).pop() : '');
   const turn = turnOf(item);
   const metaHtml = meta
-    ? `<span>${h(handleOf(meta.lead))}</span><span>·</span><span class="mono">${h(meta.model)}</span><span>·</span><span class="mono">${h(meta.ratio)}</span>`
-    : [serviceLabel ? `<span>${h(serviceLabel)}</span>` : '', turn.kind === 'handoff' ? `<span>${h(tr('board.handoffWait'))}</span>` : ''].filter(Boolean).join('<span>·</span>');
+    ? `<span>${h(handleOf(meta.lead))}</span>${KSEP}<span class="mono">${h(meta.model)}</span>${KSEP}<span class="mono">${h(meta.ratio)}</span>`
+    : [serviceLabel ? `<span>${h(serviceLabel)}</span>` : '', turn.kind === 'handoff' ? `<span>${h(tr('board.handoffWait'))}</span>` : ''].filter(Boolean).join(KSEP);
   const topHtml = [
     inStageView
       ? (colId === 'needs' && !blocked ? `<span class="badge badge-accent">${h(tr('board.badgeNeeds'))}</span>` : colId === 'others' ? `<span class="phase-pill phase-others">${h(tr('board.badgeOthers'))}</span>` : '')
@@ -1463,7 +1554,6 @@ function kanbanCard(item, colId, inStageView = false) {
     blocked ? `<span class="phase-pill phase-blocked">${h(tr('board.badgeBlocked'))}</span>` : '',
     showChip ? `<span class="badge mono">${h(feedEntry.chip)}</span>` : '',
     meta?.goal ? `<span class="badge badge-accent">${h(tr('board.goalTag', { stage: stageDisplay(meta.goal.stage).shortLabel }))}</span>` : '',
-    !inStageView && phaseIdx >= 0 ? `<span class="phase-step mono">${phaseIdx + 1}/5</span>` : '',
   ].filter(Boolean).join('');
   return `<li class="kcard${stateClass}${S.board.newIds.has(item.id) ? ' is-new' : ''}">
     ${topHtml ? `<div class="kcard-top">${topHtml}</div>` : ''}
@@ -1473,7 +1563,7 @@ function kanbanCard(item, colId, inStageView = false) {
     ${metaHtml ? `<div class="kcard-meta">${metaHtml}</div>` : ''}
     ${meta ? `<progress class="meter" value="${meta.pct}" max="100" aria-label="${h(tr('board.progressAria', { pct: meta.pct }))}"></progress>` : ''}
     <div class="kcard-foot">
-      ${ti ? ticketAnchorHtml(ti) : `<span class="meta mono">${h(item.id)}</span>`}
+      <span class="kcard-ids">${ti ? ticketAnchorHtml(ti) : `<span class="meta mono">${h(item.id)}</span>`}${originBadgeHtml(feedEntry)}</span>
       ${colId === 'needs' ? `<button type="button" class="btn btn-quiet" data-action="goto-decision" data-id="${h(item.id)}">${h(tr('board.openDecision'))}</button>` : ''}
     </div>
   </li>`;
@@ -1514,6 +1604,7 @@ function boardRow(item) {
         <span class="phase-pill phase-${phase}">${h(phaseLabelOf(phase))}</span>
         ${blocked ? `<span class="phase-pill phase-blocked">${h(tr('board.badgeBlocked'))}</span>` : ''}
         ${phaseRailHtml(phase, true)}
+        ${originBadgeHtml(feedEntry)}
         ${act.live
           ? `<span class="live-chip" title="${h(act.text)}"><span class="ph-dot col-working is-pulse" aria-hidden="true"></span><span class="live-chip-text">${h(act.text)}</span></span>`
           : `<span class="row-meta">${meta ? `${h(handleOf(meta.lead))} · ${h(meta.model)} · ${h(meta.ratio)}` : h(feedEntry?.service || (item.project ? item.project.split(/[\\/]/).pop() : tr('board.personal')))}</span>`}
@@ -1812,37 +1903,531 @@ function renderAutomation() {
   const panel = $('#panel-automation');
   if (!panel) return;
   const status = S.feed?.status;
+  const lanes = currentLanes();
   const alerts = Array.isArray(S.feed?.alerts) ? S.feed.alerts : [];
+  const liveJudge = findLiveJudgeItem(S.items);
+  const judgeOn = liveJudge ? liveJudge.enabled : S.ws.judgeMode === 'on';
+  const judgeState = (liveJudge ? liveJudge.mode : S.ws.judgeMode) === 'shadow' ? tr('auto.judgeShadow') : judgeOn ? tr('auto.judgeOn') : tr('auto.judgeOff');
+  const judgeDesc = `${judgeState} · ${liveJudge ? (liveJudge.pending ? tr('auto.judgePending') : tr('auto.judgeLive')) : tr('auto.judgeLocal')}`;
+  const feedJudge = normalizeFeedJudge(S.feed);
+  const disc = normalizeFeedDiscoveries(S.feed);
   const views = [['jobs', tr('auto.tab.jobs')], ['limits', tr('auto.tab.limits')], ['runs', tr('auto.tab.runs')]];
+  if (feedJudge) views.push(['judge', tr('auto.tab.judge'), `${feedJudge.stats.decided}/${feedJudge.stats.total}`]);
+  if (disc) views.push(['discoveries', tr('auto.tab.discoveries'), `${disc.pending}/${disc.recent.length}`]);
+  if (!views.some(([id]) => id === S.autoView)) S.autoView = 'jobs';
   preserve(panel, () => {
     panel.innerHTML = `
       ${viewHead('automation', tr('auto.title'), S.feed?.source ? tr('auto.subFeed', { source: S.feed.source }) : tr('auto.subEmpty'))}
       <div class="strip">
         <p class="strip-text"><span class="dot${status?.state === 'running' ? ' dot-working' : ''}" aria-hidden="true"></span>
-          ${h(status?.text || tr('auto.idle'))}${status?.nextRunAt ? ` · ${h(tr('auto.nextRun'))} <span class="mono">${h(String(status.nextRunAt).slice(11, 16))}</span>` : ''}${status?.lanes ? ` · ${h(tr('auto.lanes'))} <span class="mono">${h(status.lanes.busy)}/${h(status.lanes.total)}</span>` : ''}</p>
-        ${switchRow('judge-toggle', 'judge', S.ws.judgeMode === 'on', tr('auto.judge'), S.ws.judgeMode === 'on' ? tr('auto.judgeOn') : tr('auto.judgeOff'))}
+          ${h(status?.text || tr('auto.idle'))}${status?.nextRunAt ? ` · ${h(tr('auto.nextRun'))} <span class="mono">${h(String(status.nextRunAt).slice(11, 16))}</span>` : ''}</p>
+        <div class="strip-actions">
+          <button type="button" class="chip lanes-chip" data-testid="auto-lanes" data-action="open-settings-parallel" aria-label="${h(tr('auto.lanesOpen', { busy: lanes.busy, total: lanes.total }))}">${icon('cpu', 18)}<span>${h(tr('auto.lanes'))}</span><span class="mono">${h(lanes.busy)}/${h(lanes.total)}</span></button>
+          ${feedJudge ? judgePillHtml(feedJudge, liveJudge) : ''}
+          ${switchRow('judge-toggle', 'judge', judgeOn, tr('auto.judge'), judgeDesc)}
+        </div>
       </div>
+      ${feedJudge ? '' : judgePolicySummaryHtml()}
       ${alerts.length ? `<ul class="alerts">${alerts.map(a => `<li><span class="badge ${a.level === 'bad' ? 'tone-risk' : ''}">${h(a.level === 'bad' ? tr('auto.alertBad') : tr('auto.alertWarn'))}</span><span>${h(a.text)}</span></li>`).join('')}</ul>` : ''}
       ${S.feedError ? `<p class="field-error">${h(tr('auto.feedErr', { err: S.feedError }))}</p>` : ''}
       <div class="tabs" role="tablist" aria-label="${h(tr('auto.viewAria'))}">
-        ${views.map(([id, label]) => `<button type="button" role="tab" class="tab" id="atab-${id}" data-action="auto-view" data-id="${id}" aria-selected="${S.autoView === id}" aria-controls="auto-panel" tabindex="${S.autoView === id ? 0 : -1}">${h(label)}</button>`).join('')}
+        ${views.map(([id, label, n]) => `<button type="button" role="tab" class="tab" id="atab-${id}" data-action="auto-view" data-id="${id}" aria-selected="${S.autoView === id}" aria-controls="auto-panel" tabindex="${S.autoView === id ? 0 : -1}">${h(label)}${n ? ` <span class="count mono">${h(n)}</span>` : ''}</button>`).join('')}
       </div>
-      <div id="auto-panel" role="tabpanel" aria-labelledby="atab-${S.autoView}">${renderAutoSubpanel()}</div>`;
+      <div id="auto-panel" role="tabpanel" aria-labelledby="atab-${S.autoView}">${renderAutoSubpanel({ feedJudge, disc, liveJudge })}</div>`;
   });
 }
 
-function renderAutoSubpanel() {
+/* ───────────── Judge transparency & self-discovered issues (feed.judge / feed.discoveries) ───────────── */
+const fmtAt = at => String(at || '').slice(5, 16).replace('T', ' ');
+const JUDGE_VERDICT_CLASS = { decide: 'badge tone-live', escalate: 'badge badge-accent', advice: 'badge', waiting: 'badge', skipped: 'badge', error: 'badge tone-risk' };
+const JUDGE_RISK_CLASS = { low: 'phase-pill phase-general', medium: 'phase-pill phase-evidence', high: 'phase-pill phase-blocked' };
+const DISC_STATUS_CLASS = { 'pending-approval': 'badge badge-accent', filed: 'badge tone-live', dismissed: 'badge', duplicate: 'badge', blocked: 'badge tone-risk' };
+
+function judgeModeOf(feedJudge, liveJudge) {
+  return liveJudge?.mode || feedJudge?.mode || 'off';
+}
+
+function judgePillHtml(feedJudge, liveJudge) {
+  const acc = feedJudge.accuracy;
+  const stat = acc?.state === 'measured'
+    ? tr('judge.pillRate', { days: acc.windowDays, rate: acc.ratePct })
+    : tr('judge.pillDecided', { n: feedJudge.stats.decided });
+  return `<button type="button" class="chip judge-pill" data-testid="judge-pill" data-action="judge-open" aria-label="${h(tr('judge.pillAria'))}">
+    <span class="dot${judgeModeOf(feedJudge, liveJudge) === 'on' ? ' dot-working' : ''}" aria-hidden="true"></span>
+    <span>${h(tr('auto.tab.judge'))} · ${h(tr(`judge.mode.${judgeModeOf(feedJudge, liveJudge)}`))} · ${h(stat)}</span>
+  </button>`;
+}
+
+function verdictFoldHtml(v, keepKey, labels = {}) {
+  const rows = [
+    [labels.against || tr('judge.against'), v.against],
+    [labels.why || tr('judge.why'), v.why],
+    [labels.humanNeeded || tr('judge.humanNeeded'), v.humanNeeded],
+    ...(labels.extra || []),
+  ].filter(([, text]) => text);
+  if (!rows.length) return '';
+  return `<details class="fold" data-keep="${h(keepKey)}" ${S.open.has(keepKey) ? 'open' : ''}>
+    <summary><span>${h(labels.summary || tr('judge.reasoning'))}</span>${icon('down', 18, 'chev')}</summary>
+    <dl class="why">${rows.map(([dt, dd]) => `<div><dt>${h(dt)}</dt><dd class="plain-text">${h(dd)}</dd></div>`).join('')}</dl>
+  </details>`;
+}
+
+function verdictBadgesHtml(v) {
+  return [
+    `<span class="${JUDGE_VERDICT_CLASS[v.decision] || 'badge'}">${h(tr(`judge.verdict.${v.decision}`))}</span>`,
+    v.decision === 'decide' && !v.applied ? `<span class="badge">${h(tr('judge.notApplied'))}</span>` : '',
+    v.risk ? `<span class="${JUDGE_RISK_CLASS[v.risk]}">${h(tr(`judge.risk.${v.risk}`))}</span>` : '',
+    v.confidencePct !== null ? `<span class="badge mono" title="${h(tr('judge.confidence'))}"><span class="vh">${h(tr('judge.confidence'))} </span>${v.confidencePct}%</span>` : '',
+  ].filter(Boolean).join('');
+}
+
+function verdictItemHtml(v, idx) {
+  const ti = v.key ? ticketUrlByKey(v.key) : null;
+  const keepKey = `jv:${v.at || idx}:${v.key}`;
+  return `<li class="li verdict">
+    <span class="li-main">
+      <span class="meta-line"><span class="mono">${h(fmtAt(v.at))}</span>${ti ? ticketAnchorHtml(ti, 'ticket-inline') : v.key ? `<span class="sep mono">${h(v.key)}</span>` : ''}<span class="sep">${h(tr(`judge.kind.${v.kind}`))}</span></span>
+      ${v.title ? `<span class="verdict-title">${h(v.title)}</span>` : ''}
+      <span class="verdict-badges">${verdictBadgesHtml(v)}</span>
+      ${v.option ? `<span class="meta">${h(tr('judge.option', { opt: v.option }))}</span>` : ''}
+      ${verdictFoldHtml(v, keepKey)}
+    </span>
+  </li>`;
+}
+
+/* ───────────── Judge automation policy (Settings section + Automation summary) ───────────── */
+const JUDGE_CONF_KEYS = Object.keys(JUDGE_CONFIDENCE_RANGE);
+const pctOf = ratio => Math.round(ratio * 100);
+
+/** Where the saved policy stands against the factory feed: matched, waiting for a poll, or local only. */
+function judgePolicySyncState(saved = S.ws.judgePolicy) {
+  const feedPolicy = normalizeFeedJudge(S.feed)?.policy || null;
+  if (feedPolicy) return judgePoliciesMatch(saved, feedPolicy) ? 'match' : 'waiting';
+  return findLiveJudgeItem(S.items) ? 'noFeed' : 'local';
+}
+
+function judgePolicySummaryHtml() {
+  const p = normalizeJudgePolicy(S.ws.judgePolicy);
+  const sync = judgePolicySyncState(p);
+  return `<section class="policy-summary" data-testid="judge-policy-summary" aria-labelledby="policy-summary-title">
+    <h2 class="sub-title" id="policy-summary-title">${h(tr('jp.summaryTitle'))}</h2>
+    <div class="policy-pills">
+      ${JUDGE_POLICY_SWITCHES.map(k => `<button type="button" class="chip policy-pill" role="switch" aria-checked="${p[k]}" data-testid="judge-policy-quick-${k}" data-action="judge-policy-quick" data-id="${k}" title="${h(tr(`jp.${k}.desc`))}">
+        <span class="dot${p[k] ? ' dot-on' : ''}" aria-hidden="true"></span><span>${h(tr(`jp.${k}.short`))}</span><span class="meta">${h(tr(p[k] ? 'jp.on' : 'jp.off'))}</span></button>`).join('')}
+      <span class="badge mono" data-testid="judge-policy-conf">${h(tr('jp.confBadge', { pct: pctOf(p.minConfidence) }))}</span>
+      <span class="badge mono" data-testid="judge-policy-ticket-conf">${h(tr('jp.ticketConfBadge', { pct: pctOf(p.ticketFilingMinConfidence) }))}</span>
+      <button type="button" class="btn btn-quiet btn-inline" data-testid="judge-policy-tune" data-action="judge-policy-tune">${icon('settings', 18)}<span>${h(tr('jp.tune'))}</span></button>
+    </div>
+    <p class="meta" data-testid="judge-policy-sync">${h(tr(`jp.sync.${sync}`))}</p>
+  </section>`;
+}
+
+/* ───────────── Parallel agent lanes (Settings → Parallel agents) ───────────── */
+const HOST_REFRESH_MS = 15000;
+const HOST_MIN_GAP_MS = 5000;
+let hostTimer = null;
+let hostFetchedAt = 0;
+
+/** Feed lanes when the factory reports them, otherwise the live board cards over the locally saved maximum. */
+function currentLanes() {
+  const live = S.items.filter(it => workingActivityOf(it).live)
+    .map(it => ({ key: ticketOf(it) || it.link?.label || '', title: cleanTitle(it) }));
+  return normalizeParallelLanes(S.feed, live, S.ws.maxLanes, () => true);
+}
+
+/**
+ * The maximum the picker shows as chosen: an unconfirmed send first, then the factory's setting while its control
+ * card is live, otherwise the locally saved value (so a local-only save never snaps back to the feed's number).
+ */
+function selectedLanes(lanes) {
+  if (S.lanesPending !== null && lanes.source === 'feed' && lanes.configured === S.lanesPending) S.lanesPending = null;
+  if (S.lanesPending !== null) return S.lanesPending;
+  if (lanes.source === 'feed' && findLiveJudgeItem(S.items)) return lanes.configured;
+  return S.ws.maxLanes ?? (lanes.source === 'feed' ? lanes.configured : lanes.total);
+}
+
+function hostSpecLine(host) {
+  const cores = host.perfCores
+    ? `${tr('host.cores', { n: host.cpuCores })} (${tr('host.split', { p: host.perfCores, e: host.effCores })})`
+    : tr('host.cores', { n: host.cpuCores });
+  return [host.cpuModel, cores, host.memTotalGb !== null ? tr('host.mem', { gb: host.memTotalGb }) : ''].filter(Boolean).join(' · ');
+}
+
+function hostMetricHtml(id, label, pct, value) {
+  const known = pct !== null;
+  return `<div class="host-metric">
+    <span class="host-metric-label" id="host-${id}-label">${h(label)}</span>
+    ${known ? `<progress class="meter metric-bar${pct >= 80 ? ' tone-warn' : ''}" max="100" value="${pct}" aria-labelledby="host-${id}-label" aria-describedby="host-${id}-value"></progress>` : ''}
+    <span class="mono host-metric-value" id="host-${id}-value">${h(known ? value : tr('host.na'))}</span>
+  </div>`;
+}
+
+function hostCardHtml(selected) {
+  const host = S.host;
+  const head = `<div class="host-head">
+      <h4 class="judge-policy-label" id="set-host">${h(tr('host.title'))}</h4>
+      <button type="button" class="icon-btn" data-testid="host-refresh" data-action="host-refresh" aria-label="${h(tr('host.refresh'))}"${S.hostLoading ? ' aria-busy="true" aria-disabled="true"' : ''}>${icon('rotate', 18)}</button>
+    </div>`;
+  if (!host) return `<div class="host-card" data-testid="host-card" aria-labelledby="set-host" role="group">${head}<p class="set-note" data-testid="host-fallback">${h(tr('host.fallback'))}</p></div>`;
+  const load = evaluateLanesLoad({ total: selected }, host);
+  const rec = host.recommendedLanes;
+  const atRec = selected === rec;
+  const cpuValue = host.load1 !== null ? tr('host.cpuValue', { pct: host.cpuBusyPct, load: host.load1.toFixed(1) }) : `${host.cpuBusyPct}%`;
+  const memValue = host.memAvailableGb !== null ? tr('host.memValue', { pct: host.memUsedPct, gb: host.memAvailableGb }) : `${host.memUsedPct}%`;
+  const warn = load.overSafe ? tr('host.overSafe', { total: selected, safe: host.maxSafeLanes })
+    : load.overRecommended ? tr('host.overRec', { total: selected, rec }) : '';
+  return `<div class="host-card" data-testid="host-card" aria-labelledby="set-host" role="group">
+    ${head}
+    <p class="meta host-spec" data-testid="host-spec">${h(hostSpecLine(host))}</p>
+    <div class="host-metrics">
+      ${hostMetricHtml('cpu', tr('host.cpu'), host.cpuBusyPct, cpuValue)}
+      ${hostMetricHtml('mem', tr('host.memUse'), host.memUsedPct, memValue)}
+    </div>
+    <div class="lanes-rec" data-testid="lanes-rec" data-level="${load.level}">
+      <p class="lanes-rec-title">${h(tr('host.rec', { n: rec }))}${load.cpuHigh ? ` <span class="badge" data-testid="host-cpu-high">${h(tr('host.cpuHigh'))}</span>` : ''}</p>
+      <p class="meta">${h(tr('host.recDetail', { comfort: host.comfortableLanes, safe: host.maxSafeLanes }))}</p>
+      ${warn ? `<p class="lanes-warn" data-testid="lanes-warn">${icon('alert', 18)}<span>${h(warn)}</span></p>` : ''}
+      <button type="button" class="btn${atRec ? ' btn-quiet' : ''}" data-testid="lanes-apply-recommended" data-action="lanes-apply-recommended" data-id="${rec}"${atRec || S.lanesSending ? ' aria-disabled="true"' : ''}>${h(atRec ? tr('host.applied') : tr('host.apply', { n: rec }))}</button>
+    </div>
+  </div>`;
+}
+
+function parallelSettingsInner() {
+  const lanes = currentLanes();
+  const selected = selectedLanes(lanes);
+  const live = findLiveJudgeItem(S.items);
+  const rec = S.host?.recommendedLanes ?? null;
+  const filled = Math.min(lanes.busy, lanes.total);
+  const shown = lanes.activeKeys.slice(0, 6);
+  const extra = lanes.activeKeys.length - shown.length;
+  const opts = [];
+  for (let n = LANES_RANGE.min; n <= LANES_RANGE.max; n++) opts.push(n);
+  return `
+    <h3 class="sub-title" id="set-parallel-title" tabindex="-1">${h(tr('lanes.title'))}</h3>
+    <p class="set-note">${h(tr('lanes.intro'))}</p>
+    <div class="lanes-now" data-testid="lanes-now">
+      <p class="lanes-readout" data-testid="lanes-readout">${h(lanes.busy > 0 ? tr('lanes.busy', { busy: lanes.busy, total: lanes.total }) : tr('lanes.idle', { total: lanes.total }))}</p>
+      <span class="lane-slots" role="img" aria-label="${h(tr('lanes.slotsAria', { busy: lanes.busy, total: lanes.total }))}">${Array.from({ length: lanes.total }, (_, i) => `<span class="lane-slot${i < filled ? ' is-busy' : ''}"></span>`).join('')}</span>
+    </div>
+    ${shown.length ? `<div class="lanes-active"><span class="meta" id="lanes-active-label">${h(tr('lanes.active'))}</span>
+      <ul class="lane-keys" aria-labelledby="lanes-active-label">${shown.map(k => `<li><span class="badge lane-key" title="${h(tr('lanes.activeChip', { key: k }))}"><span class="lane-key-dot" aria-hidden="true"></span><span class="mono">${h(k)}</span></span></li>`).join('')}${extra > 0 ? `<li><span class="badge">${h(tr('lanes.more', { n: extra }))}</span></li>` : ''}</ul></div>` : ''}
+    <p class="meta">${h(tr(lanes.source === 'feed' ? 'lanes.sourceFeed' : 'lanes.sourceLocal'))}</p>
+    <h4 class="judge-policy-label" id="set-lanes-max">${h(tr('lanes.max'))}</h4>
+    <div class="seg lanes-picker" role="group" aria-labelledby="set-lanes-max">${opts.map(n => `<button type="button" class="seg-btn lane-opt" data-action="lanes-set" data-id="${n}" data-testid="lanes-opt-${n}" aria-pressed="${selected === n}" aria-label="${h(tr(n === rec ? 'lanes.optRec' : 'lanes.opt', { n }))}"${S.lanesSending ? ' aria-disabled="true"' : ''}><span class="mono">${n}</span>${n === rec ? '<span class="rec-dot" aria-hidden="true"></span>' : ''}</button>`).join('')}</div>
+    ${rec !== null ? `<p class="meta lanes-legend"><span class="rec-dot" aria-hidden="true"></span>${h(tr('lanes.recMark'))}</p>` : ''}
+    <p class="set-note">${h(tr(live ? 'lanes.noteLive' : 'lanes.noteLocal'))}${S.lanesPending !== null ? ` · ${h(tr('lanes.pending', { n: S.lanesPending }))}` : ''}</p>
+    ${hostCardHtml(selected)}`;
+}
+
+function parallelSettingsHtml() {
+  return `<section class="set lanes-set" id="set-parallel" data-testid="settings-parallel" aria-labelledby="set-parallel-title">${parallelSettingsInner()}</section>`;
+}
+
+/** Repaint only the Parallel agents section, so a background refresh never disturbs other Settings controls. */
+function paintParallelSettings() {
+  for (const host of [$('#settings')?.open ? $('#settings') : null, WINDOW_KIND === 'settings' ? $('#standalone') : null]) {
+    const section = host?.querySelector('#set-parallel');
+    if (section) preserve(section, () => { section.innerHTML = parallelSettingsInner(); });
+  }
+}
+
+const settingsVisible = () => WINDOW_KIND === 'settings' || Boolean($('#settings')?.open);
+
+/** Re-read CPU/memory telemetry from GET /api/workspace without touching the saved workspace state. */
+async function refreshHost({ manual = false } = {}) {
+  if (S.hostLoading || (!manual && Date.now() - hostFetchedAt < HOST_MIN_GAP_MS)) return;
+  S.hostLoading = true;
+  paintParallelSettings();
+  try {
+    const data = await api('/api/workspace');
+    S.host = normalizeHostTelemetry(data?.host);
+    hostFetchedAt = Date.now();
+  } catch (err) {
+    if (manual) toast(tr('toast.hostFail', { err: err?.message || String(err) }));
+  } finally {
+    S.hostLoading = false;
+    paintParallelSettings();
+  }
+}
+
+/** Refresh now and every HOST_REFRESH_MS while Settings stays open; the timer stops itself once it closes. */
+function watchHost() {
+  void refreshHost();
+  if (hostTimer) return;
+  hostTimer = setInterval(() => {
+    if (!settingsVisible()) { clearInterval(hostTimer); hostTimer = null; return; }
+    if (!document.hidden) void refreshHost();
+  }, HOST_REFRESH_MS);
+}
+
+/** Save the maximum locally and, when the factory control card is live, send exactly one `lanes <N>` reply. */
+async function setMaxLanes(value) {
+  let command;
+  try { command = formatLanesCommand(value); } catch { return; }
+  const n = Number(command.slice('lanes '.length));
+  if (S.lanesSending || n === selectedLanes(currentLanes())) return;
+  S.ws.maxLanes = n;
+  persistWorkspace(true);
+  const live = findLiveJudgeItem(S.items);
+  if (!live) {
+    toast(tr('toast.lanesLocal', { n }));
+    renderAutomation();
+    paintParallelSettings();
+    return;
+  }
+  S.lanesPending = n;
+  S.lanesSending = true;
+  paintParallelSettings();
+  try {
+    await sendItemOp('reply', live.item, { text: command });
+    toast(tr('toast.lanesSent', { n }));
+  } catch (err) {
+    S.lanesPending = null;
+    toast(tr('toast.lanesSendFail', { n, err: err?.message || String(err) }));
+  } finally {
+    S.lanesSending = false;
+    renderAutomation();
+    paintParallelSettings();
+  }
+}
+
+const judgeConfExplain = pct => tr('jp.confExplain', { pct });
+
+function judgePolicySettingsHtml() {
+  const saved = normalizeJudgePolicy(S.ws.judgePolicy);
+  const draft = normalizeJudgePolicy(S.judgeDraft || saved);
+  const dirty = !judgePoliciesMatch(draft, saved);
+  const live = findLiveJudgeItem(S.items);
+  const mode = live ? live.mode : S.ws.judgeMode;
+  const modes = live ? ['on', ...(live.shadowLabel ? ['shadow'] : []), 'off'] : ['on', 'shadow', 'off'];
+  const sync = judgePolicySyncState(saved);
+  const slider = key => {
+    const { min, max, step } = JUDGE_CONFIDENCE_RANGE[key];
+    const v = pctOf(draft[key]);
+    return `<div class="field judge-conf">
+      <label for="jp-${key}">${h(tr(`jp.${key}`))}</label>
+      <div class="range-row">
+        <input type="range" id="jp-${key}" data-testid="jp-${key}" data-judge-conf="${key}" min="${min}" max="${max}" step="${step}" value="${v}" aria-describedby="jp-${key}-explain">
+        <output class="mono range-val" id="jp-${key}-out" for="jp-${key}">${v}%</output>
+      </div>
+      <p class="set-note" id="jp-${key}-explain">${h(judgeConfExplain(v))}</p>
+    </div>`;
+  };
+  return `<section class="set judge-policy" id="set-judge-policy" data-testid="judge-policy-settings" aria-labelledby="set-judge">
+    <h3 class="sub-title" id="set-judge" tabindex="-1">${h(tr('jp.title'))}</h3>
+    <p class="set-note">${h(tr('jp.intro'))}</p>
+    <h4 class="judge-policy-label" id="set-judge-mode">${h(tr('jp.mode'))}</h4>
+    <div class="seg" role="group" aria-labelledby="set-judge-mode">${modes.map(m => `<button type="button" class="seg-btn" data-testid="set-judge-mode-${m}" data-action="judge-mode" data-id="${m}" aria-pressed="${mode === m}">${h(tr(`jp.mode.${m}`))}</button>`).join('')}</div>
+    <p class="set-note">${h(tr(live ? 'jp.modeLive' : 'jp.modeLocal'))}${live?.pending ? ` · ${h(tr('auto.judgePending'))}` : ''}</p>
+    <h4 class="judge-policy-label">${h(tr('jp.switches'))}</h4>
+    <div class="judge-switches">${JUDGE_POLICY_SWITCHES.map(k => switchRow('judge-policy-switch', k, draft[k], tr(`jp.${k}`), tr(`jp.${k}.desc`))).join('')}</div>
+    <h4 class="judge-policy-label">${h(tr('jp.thresholds'))}</h4>
+    <p class="set-note">${h(tr('jp.thresholdNote'))}</p>
+    ${JUDGE_CONF_KEYS.map(slider).join('')}
+    <div class="judge-apply">
+      <button type="button" class="btn btn-primary" data-testid="judge-policy-apply" data-action="judge-policy-apply">${h(tr(live ? 'jp.applyLive' : 'jp.applyLocal'))}</button>
+      ${dirty ? `<button type="button" class="btn btn-quiet" data-action="judge-policy-revert">${h(tr('jp.revert'))}</button>` : ''}
+      <span class="meta" id="jp-dirty" data-testid="judge-policy-dirty" ${dirty ? '' : 'hidden'}>${h(tr('jp.dirty'))}</span>
+    </div>
+    <p class="meta" data-testid="judge-policy-sync-settings">${h(tr(`jp.sync.${sync}`))}</p>
+    <p class="set-note mono judge-cmd">${h(formatJudgePolicyCommand(draft))}</p>
+  </section>`;
+}
+
+/** Live slider feedback without a re-render, so dragging never loses focus or sends anything. */
+function updateJudgeConfLive(input) {
+  const key = input.dataset.judgeConf;
+  if (!JUDGE_CONF_KEYS.includes(key)) return;
+  const base = normalizeJudgePolicy(S.judgeDraft || S.ws.judgePolicy);
+  S.judgeDraft = normalizeJudgePolicy({ ...base, [key]: Number(input.value) / 100 }, base);
+  const v = pctOf(S.judgeDraft[key]);
+  const out = document.getElementById(`jp-${key}-out`);
+  if (out) out.textContent = `${v}%`;
+  const explain = document.getElementById(`jp-${key}-explain`);
+  if (explain) explain.textContent = judgeConfExplain(v);
+  const cmd = input.closest('.judge-policy')?.querySelector('.judge-cmd');
+  if (cmd) cmd.textContent = formatJudgePolicyCommand(S.judgeDraft);
+  const dirty = document.getElementById('jp-dirty');
+  if (dirty) dirty.hidden = judgePoliciesMatch(S.judgeDraft, S.ws.judgePolicy);
+}
+
+/** Save the policy to workspace.json and, when a live judge card exists, send exactly one `policy …` reply. */
+async function saveJudgePolicy(next, { draft = null } = {}) {
+  const policy = normalizeJudgePolicy({ ...next, updatedAt: new Date().toISOString() });
+  S.ws.judgePolicy = policy;
+  S.judgeDraft = draft && !judgePoliciesMatch(draft, policy) ? normalizeJudgePolicy(draft) : null;
+  persistWorkspace(true);
+  const live = findLiveJudgeItem(S.items);
+  if (live) {
+    const command = formatJudgePolicyCommand(policy);
+    try {
+      await sendItemOp('reply', live.item, { text: command });
+      toast(tr('toast.judgePolicySent', { command }));
+    } catch (err) {
+      toast(tr('toast.judgePolicySendFail', { err: err?.message || String(err) }));
+    }
+  } else {
+    toast(tr('toast.judgePolicySaved'));
+  }
+  renderAutomation();
+  renderSettingsHost();
+}
+
+function renderJudgePanel(j, liveJudge) {
+  const mode = judgeModeOf(j, liveJudge);
+  const acc = j.accuracy;
+  const filter = JUDGE_FILTERS.includes(S.judgeFilter) ? S.judgeFilter : 'all';
+  const shown = filterJudgeVerdicts(j.recent, filter);
+  const modes = liveJudge ? ['on', ...(liveJudge.shadowLabel ? ['shadow'] : []), 'off'] : [];
+  const accHtml = !acc ? `<p class="meta">${h(tr('judge.accuracyNone'))}</p>`
+    : acc.state === 'collecting'
+      ? `<p class="judge-acc"><meter class="meter wide" min="0" max="${acc.minDecided}" value="${Math.min(acc.decided, acc.minDecided)}" aria-label="${h(tr('judge.accuracyCollecting', { n: acc.decided, min: acc.minDecided }))}"></meter><span class="meta">${h(tr('judge.accuracyCollecting', { n: acc.decided, min: acc.minDecided }))}</span></p>`
+      : `<p class="judge-acc"><meter class="meter wide${acc.short ? ' tone-risk' : ''}" min="0" max="100" value="${acc.ratePct}"${acc.thresholdPct !== null ? ` low="${acc.thresholdPct}" optimum="100"` : ''} aria-label="${h(tr('judge.accuracyAria'))}"></meter><span class="mono">${h(tr('judge.accuracyRate', { rate: acc.ratePct, n: acc.decided }))}</span>${acc.short && acc.thresholdPct !== null ? `<span class="tone-risk">${h(tr('judge.accuracyShort', { pct: acc.thresholdPct }))}</span>` : ''}${acc.action ? `<span class="meta mono">${h(acc.action)}</span>` : ''}</p>`;
+  return `
+    ${judgePolicySummaryHtml()}
+    <section class="plate judge-plate" aria-labelledby="judge-how">
+      <div class="judge-how">
+        <h2 class="sub-title" id="judge-how">${h(tr('judge.howTitle'))}</h2>
+        <ol class="judge-rules">
+          <li>${h(tr('judge.rule1'))}</li>
+          <li>${h(tr('judge.rule2'))}</li>
+          <li>${h(tr('judge.rule3'))}</li>
+          <li>${h(tr('judge.rule4', { pct: j.minConfidencePct }))}</li>
+        </ol>
+        ${j.rulesSummary.length ? `<details class="fold" data-keep="judge-rules-feed" ${S.open.has('judge-rules-feed') ? 'open' : ''}>
+          <summary><span>${h(tr('judge.rulesFeed'))}</span>${icon('down', 18, 'chev')}</summary>
+          <ul class="judge-rules-feed">${j.rulesSummary.map(r => `<li>${h(r)}</li>`).join('')}</ul>
+        </details>` : ''}
+      </div>
+      <div class="judge-state">
+        ${modes.length ? `<div class="seg judge-mode" role="group" aria-label="${h(tr('judge.modeAria'))}">${modes.map(m => `<button type="button" class="seg-btn" data-testid="judge-mode-${m}" data-action="judge-mode" data-id="${m}" aria-pressed="${mode === m}">${h(tr(`judge.mode.${m}`))}</button>`).join('')}</div>`
+          : `<p><span class="badge${mode === 'on' ? ' tone-live' : ''}">${h(tr(`judge.mode.${mode}`))}</span></p>`}
+        <p class="meta">${h(tr(`judge.modeHint.${mode}`))}${liveJudge?.pending ? ` · ${h(tr('auto.judgePending'))}` : ''}</p>
+        ${modes.length ? '' : `<p class="meta">${h(tr('judge.modeReadOnly'))}</p>`}
+        <h3 class="judge-stats-title">${h(tr('judge.statsTitle', { days: j.stats.windowDays }))}</h3>
+        <dl class="judge-stats">
+          <div><dt>${h(tr('judge.stat.total'))}</dt><dd class="mono">${j.stats.total}</dd></div>
+          <div><dt>${h(tr('judge.stat.applied'))}</dt><dd class="mono">${j.stats.applied}</dd></div>
+          <div><dt>${h(tr('judge.stat.escalated'))}</dt><dd class="mono">${j.stats.escalated}</dd></div>
+          <div><dt>${h(tr('judge.stat.avgConf'))}</dt><dd class="mono">${j.stats.confidenceAvg === null ? '—' : `${Math.round(j.stats.confidenceAvg * 100)}%`}</dd></div>
+          ${j.stats.costUsd !== null ? `<div><dt>${h(tr('judge.stat.cost'))}</dt><dd class="mono">${h(fmtCost(j.stats.costUsd))}</dd></div>` : ''}
+        </dl>
+        <h3 class="judge-stats-title">${h(tr('judge.accuracy', { days: acc?.windowDays || j.stats.windowDays }))}</h3>
+        ${accHtml}
+      </div>
+    </section>
+    <h2 class="sub-title">${h(tr('judge.listTitle'))}</h2>
+    <div class="seg judge-filter" role="group" aria-label="${h(tr('judge.filterAria'))}">
+      ${JUDGE_FILTERS.map(f => `<button type="button" class="seg-btn" data-testid="judge-filter-${f}" data-action="judge-filter" data-id="${f}" aria-pressed="${filter === f}">${h(tr(`judge.filter.${f}`))} <span class="count">${filterJudgeVerdicts(j.recent, f).length}</span></button>`).join('')}
+    </div>
+    ${!j.recent.length ? `<p class="empty-line">${h(tr('judge.empty'))}</p>`
+      : !shown.length ? `<p class="empty-line">${h(tr('judge.emptyFilter'))}</p>`
+      : `<ul class="list">${shown.slice(0, 50).map(verdictItemHtml).join('')}</ul>`}`;
+}
+
+function discoveryItemHtml(d) {
+  const open = d.todoId ? itemById(d.todoId) : null;
+  const jira = d.jiraUrl ? { label: d.jiraKey || 'Jira', url: d.jiraUrl } : d.jiraKey ? ticketUrlByKey(d.jiraKey) : null;
+  const keepKey = `disc:${d.id}`;
+  const action = jira ? ticketAnchorHtml(jira)
+    : open && !open.done ? `<button type="button" class="btn btn-quiet" data-action="goto-decision" data-id="${h(open.id)}">${h(tr('disc.approve'))}</button>`
+    : d.jiraKey ? `<span class="mono">${h(d.jiraKey)}</span>` : '';
+  return `<li class="li discovery">
+    <span class="li-main">
+      <span class="discovery-impact">${h(d.userImpact || d.title)}</span>
+      ${d.userImpact && d.title && d.title !== d.userImpact ? `<span class="meta">${h(d.title)}</span>` : ''}
+      <span class="verdict-badges">
+        <span class="${DISC_STATUS_CLASS[d.status]}">${h(tr(`disc.status.${d.status}`))}</span>
+        ${d.service ? `<span class="phase-pill phase-general">${h(d.service)}</span>` : ''}
+        ${d.confidencePct !== null ? `<span class="badge mono" title="${h(tr('judge.confidence'))}"><span class="vh">${h(tr('judge.confidence'))} </span>${d.confidencePct}%</span>` : ''}
+        ${d.label ? `<span class="badge badge-origin mono">${h(d.label)}</span>` : ''}
+      </span>
+      <span class="meta-line"><span class="mono">${h(fmtAt(d.at))}</span>${d.source ? `<span class="sep">${h(d.source)}</span>` : ''}</span>
+      ${verdictFoldHtml(d, keepKey, { summary: tr('disc.reasoning'), extra: [[tr('disc.evidence'), d.evidenceSummary]] })}
+    </span>
+    ${action ? `<span class="discovery-action">${action}</span>` : ''}
+  </li>`;
+}
+
+function renderDiscoveriesPanel(d) {
+  const scout = S.ws.schedules.find(j => j.id === 'prod-scout');
+  const scoutFeed = scout ? normalizeFeedJobs(S.feed)[scout.id] : null;
+  const scoutLive = jobLiveState(scoutFeed);
+  return `
+    ${scout ? `<div class="strip disc-strip">
+      <p class="strip-text"><span>${h(schedDisplay(scout).name)}</span><span class="meta">${h(scout.enabled ? tr('auto.modeScheduled') : tr('auto.modeManual'))}${scoutLive ? ` · ${h(scoutLive.text)}` : ''}</span></p>
+      <div class="strip-actions">${jobRunButtonHtml(scout, scoutFeed, 'btn btn-primary', tr('disc.scanNow'))}</div>
+    </div>` : ''}
+    <dl class="facts facts-auto">
+      <div><dt>${h(tr('disc.mode'))}</dt><dd>${h(tr(`disc.mode.${d.mode}`))}</dd></div>
+      <div><dt>${h(tr('disc.lastScan'))}</dt><dd class="mono">${d.lastScanAt ? h(fmtAt(d.lastScanAt)) : h(tr('disc.never'))}</dd></div>
+      <div><dt>${h(tr('disc.cap'))}</dt><dd class="mono">${h(tr('disc.capValue', { d: d.cap.dailyUsed, dmax: d.cap.daily, w: d.cap.weeklyUsed, wmax: d.cap.weekly }))}</dd></div>
+      <div><dt>${h(tr('disc.minConf'))}</dt><dd class="mono">${h(tr('disc.minConfValue', { pct: d.minConfidencePct }))}</dd></div>
+      <div><dt>${h(tr('disc.label'))}</dt><dd><span class="badge badge-origin mono">${h(d.label)}</span></dd></div>
+    </dl>
+    <h2 class="sub-title">${h(tr('disc.listTitle'))} <span class="count">${d.recent.length}</span></h2>
+    ${d.recent.length ? `<ul class="list">${d.recent.slice(0, 50).map(discoveryItemHtml).join('')}</ul>` : `<p class="empty-line">${h(tr('disc.empty'))}</p>`}`;
+}
+
+function judgeFoldHtml(item, scope) {
+  const ti = ticketInfoOf(item);
+  const key = ticketOf(item) || item?.link?.label || ti?.label || '';
+  const verdicts = judgeVerdictsForKey(S.feed, key);
+  if (!verdicts.length) return '';
+  const v = verdicts[0];
+  const keepKey = `judge:${scope}:${key}`;
+  const summary = `${tr('judge.foldSummary', { n: verdicts.length, verdict: tr(`judge.verdict.${v.decision}`) })}${v.confidencePct !== null ? ` (${v.confidencePct}%)` : ''}`;
+  const rows = [[tr('judge.against'), v.against], [tr('judge.why'), v.why], [tr('judge.humanNeeded'), v.humanNeeded]].filter(([, text]) => text);
+  return `<details class="fold judge-fold" data-testid="judge-fold" data-keep="${h(keepKey)}" ${S.open.has(keepKey) ? 'open' : ''}>
+    <summary><span>${h(summary)}</span>${icon('down', 18, 'chev')}</summary>
+    <div class="judge-fold-body">
+      <p class="meta-line"><span class="mono">${h(fmtAt(v.at))}</span><span class="sep">${h(tr(`judge.kind.${v.kind}`))}</span>${v.option ? `<span class="sep">${h(tr('judge.option', { opt: v.option }))}</span>` : ''}</p>
+      <span class="verdict-badges">${verdictBadgesHtml(v)}</span>
+      ${rows.length ? `<dl class="why">${rows.map(([dt, dd]) => `<div><dt>${h(dt)}</dt><dd class="plain-text">${h(dd)}</dd></div>`).join('')}</dl>` : ''}
+      ${WINDOW_KIND ? '' : `<button type="button" class="btn btn-quiet btn-inline" data-action="goto-judge">${h(tr('judge.viewAll'))}</button>`}
+    </div>
+  </details>`;
+}
+
+/** Live run state from feed.jobs: label and tone class, or null when the feed says nothing useful. */
+function jobLiveState(feedJob) {
+  if (!feedJob) return null;
+  if (feedJob.status === 'running' || feedJob.status === 'queued') return { text: tr('auto.jobRunning'), cls: 'tone-live' };
+  if (feedJob.status === 'ok') return { text: feedJob.finishedAt ? tr('auto.jobDone', { at: fmtAt(feedJob.finishedAt) }) : tr('auto.jobDone', { at: '' }).replace(/\s*·\s*$/, ''), cls: '' };
+  if (feedJob.status === 'fail') return { text: tr('auto.jobFailed'), cls: 'tone-risk' };
+  return null;
+}
+
+function jobRunButtonHtml(j, feedJob, cls = 'btn btn-quiet', label = tr('auto.noteRun')) {
+  const busy = S.jobRuns.has(j.id) || feedJob?.status === 'running' || feedJob?.status === 'queued';
+  return `<button type="button" class="${cls}" data-testid="job-run-${h(j.id)}" data-action="job-run" data-id="${h(j.id)}"${busy ? ' disabled aria-busy="true"' : ''}>${h(busy ? tr('auto.running') : label)}</button>`;
+}
+
+function jobRowHtml(j, feedJob) {
+  const adv = advisorById(j.ownerAdvisorId);
+  const sd = schedDisplay(j);
+  const live = jobLiveState(feedJob);
+  const tipId = `job-tip-${j.id}`;
+  const title = sd.desc
+    ? `<span class="job-title-wrap"><button type="button" class="job-title-btn" aria-describedby="${h(tipId)}" title="${h(sd.desc)}">${h(sd.name)} <span class="job-info-mark" aria-hidden="true">?</span></button><span class="job-tip" id="${h(tipId)}" role="tooltip">${h(sd.desc)}</span></span>`
+    : `<span>${h(sd.name)}</span>`;
+  return `<li class="li job" data-testid="job-${h(j.id)}">
+    <span class="li-main">${title}
+      <span class="meta">${h(sd.cadence)} · ${h(handleOf(j.ownerAdvisorId))} · ${h(modelTag(adv?.model, adv?.effort))}${j.lastRequestedAt ? ` · ${h(tr('auto.lastReq', { at: j.lastRequestedAt }))}` : ''}</span>
+      ${live ? `<span class="meta job-live"><span class="status ${live.cls}">${h(live.text)}</span>${feedJob.summary ? `<span class="job-summary">${h(feedJob.summary)}</span>` : ''}</span>` : ''}
+    </span>
+    <span class="status${j.enabled ? ' tone-live' : ''}">${h(j.enabled ? tr('auto.modeScheduled') : tr('auto.modeManual'))}</span>
+    <button type="button" class="switch-row switch-only" role="switch" aria-checked="${Boolean(j.enabled)}" data-action="job-toggle" data-id="${h(j.id)}"><span class="vh">${h(sd.name)}</span><span class="switch" aria-hidden="true"></span></button>
+    ${jobRunButtonHtml(j, feedJob)}
+  </li>`;
+}
+
+function renderAutoSubpanel({ feedJudge = null, disc = null, liveJudge = null } = {}) {
+  if (S.autoView === 'judge' && feedJudge) return renderJudgePanel(feedJudge, liveJudge);
+  if (S.autoView === 'discoveries' && disc) return renderDiscoveriesPanel(disc);
   if (S.autoView === 'jobs') {
-    return `<ul class="list">${S.ws.schedules.map(j => {
-      const adv = advisorById(j.ownerAdvisorId);
-      const sd = schedDisplay(j);
-      return `<li class="li job">
-        <span class="li-main"><span>${h(sd.name)}</span><span class="meta">${h(sd.cadence)} · ${h(handleOf(j.ownerAdvisorId))} · ${h(modelTag(adv?.model, adv?.effort))}${j.lastRequestedAt ? ` · ${h(tr('auto.lastReq', { at: j.lastRequestedAt }))}` : ''}</span></span>
-        <span class="status${j.enabled ? ' tone-live' : ''}">${h(j.enabled ? tr('auto.enabled') : tr('auto.paused'))}</span>
-        <button type="button" class="switch-row switch-only" role="switch" aria-checked="${Boolean(j.enabled)}" data-action="job-toggle" data-id="${h(j.id)}"><span class="vh">${h(sd.name)}</span><span class="switch" aria-hidden="true"></span></button>
-        <button type="button" class="btn btn-quiet" data-action="job-run" data-id="${h(j.id)}">${h(tr('run'))}</button>
-      </li>`;
-    }).join('')}</ul>`;
+    const feedJobs = normalizeFeedJobs(S.feed);
+    return `<p class="auto-note">${h(tr('auto.jobsNote'))}</p><ul class="list jobs-list">${S.ws.schedules.map(j => jobRowHtml(j, feedJobs[j.id])).join('')}</ul>`;
   }
   if (S.autoView === 'limits') {
     const health = Array.isArray(S.feed?.health) ? S.feed.health : [];
@@ -1861,7 +2446,7 @@ function renderAutoSubpanel() {
         <dl>${(card.rows || []).map(r => `<dt>${h(r.label)}</dt><dd class="${r.level === 'bad' ? 'tone-risk' : r.level === 'ok' ? 'tone-live' : ''}">${h(r.value)}</dd>`).join('')}</dl>
       </section>`).join('')}</div>` : `<p class="empty-line">${h(tr('auto.healthEmpty'))}</p>`}`;
   }
-  const runs = Array.isArray(S.feed?.runs) ? S.feed.runs.slice(0, 40) : [];
+  const runs = sortRunsNewestFirst(S.feed?.runs).slice(0, 40);
   if (!runs.length) return `<p class="empty-line">${h(tr('auto.runsEmpty'))}</p>`;
   return `<ul class="list">${runs.map(r => {
     const ti = ticketUrlByKey(r.key);
@@ -1973,7 +2558,10 @@ function renderTaskDetail(host, id) {
               <input id="edit-title-input" name="title" value="${h(item.title)}" data-fresh="1">
               <button type="submit" class="btn">${h(tr('save'))}</button>
               <button type="button" class="btn btn-quiet" data-action="cancel-edit-title">${h(tr('cancel'))}</button>
-            </form>` : `<h2 id="layer-title">${h(item.title)}</h2>`}
+            </form>` : (() => {
+              const shown = FACTORY_FIX_TAG_RX.test(String(item.title || '').trim()) ? cleanTitle(item, ti) : item.title;
+              return `<h2 id="layer-title"${shown !== item.title ? ` title="${h(item.title)}"` : ''}>${h(shown)}</h2>`;
+            })()}
         </div>
         ${layerCloseBtn(host)}
       </header>
@@ -1986,6 +2574,8 @@ function renderTaskDetail(host, id) {
         </div>` : ''}
 
         ${renderTerminalCard(item)}
+
+        ${judgeFoldHtml(item, 'task')}
 
         ${subs.length ? `
           <section aria-labelledby="lanes-title">
@@ -2158,6 +2748,8 @@ function renderSettingsContent(host) {
           <div class="field"><label for="app-font">${h(tr('set.fontLabel'))}</label>
             <select id="app-font" data-change="app-font"><option value="">${h(tr('set.fontDefault'))}</option>${S.appState.fonts.map(f => `<option value="${h(f.file)}" ${S.appState.font === f.file ? 'selected' : ''}>${h(f.name)}</option>`).join('')}</select>
           </div></section>` : ''}
+        ${parallelSettingsHtml()}
+        ${judgePolicySettingsHtml()}
         <section class="set" aria-labelledby="set-menu"><h3 class="sub-title" id="set-menu">${h(tr('set.menuOrder'))}</h3>
           <ol class="list">${p.menuOrder.map((id, i, arr) => {
             const hidden = p.menuHidden.includes(id);
@@ -2273,7 +2865,7 @@ async function handleGoalRevise(goalId, feedback) {
 }
 
 /* ───────────── Mutations against Real sdlc-kit Server ───────────── */
-async function submitDecompose(raw) {
+async function submitDecompose(raw, { clearInput = false } = {}) {
   const text = String(raw || '').trim();
   const err = $('#decompose-error');
   if (!text) {
@@ -2283,6 +2875,11 @@ async function submitDecompose(raw) {
   }
   try {
     const res = await api('/api/items', { method: 'POST', body: { text } });
+    if (clearInput) {
+      const input = $('#decompose-input');
+      if (input) input.value = '';
+      S.carriedDrafts.add = '';
+    }
     applyPayload(res);
     const created = [...S.items].reverse().find(it => !it.done && it.title === text) || S.items[0];
     if (created) {
@@ -2293,8 +2890,9 @@ async function submitDecompose(raw) {
       persistWorkspace(true);
       toast(tr('toast.decomposeStarted', { n: plan.subtasks.length, who: handleOf(plan.leadAdvisorId) }));
     }
-    S.board.composer = false;
+    if (clearInput) S.board.composer = false;
     if (S.tab !== 'board') setTab('board'); else renderBoard();
+    tellUnsent();
   } catch (e) {
     toast(tr('toast.taskAddFail', { err: e.message }));
   }
@@ -2336,6 +2934,7 @@ async function askAi(item, question) {
   const engine = entry.engine || entry.engines?.[0]?.id || 'claude';
   entry.messages = [...(entry.messages || []), { role: 'you', text: question }];
   entry.streaming = true;
+  tellUnsent();
   entry.text = '';
   entry.step = { kind: 'think' };
   entry.error = '';
@@ -2372,6 +2971,7 @@ async function askAi(item, question) {
     entry.step = null;
     S.asks.set(item.id, entry);
     if (S.tab === 'inbox' && S.inbox.id === item.id) renderInbox();
+    tellUnsent();
   }
 }
 
@@ -2511,9 +3111,13 @@ function renderAll() {
     renderOpenDetail();
     return;
   }
+  reconcileInboxSelection();
   renderNav();
+  renderTopBanners();
   renderCurrentPanel();
+  applyCarriedToDom();
   renderOpenDetail();
+  tellUnsent();
 }
 
 /* ───────────── Actions Map ───────────── */
@@ -2525,7 +3129,22 @@ const ACTIONS = {
     renderSettingsContent(dlg);
     openLayer(dlg);
     dlg.querySelector('.drawer-close')?.focus();
+    watchHost();
   },
+  'open-settings-parallel': () => {
+    if (WINDOW_KIND === 'settings') { $('#set-parallel-title')?.focus(); return; }
+    const dlg = $('#settings');
+    if (!dlg) return;
+    renderSettingsContent(dlg);
+    openLayer(dlg);
+    const head = dlg.querySelector('#set-parallel-title');
+    head?.scrollIntoView({ block: 'start' });
+    head?.focus({ preventScroll: true });
+    watchHost();
+  },
+  'lanes-set': el => setMaxLanes(Number(el.dataset.id)),
+  'lanes-apply-recommended': () => { if (S.host) return setMaxLanes(S.host.recommendedLanes); },
+  'host-refresh': () => refreshHost({ manual: true }),
   'close-layer': el => closeLayer(el.closest('dialog')),
   'skip-main': () => { $('#main')?.focus(); },
   'open-ticket': (el, e) => { e.preventDefault(); openTicket(el.dataset.url || el.getAttribute('href')); },
@@ -2565,12 +3184,14 @@ const ACTIONS = {
   },
   'menu-reset': () => {
     S.ws.prefs = structuredClone({ ...DEFAULT_PREFS });
+    S.board.kanbanGroup = S.ws.prefs.kanbanGroup;
     persistWorkspace(true); renderAll();
     toast(tr('toast.settingsReset'));
   },
 
   /* Decision Inbox */
   'select-decision': el => {
+    if (el.dataset.id !== S.inbox.id) stashInboxDrafts(true);
     S.inbox.id = el.dataset.id;
     S.inbox.composerLine = null;
     const it = itemById(el.dataset.id);
@@ -2580,6 +3201,7 @@ const ACTIONS = {
     renderInbox();
   },
   'goto-decision': el => {
+    if (el.dataset.id !== S.inbox.id) stashInboxDrafts(true);
     S.inbox.id = el.dataset.id;
     S.inbox.composerLine = null;
     closeLayer(activeDetailDialog());
@@ -2594,6 +3216,7 @@ const ACTIONS = {
     $(`#evtab-${CSS.escape(S.inbox.tab)}`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   },
   'inbox-mode': el => {
+    if (el.dataset.id !== S.inbox.mode) stashInboxDrafts(true);
     S.inbox.mode = el.dataset.id;
     if (S.inbox.mode === 'ask' && S.inbox.id) void ensureAsk(S.inbox.id);
     renderInbox();
@@ -2724,17 +3347,20 @@ const ACTIONS = {
   },
   'kanban-group': el => {
     S.board.kanbanGroup = el.dataset.id === 'stage' ? 'stage' : 'status';
+    S.ws.prefs.kanbanGroup = S.board.kanbanGroup;
+    persistWorkspace(true);
     renderBoard();
   },
   'new-task': () => {
     S.board.composer = !S.board.composer;
     renderBoard();
     if (S.board.composer) $('#decompose-input')?.focus();
+    tellUnsent();
   },
   preset: el => {
     const input = $('#decompose-input');
     if (input) input.value = activePresets()[Number(el.dataset.id)] || '';
-    submitDecompose(input?.value || '');
+    submitDecompose(input?.value || '', { clearInput: true });
   },
   'select-sub': el => { S.layer.subId = el.dataset.id; renderOpenDetail(); },
   'sub-pause': el => mutateSub(el.dataset.id, s => { s.status = 'paused'; s.logTail.push(tr('toast.subPausedLog', { at: timeShort() })); }),
@@ -2814,7 +3440,10 @@ const ACTIONS = {
     handleGoalRevise(el.dataset.id, fb);
   },
   'goal-revise-inbox': el => {
-    const fb = $('#inbox-reply-input')?.value || '';
+    const input = $('#inbox-reply-input');
+    const fb = input?.value || '';
+    if (input) input.value = '';
+    if (S.inbox.id) S.carriedDrafts.replyById.delete(S.inbox.id);
     handleGoalRevise(el.dataset.id, fb);
   },
   'mention-pick': el => {
@@ -2866,15 +3495,124 @@ const ACTIONS = {
   },
 
   /* Automation & Skills */
-  'judge-toggle': () => { S.ws.judgeMode = S.ws.judgeMode === 'on' ? 'off' : 'on'; persistWorkspace(true); renderAutomation(); },
+  'dismiss-alert': el => {
+    const key = String(el.dataset.text || '').replace(/\r\n?/g, '\n').trim();
+    if (key) S.dismissedAlerts.add(key);
+    renderTopBanners();
+  },
+  'confirm-quit': () => {
+    closeLayer($('#quit-dialog'));
+    window.todoApp?.quit?.().catch(() => {});
+  },
+  'judge-toggle': async () => {
+    const live = findLiveJudgeItem(S.items);
+    if (live) {
+      const nextOn = !live.enabled;
+      const choice = nextOn ? live.onLabel : live.offLabel;
+      try {
+        await sendItemOp('reply', live.item, { text: choice });
+        S.ws.judgeMode = nextOn ? 'on' : 'off';
+        persistWorkspace(true);
+        toast(tr('toast.judgeCardSent', { choice }));
+      } catch (err) {
+        toast(err?.message || String(err));
+      }
+      return;
+    }
+    S.ws.judgeMode = S.ws.judgeMode === 'on' ? 'off' : 'on';
+    persistWorkspace(true);
+    renderAutomation();
+  },
   'auto-view': el => { S.autoView = el.dataset.id; renderAutomation(); },
+  'judge-filter': el => { S.judgeFilter = JUDGE_FILTERS.includes(el.dataset.id) ? el.dataset.id : 'all'; renderAutomation(); },
+  'judge-mode': async el => {
+    const live = findLiveJudgeItem(S.items);
+    const mode = el.dataset.id;
+    if (!live) {
+      if (!['on', 'shadow', 'off'].includes(mode) || S.ws.judgeMode === mode) return;
+      S.ws.judgeMode = mode;
+      persistWorkspace(true);
+      renderAutomation();
+      renderSettingsHost();
+      return;
+    }
+    const choice = live[`${mode}Label`];
+    if (!choice || live.mode === mode) return;
+    try {
+      await sendItemOp('reply', live.item, { text: choice });
+      if (mode !== 'shadow') { S.ws.judgeMode = mode; persistWorkspace(true); }
+      toast(tr('toast.judgeCardSent', { choice }));
+    } catch (err) {
+      toast(err?.message || String(err));
+    }
+  },
+  'judge-policy-switch': el => {
+    const key = el.dataset.id;
+    if (!JUDGE_POLICY_SWITCHES.includes(key)) return;
+    const base = normalizeJudgePolicy(S.judgeDraft || S.ws.judgePolicy);
+    S.judgeDraft = { ...base, [key]: !base[key] };
+    renderSettingsHost();
+  },
+  'judge-policy-apply': () => saveJudgePolicy(S.judgeDraft || S.ws.judgePolicy),
+  'judge-policy-revert': () => { S.judgeDraft = null; renderSettingsHost(); },
+  'judge-policy-quick': el => {
+    const key = el.dataset.id;
+    if (!JUDGE_POLICY_SWITCHES.includes(key)) return;
+    const saved = normalizeJudgePolicy(S.ws.judgePolicy);
+    const draft = S.judgeDraft ? { ...normalizeJudgePolicy(S.judgeDraft), [key]: !saved[key] } : null;
+    return saveJudgePolicy({ ...saved, [key]: !saved[key] }, { draft });
+  },
+  'judge-policy-tune': () => {
+    if (WINDOW_KIND === 'settings') { $('#set-judge')?.focus(); return; }
+    const dlg = $('#settings');
+    if (!dlg) return;
+    renderSettingsContent(dlg);
+    openLayer(dlg);
+    watchHost();
+    const head = dlg.querySelector('#set-judge');
+    head?.scrollIntoView({ block: 'start' });
+    head?.focus({ preventScroll: true });
+  },
+  'judge-open': () => {
+    S.autoView = 'judge';
+    renderAutomation();
+    $('#atab-judge')?.focus({ preventScroll: true });
+  },
+  'goto-judge': () => {
+    S.autoView = 'judge';
+    closeLayer(activeDetailDialog());
+    setTab('automation');
+    $('#atab-judge')?.focus({ preventScroll: true });
+  },
   'job-toggle': el => {
     const j = S.ws.schedules.find(x => x.id === el.dataset.id);
     if (j) { j.enabled = !j.enabled; persistWorkspace(true); renderAutomation(); }
   },
-  'job-run': el => {
+  'job-run': async el => {
     const j = S.ws.schedules.find(x => x.id === el.dataset.id);
-    if (j) { j.lastRequestedAt = timeShort(); persistWorkspace(true); renderAutomation(); toast(tr('toast.jobRequested', { name: schedDisplay(j).name })); }
+    if (!j || S.jobRuns.has(j.id)) return;
+    j.lastRequestedAt = timeShort();
+    persistWorkspace(true);
+    const name = schedDisplay(j).name;
+    const feedJob = normalizeFeedJobs(S.feed)[j.id] || null;
+    const liveJudge = findLiveJudgeItem(S.items);
+    if (!liveJudge || !isJobRunnable(j.id, feedJob)) {
+      renderAutomation();
+      toast(tr('toast.jobRequested', { name }));
+      return;
+    }
+    S.jobRuns.add(j.id);
+    renderAutomation();
+    try {
+      await sendItemOp('reply', liveJudge.item, { text: formatRunJobCommand(j.id) });
+      // Only promise a start time when the factory feed reports this job, i.e. it understands run-job.
+      toast(tr(feedJob ? 'toast.jobSent' : 'toast.jobSentUnconfirmed', { name }));
+    } catch (err) {
+      toast(tr('toast.jobSendFail', { name, err: err?.message || String(err) }));
+    } finally {
+      S.jobRuns.delete(j.id);
+      renderAutomation();
+    }
   },
   'skill-view': el => { S.skills.view = el.dataset.id; renderSkills(); },
   'common-toggle': el => {
@@ -2969,6 +3707,7 @@ async function sendChat(raw, explicitKey = '') {
 
   const abort = new AbortController();
   st.sending = true;
+  tellUnsent();
   st.abort = abort;
   st.error = '';
   st.lastQuestion = text;
@@ -3036,6 +3775,7 @@ async function sendChat(raw, explicitKey = '') {
     st.activeSpeaker = null;
     if (partialSaved) void ensureAdvisorChat(key, true);
     if (S.tab === 'advisors' && currentThreadKey() === key) renderChat();
+    tellUnsent();
   }
 }
 
@@ -3108,7 +3848,7 @@ document.addEventListener('submit', async e => {
   if (!form) return;
   e.preventDefault();
   switch (form.dataset.form) {
-    case 'decompose': await submitDecompose($('#decompose-input')?.value); break;
+    case 'decompose': await submitDecompose($('#decompose-input')?.value, { clearInput: true }); break;
     case 'auto-goal': {
       const data = Object.fromEntries(new FormData(form));
       await startAutoGoal(data.title, data.criteria);
@@ -3122,7 +3862,12 @@ document.addEventListener('submit', async e => {
       if (!text || !it) return;
       try {
         await sendItemOp('reply', it, { text });
-        input.value = '';
+        S.carriedDrafts.replyById.delete(it.id);
+        if (S.inbox.id === it.id) {
+          const live = $('#inbox-reply-input');
+          if (live && live.value.trim() === text) live.value = '';
+        }
+        tellUnsent();
         toast(tr('toast.replied'));
       } catch (err) { toast(err.message); }
       break;
@@ -3217,9 +3962,11 @@ document.addEventListener('submit', async e => {
 });
 
 document.addEventListener('input', e => {
+  if (e.target.dataset?.judgeConf) { updateJudgeConfLive(e.target); return; }
   S.lastTypingAt = Date.now();
   if (e.target.id === 'chat-input') updateMentionUi(e.target);
   if (e.target.id === 'decompose-input') { const err = $('#decompose-error'); if (err) err.hidden = true; }
+  tellUnsent();
 });
 
 document.addEventListener('change', e => {
@@ -3269,10 +4016,193 @@ if (CHANNEL) {
 }
 
 /* ───────────── Tauri Desktop Shell Hooks (carry / busy / askQuit / sendHeld) ───────────── */
+let toldUnsent = null;
+function pruneCarriedInboxDrafts() {
+  for (const map of [S.carriedDrafts.replyById, S.carriedDrafts.askById]) {
+    for (const id of map.keys()) {
+      if (!S.items.some(it => it.id === id && needsHuman(it))) map.delete(id);
+    }
+  }
+}
+
+function reconcileInboxSelection() {
+  pruneCarriedInboxDrafts();
+  const pending = decisionItems();
+  const held = heldDecisionItems();
+  const prevInboxId = S.inbox.id;
+  if (!S.inbox.id || (!pending.some(d => d.id === S.inbox.id) && !held.some(d => d.id === S.inbox.id))) {
+    S.inbox.id = pending[0]?.id || held[0]?.id || '';
+  }
+  if (prevInboxId && S.inbox.id !== prevInboxId) {
+    if ($('#inbox-reply-input')) $('#inbox-reply-input').value = '';
+    if ($('#inbox-ask-input')) $('#inbox-ask-input').value = '';
+  }
+}
+
+function hasCarriedDrafts() {
+  const c = S.carriedDrafts;
+  return Boolean(c.replyById.size || c.askById.size || c.add.trim() || c.chat.trim() || c.proto.trim());
+}
+
+function isWorkspaceBusy() {
+  if (S.pendingCarry || hasCarriedDrafts()) return true;
+  const reply = $('#inbox-reply-input')?.value?.trim();
+  const askInput = $('#inbox-ask-input')?.value?.trim();
+  const chatInput = $('#chat-input')?.value?.trim();
+  const addInput = S.board.composer ? $('#decompose-input')?.value?.trim() : '';
+  const protoInput = prototypeView?.getUnsentText?.();
+  const streaming = [...S.advisorChats.values()].some(c => c.sending)
+    || [...S.asks.values()].some(a => a.streaming)
+    || Boolean(prototypeView?.isBusy?.());
+  return Boolean(reply || askInput || chatInput || addInput || protoInput || streaming);
+}
+
+function tellUnsent() {
+  const now = isWorkspaceBusy();
+  S.unsent = now;
+  if (!window.todoApp?.unsent || toldUnsent === now) return;
+  toldUnsent = now;
+  window.todoApp.unsent(now).catch(() => { toldUnsent = null; });
+}
+
+function carryWorkspace() {
+  if (S.pendingCarry) return { ...S.pendingCarry, idle: 1e9 };
+  const replyMap = new Map(S.carriedDrafts.replyById);
+  const askMap = new Map(S.carriedDrafts.askById);
+  const reply = $('#inbox-reply-input')?.value || '';
+  if (S.inbox.id && reply.trim()) replyMap.set(S.inbox.id, reply);
+  const askText = $('#inbox-ask-input')?.value || '';
+  if (S.inbox.id && askText.trim()) askMap.set(S.inbox.id, askText);
+  const drafts = [
+    ...[...replyMap].map(([id, text]) => [id, { reply: text }]),
+    ...[...askMap].map(([id, text]) => [`ask:${id}`, { reply: text }]),
+  ];
+  const proto = prototypeView?.getUnsentText?.() || S.carriedDrafts.proto || '';
+  if (proto.trim()) drafts.push(['proto', { reply: proto }]);
+  const add = (S.board.composer ? $('#decompose-input')?.value : '') || S.carriedDrafts.add || '';
+  const chat = $('#chat-input')?.value || S.carriedDrafts.chat || '';
+  return {
+    idle: S.lastTypingAt ? Math.min(Date.now() - S.lastTypingAt, 1e9) : 1e9,
+    list: { drafts, add },
+    board: { drafts: [], note: chat },
+    memos: {},
+  };
+}
+
+function stashInboxDrafts(clearDom = false) {
+  if (!S.inbox.id) return;
+  const replyEl = $('#inbox-reply-input');
+  if (replyEl) {
+    if (replyEl.value.trim()) S.carriedDrafts.replyById.set(S.inbox.id, replyEl.value);
+    else S.carriedDrafts.replyById.delete(S.inbox.id);
+    if (clearDom) replyEl.value = '';
+  }
+  const askEl = $('#inbox-ask-input');
+  if (askEl) {
+    if (askEl.value.trim()) S.carriedDrafts.askById.set(S.inbox.id, askEl.value);
+    else S.carriedDrafts.askById.delete(S.inbox.id);
+    if (clearDom) askEl.value = '';
+  }
+}
+
+function applyCarriedToDom() {
+  const c = S.carriedDrafts;
+  if (S.inbox.id && c.replyById.has(S.inbox.id) && $('#inbox-reply-input')) {
+    if (!$('#inbox-reply-input').value) $('#inbox-reply-input').value = c.replyById.get(S.inbox.id);
+    c.replyById.delete(S.inbox.id);
+  }
+  if (S.inbox.id && c.askById.has(S.inbox.id) && $('#inbox-ask-input')) {
+    if (!$('#inbox-ask-input').value) $('#inbox-ask-input').value = c.askById.get(S.inbox.id);
+    c.askById.delete(S.inbox.id);
+  }
+  if (c.add && $('#decompose-input')) {
+    S.board.composer = true;
+    const composer = $('#composer');
+    if (composer) composer.hidden = false;
+    if (!$('#decompose-input').value) $('#decompose-input').value = c.add;
+    c.add = '';
+  }
+  if (c.chat && $('#chat-input')) {
+    if (!$('#chat-input').value) $('#chat-input').value = c.chat;
+    c.chat = '';
+  }
+  if (c.proto && prototypeView?.restoreUnsentText) {
+    if (!prototypeView.getUnsentText?.()) prototypeView.restoreUnsentText(c.proto);
+    c.proto = '';
+  }
+}
+
+function restoreCarry() {
+  if (!S.pendingCarry) return;
+  const held = S.pendingCarry;
+  S.pendingCarry = null;
+  const c = S.carriedDrafts;
+  let focusInbox = null;
+  const drafts = Array.isArray(held.list?.drafts) ? held.list.drafts : [];
+  for (const [id, draft] of drafts) {
+    const text = typeof draft?.reply === 'string' ? draft.reply : '';
+    if (!text.trim()) continue;
+    if (id === 'proto') {
+      c.proto = text;
+    } else if (typeof id === 'string' && id.startsWith('ask:')) {
+      const target = id.slice(4);
+      if (S.items.some(it => it.id === target && needsHuman(it))) {
+        c.askById.set(target, text);
+        focusInbox ||= { id: target, mode: 'ask' };
+      }
+    } else if (typeof id === 'string' && S.items.some(it => it.id === id && needsHuman(it))) {
+      c.replyById.set(id, text);
+      focusInbox ||= { id, mode: 'reply' };
+    }
+  }
+  if (typeof held.list?.add === 'string' && held.list.add.trim()) {
+    c.add = held.list.add;
+    S.board.composer = true;
+  }
+  if (typeof held.board?.note === 'string' && held.board.note.trim()) c.chat = held.board.note;
+  // Navigate to the carried draft's surface so the restored input is visible immediately.
+  if (focusInbox) {
+    S.inbox.id = focusInbox.id;
+    S.inbox.mode = focusInbox.mode;
+    setTab('inbox');
+  } else if (c.chat) {
+    setTab('advisors');
+  } else if (c.add) {
+    S.board.composer = true;
+    setTab('board');
+  } else if (c.proto) {
+    setTab('prototypes');
+  } else {
+    applyCarriedToDom();
+  }
+  tellUnsent();
+}
+
+function askQuitWorkspace() {
+  const dlg = $('#quit-dialog');
+  if (!dlg) return false;
+  if (dlg.open) return true;
+  dlg.innerHTML = `
+    <header class="drawer-head">
+      <h2 id="quit-title">${h(tr('quit.title'))}</h2>
+      <button type="button" class="icon-btn drawer-close" data-action="close-layer" aria-label="${h(tr('close'))}">${icon('x', 20)}</button>
+    </header>
+    <div class="drawer-body">
+      <p>${h(tr('quit.body'))}</p>
+      <div class="actions">
+        <button type="button" class="btn btn-primary" data-action="confirm-quit">${h(tr('quit.confirm'))}</button>
+        <button type="button" class="btn" data-action="close-layer">${h(tr('quit.stay'))}</button>
+      </div>
+    </div>`;
+  openLayer(dlg);
+  dlg.querySelector('[data-action="close-layer"]')?.focus();
+  return true;
+}
+
 globalThis.todoPage = {
-  carry: () => ({ idle: Date.now() - S.lastTypingAt, list: {}, board: {}, memos: {} }),
-  busy: () => Boolean($('#inbox-reply-input')?.value?.trim() || $('#chat-input')?.value?.trim() || [...S.advisorChats.values()].some(c => c.sending)),
-  askQuit: () => false,
+  carry: carryWorkspace,
+  busy: isWorkspaceBusy,
+  askQuit: askQuitWorkspace,
   sendHeld: () => {},
 };
 
@@ -3291,15 +4221,23 @@ async function boot() {
       if (st) {
         S.appState = { ...S.appState, ...st };
         if (st.size) root.style.fontSize = `${st.size}%`;
+        if (st.carried) {
+          S.pendingCarry = st.carried;
+          tellUnsent();
+        }
       }
     } catch { /* ignore */ }
   }
   await loadWorkspace(true);
+  hostFetchedAt = Date.now();
+  if (WINDOW_KIND === 'settings') watchHost();
   connectEvents();
   try {
     const initial = await api('/api/items');
     applyPayload(initial);
   } catch { /* EventSource will populate */ }
+  tellUnsent();
+  setInterval(tellUnsent, 1000);
 }
 
 void boot();

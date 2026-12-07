@@ -14,7 +14,7 @@ export const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
 
 export const DEFAULT_PREFS = Object.freeze({
   lang: 'en', theme: 'bone', dock: 'left', form: 'slim', density: 'standard', detailMode: 'sidebar', boardView: 'kanban',
-  menuOrder: [...MENU_IDS], menuHidden: [],
+  kanbanGroup: 'status', menuOrder: [...MENU_IDS], menuHidden: [],
 });
 export const PREF_CHOICES = {
   lang: ['en', 'ko'],
@@ -24,7 +24,24 @@ export const PREF_CHOICES = {
   density: ['cozy', 'standard', 'dense'],
   detailMode: ['sidebar', 'popup', 'window'],
   boardView: ['kanban', 'list'],
+  kanbanGroup: ['status', 'stage'],
 };
+
+// Judge automation policy: which decision kinds the judge may settle on its own, and the confidence it needs.
+// Thresholds are 0..1 ratios; the Settings sliders edit them as whole percents inside JUDGE_CONFIDENCE_RANGE.
+export const JUDGE_POLICY_SWITCHES = ['ticketFiling', 'devPromotion', 'stgPromotion', 'lowRiskChoices'];
+export const JUDGE_CONFIDENCE_RANGE = Object.freeze({
+  minConfidence: Object.freeze({ min: 60, max: 99, step: 1 }),
+  ticketFilingMinConfidence: Object.freeze({ min: 70, max: 99, step: 1 }),
+});
+export const DEFAULT_JUDGE_POLICY = Object.freeze({
+  ticketFiling: false, devPromotion: true, stgPromotion: true, lowRiskChoices: true,
+  minConfidence: 0.8, ticketFilingMinConfidence: 0.9, updatedAt: '',
+});
+
+// Parallel agent lanes: how many tickets the factory may work on at once. Settings edits `maxLanes` inside this
+// range and sends `lanes <N>` to the live factory control card; `defaultTotal` is shown when nothing is known yet.
+export const LANES_RANGE = Object.freeze({ min: 1, max: 8, defaultTotal: 3 });
 
 const OPUS = 'Claude Opus 5.5', SOL = 'GPT-6.2 Sol', ASTRA = 'GPT-6.2 Astra', NEON = 'Gemini 4 Neon';
 
@@ -103,14 +120,26 @@ export const ROOMS = [
     ['mkt', '첫 3초에 보여 줄 장면부터 정해요.']),
 ];
 
+// `desc` is the plain-language tooltip on each job title: what it reads, what it may change, and its safety caps.
 export const SCHEDULES = [
-  ['worker-tick', '워커 틱', '평일 08:00–18:30 · 30분마다', 'it', true],
-  ['morning-scan', '아침 점검 (티켓·메신저)', '평일 08:00', 'pm', true],
-  ['ratchet', '일일 메트릭 래칫 점검', '매일 07:40', 'qa', true],
-  ['memory', '메모리 정리', '매일 02:10', 'rnd', true],
-  ['quota', '구독 한도 폴링', '30분마다', 'finops', true],
-  ['retro', '주간 회고 정리', '금요일 17:00', 'ceo', false],
-].map(([id, name, cadence, ownerAdvisorId, enabled]) => ({ id, name, cadence, ownerAdvisorId, enabled, lastRequestedAt: '' }));
+  ['worker-tick', '워커 틱', '평일 08:00–18:30 · 30분마다', 'it', true,
+    '할 일 보드에서 지금 집을 수 있는 작업 하나를 골라 다음 단계를 진행해요. 사람 결정이 필요한 항목과 고정된 설정 카드는 건드리지 않고, 한 번에 한 작업만 처리해요.'],
+  ['prod-scout', '운영 자가 버그 탐지', '매일 10:00 · 15:00 (또는 수동)', 'qa', false,
+    '운영 로그·오류 지표·최근 배포 기록을 읽기 전용으로 살펴 재현 가능한 버그 후보를 찾아요. 확신도 기준을 넘은 후보만 [운영 자가탐지] 할 일로 올리고, 하루·주간 등록 상한을 지켜요. 운영 데이터나 코드는 바꾸지 않아요.'],
+  ['morning-scan', '아침 점검 (티켓·메신저)', '평일 08:00', 'pm', true,
+    '밤사이 바뀐 티켓과 메신저 언급을 훑어 오늘 할 일 후보를 정리해요. 새 항목만 보드에 제안하고, 이미 있는 할 일과 겹치면 건너뛰어요. 티켓 상태나 메시지는 직접 바꾸지 않아요.'],
+  ['ratchet', '일일 메트릭 래칫 점검', '매일 07:40', 'qa', true,
+    '테스트 통과율·커버리지·빌드 시간 같은 품질 지표를 어제 기준선과 비교해요. 나빠진 지표만 경고로 올리고, 기준선은 좋아졌을 때만 올려요. 코드는 수정하지 않아요.'],
+  ['memory', '메모리 정리', '매일 02:10', 'rnd', true,
+    '최근 결정·근거 메모를 모아 중복을 합치고 오래된 사실에 표시를 남겨요. 원본 기록은 지우지 않고, 요약과 링크만 갱신해요.'],
+  ['quota', '구독 한도 폴링', '30분마다', 'finops', true,
+    '모델 구독의 5시간·주간 사용률을 읽어 한도 화면을 갱신해요. 읽기만 하며, 한도가 85%를 넘으면 경고만 띄우고 작업을 멈추거나 계정을 바꾸지 않아요.'],
+  ['retro', '주간 회고 정리', '금요일 17:00', 'ceo', false,
+    '이번 주 완료·막힘·판정 기록을 모아 회고 초안을 만들어요. 초안만 남기고 다음 주 계획이나 우선순위는 사람이 확정해요.'],
+].map(([id, name, cadence, ownerAdvisorId, enabled, desc]) => ({ id, name, cadence, ownerAdvisorId, enabled, desc, lastRequestedAt: '' }));
+
+/** Jobs the factory can start on request (`run-job <id>` on the live factory control card). */
+export const MANUAL_RUNNABLE_JOBS = Object.freeze(['prod-scout', 'worker-tick', 'morning-scan', 'ratchet', 'memory']);
 
 export const DECOMPOSE_PRESETS = [
   '할 일 보드의 결정 동선을 비교할 인터랙티브 프로토타입 3안을 만들어요.',
@@ -132,8 +161,10 @@ export function defaultState() {
     heldItemIds: [],
     schedules: structuredClone(SCHEDULES),
     judgeMode: 'on',
+    judgePolicy: { ...DEFAULT_JUDGE_POLICY },
     fullAutoMode: true,
     autoGoals: [],
+    maxLanes: null, // 1..LANES_RANGE.max once chosen in Settings; null means "use the factory's own setting"
   };
 }
 
