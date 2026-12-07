@@ -326,6 +326,7 @@ export function createPrototypeView(panel, { api, h, icon, viewHead, jiraSources
       paint();
     });
     for (const [name, key] of [['text', 'text'], ['jira-text', 'jiraText'], ['jira-ref', 'jiraRef'], ['project', 'project']]) {
+      if (state[key]) $(name).value = state[key];
       $(name).addEventListener('input', event => {
         state[key] = event.target.value;
         state.sourceError = null;
@@ -865,8 +866,38 @@ export function createPrototypeView(panel, { api, h, icon, viewHead, jiraSources
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  function unsavedSourceText() {
+    const raw = (state.kind === 'text' ? state.text : state.kind === 'jira' && !state.jiraId ? state.jiraText : '').trim();
+    if (!raw) return '';
+    if (state.draft) {
+      const project = textOf(state.project) || undefined;
+      const current = state.kind === 'text'
+        ? { kind: 'text', text: raw, ...(project && { project }) }
+        : { kind: 'jira', text: raw, ...(textOf(state.jiraRef) && { reference: textOf(state.jiraRef) }), ...(project && { project }) };
+      if (sourceKey(current) === state.draftInput) return '';
+    }
+    return raw;
+  }
+
+  function restoreUnsentText(text) {
+    const value = String(text || '');
+    if (!value.trim()) return;
+    state.kind = 'text';
+    state.text = value;
+    state.draft = null;
+    state.draftInput = '';
+    if (state.lang && $('text')) {
+      $('frame')?.remove();
+      $('text').value = value;
+      paint();
+    }
+  }
+
   return {
     refresh: loadDrafts,
+    isBusy: () => Boolean(state.busy),
+    getUnsentText: unsavedSourceText,
+    restoreUnsentText,
     render(lang) {
       if (!state.lang) mount();
       if (state.lang !== lang) {

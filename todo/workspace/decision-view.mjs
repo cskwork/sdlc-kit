@@ -151,6 +151,14 @@ export function parseWaitingText(rawWaiting, lang = 'ko') {
       /\s*·\s*Jira에 답한 뒤 \[Jira에 답했어요\]를 누르면 공장이 그 답을 읽고 이어가요\.?/g,
       en ? 'After replying in Jira, click the confirmation button below.' : 'Jira에 댓글을 남기신 뒤 아래 완료 버튼을 눌러 주세요.',
     ],
+    [
+      /\s*·\s*앱에서 권장 답을 누르거나 답글을 남기면 공장이 Jira에 반영하고 이어가요\.?/g,
+      en ? 'Use the recommended button or reply below — your agent will update Jira and continue.' : 'Jira에 직접 가지 않고 아래 권장 버튼을 누르거나 답글을 보내면 자동으로 반영돼요.',
+    ],
+    [
+      /\s*·\s*앱에서 권장 답을 누르거나 답글을 남기면 공장이 Jira에 대신 답해요\.?/g,
+      en ? 'Use the recommended button or reply below — your agent will reply on Jira for you.' : 'Jira에 직접 가지 않고 아래 권장 버튼을 누르거나 답글을 보내면 대신 답변해요.',
+    ],
   ];
   for (const [rx, replacementHint] of tailRules) {
     if (rx.test(s)) {
@@ -158,6 +166,9 @@ export function parseWaitingText(rawWaiting, lang = 'ko') {
       if (replacementHint && !hints.includes(replacementHint)) hints.push(replacementHint);
     }
   }
+
+  // Tuck trailing machine trace notes (`· [2026-12-07T10:48:22+09:00 ...] ...`) into rawWaiting (Developer details)
+  s = s.replace(/\s*·\s*\[20\d\d-\d\d-\d\dT[^\]]+\][\s\S]*$/, '').trim();
 
   // Also clean redundant "바꾼 뒤 [했어요]를 누르면 ..." only if it's purely trailing boilerplate
   s = s.replace(/\s*[·—–-]+\s*$/, '').trim();
@@ -484,4 +495,70 @@ export function buildDecisionModel({ item, art = null, goal = null, gate = '', t
     suggestButtonLabel,
     rawWaiting: String(item?.waiting || '').trim(),
   };
+}
+
+/** Sort feed run records newest-first (handles chronological oldest-first feeds safely). */
+export function sortRunsNewestFirst(runs) {
+  if (!Array.isArray(runs) || !runs.length) return [];
+  return runs
+    .map((run, idx) => ({ run, idx, ts: Date.parse(run?.startedAt || run?.endedAt || '') }))
+    .sort((a, b) => {
+      const aOk = Number.isFinite(a.ts);
+      const bOk = Number.isFinite(b.ts);
+      if (aOk && bOk && a.ts !== b.ts) return b.ts - a.ts;
+      if (aOk !== bOk) return aOk ? -1 : 1;
+      return b.idx - a.idx;
+    })
+    .map(entry => entry.run);
+}
+
+/** Detect version drift between the running server/app binary and the kit on disk (B-17). */
+export function kitStaleInfo(kit) {
+  const running = typeof kit?.running === 'string' ? kit.running.trim() : '';
+  const disk = typeof kit?.disk === 'string' ? kit.disk.trim() : '';
+  const server = typeof kit?.server === 'string' ? kit.server.trim() : '';
+  return { stale: Boolean(running && disk && running !== disk), running, disk, server };
+}
+
+/** Extract high-severity (`level === 'bad'`) operational alerts from a feed payload. */
+export function criticalAlerts(feed) {
+  if (!Array.isArray(feed?.alerts)) return [];
+  return feed.alerts
+    .filter(a => a && a.level === 'bad' && String(a.text ?? '').trim())
+    .map(a => ({ ...a, text: String(a.text).replace(/\r\n?/g, '\n').trim() }));
+}
+
+/** Locate a pinned board card that controls the live judge toggle (e.g. choices `켜기 | 끄기` or `on | off`). */
+export function findLiveJudgeItem(items) {
+  if (!Array.isArray(items)) return null;
+  for (const item of items) {
+    if (!item || item.done || !item.pin) continue;
+    const title = String(item.title || '');
+    if (!/(?:judge|판정\s*에이전트)/i.test(title)) continue;
+    const choices = Array.isArray(item.choices) ? item.choices : [];
+    const onLabel = choices.find(c => /^(?:켜기|on)$/i.test(String(c).trim()));
+    const offLabel = choices.find(c => /^(?:끄기|off)$/i.test(String(c).trim()));
+    if (!onLabel || !offLabel) continue;
+    let enabled = null;
+    let pending = false;
+    const events = Array.isArray(item.events) ? item.events : [];
+    if (Number(item.unread) > 0) {
+      const lastReply = [...events].reverse().find(e => e?.who === 'human' && String(e.what || '').startsWith('reply — '));
+      const answer = lastReply ? String(lastReply.what).slice('reply — '.length).trim() : '';
+      if (answer === onLabel) { enabled = true; pending = true; }
+      else if (answer === offLabel) { enabled = false; pending = true; }
+    }
+    if (enabled === null && Number.isInteger(item.pick) && item.pick >= 1 && item.pick <= choices.length) {
+      const picked = choices[item.pick - 1];
+      if (picked === onLabel) enabled = true;
+      else if (picked === offLabel) enabled = false;
+    }
+    if (enabled === null) {
+      if (/(?:켜짐|\bon\b)/i.test(title)) enabled = true;
+      else if (/(?:꺼짐|\boff\b)/i.test(title)) enabled = false;
+      else enabled = true;
+    }
+    return { item, enabled, onLabel, offLabel, pending };
+  }
+  return null;
 }

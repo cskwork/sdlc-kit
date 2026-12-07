@@ -698,6 +698,17 @@ body { font-family: var(--font-user); }
 /* 연결 상태 */
 .conn { margin: 12px var(--pad) 0; padding: 10px 16px; border-radius: var(--r-sm); background: var(--accent-tint); font-size: 15px; }
 .conn.is-error { background: color-mix(in oklab, var(--risk) 10%, transparent); color: var(--risk); }
+.top-banners { display: grid; gap: 8px; margin: 12px var(--pad) 0; }
+.top-banners[hidden] { display: none; }
+.top-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-radius: var(--r-sm); font-size: 14px; line-height: 1.45; }
+.top-banner.is-stale { background: var(--accent-tint); box-shadow: inset 0 0 0 1px var(--hair); color: var(--ink); }
+.top-banner.is-bad { background: color-mix(in oklab, var(--risk) 10%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--risk) 28%, transparent); color: var(--ink); }
+.top-banner-main { display: flex; align-items: center; gap: 8px; min-inline-size: 0; flex: 1 1 260px; }
+.top-banner-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.top-banner .btn { min-block-size: 32px; padding: 4px 10px; font-size: 13px; }
+.nav-count.tone-risk,
+:root:is([data-dock="left"], [data-dock="right"])[data-form="expanded"] .nav-count.tone-risk { color: var(--risk); }
+.auto-note { margin: 0 0 10px; font-size: 14px; color: var(--ink-2); }
 
 /* 티켓 링크: 버튼 안에 넣지 않고 형제로 둔다 */
 .ticket-link {
