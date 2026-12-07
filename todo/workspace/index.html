@@ -17,6 +17,7 @@
     <nav class="nav" id="nav" data-testid="nav-shell" aria-label="Main navigation"></nav>
     <main class="main" id="main" tabindex="-1">
       <p class="conn" id="conn" role="status" hidden></p>
+      <div class="top-banners" id="top-banners" role="region" aria-label="Workspace notices" hidden></div>
       <section class="panel" id="panel-inbox" role="tabpanel" aria-labelledby="h-inbox" data-view="inbox"></section>
       <section class="panel" id="panel-board" role="tabpanel" aria-labelledby="h-board" data-view="board" hidden></section>
       <section class="panel" id="panel-advisors" role="tabpanel" aria-labelledby="h-advisors" data-view="advisors" hidden></section>
@@ -31,6 +32,8 @@
   <dialog class="sheet" id="layer-sheet" aria-labelledby="layer-title"></dialog>
   <dialog class="drawer" id="settings" data-testid="settings-panel" aria-labelledby="settings-title"></dialog>
   <dialog class="sheet sheet-sm" id="run-dialog" aria-labelledby="run-title"></dialog>
+  <dialog class="sheet sheet-sm" id="quit-dialog" aria-labelledby="quit-title"></dialog>
+  <dialog class="lightbox" id="lightbox-dialog" data-testid="evidence-lightbox" aria-labelledby="lightbox-title"></dialog>
   <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 </body>
 </html>

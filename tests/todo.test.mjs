@@ -1648,3 +1648,18 @@ test('atomic temp cleanup: only exact target pid/uuid files older than one hour 
   assert.equal(observedLockedCleanup, true);
   for (const name of safe) assert.equal(readFileSync(join(root, name), 'utf8'), name, `${name} is unrelated, recent or exactly at the one-hour boundary`);
 });
+
+test('working heartbeat cleans stale todo-working.json temp files older than one hour', async t => {
+  const { root, file } = scratch(t);
+  const item = await core.add(file, 'Heartbeat task');
+  const now = Math.floor(Date.now() / 1000) * 1000, uuid = '00000000-0000-4000-8000-000000000000';
+  const stale = `.todo-working.json.999.${uuid}.tmp`;
+  const fresh = `.todo-working.json.998.${uuid}.tmp`;
+  writeFileSync(join(root, stale), 'stale');
+  writeFileSync(join(root, fresh), 'fresh');
+  utimesSync(join(root, stale), new Date(now - 3601000), new Date(now - 3601000));
+  utimesSync(join(root, fresh), new Date(now - 1000), new Date(now - 1000));
+  await core.working(file, item.id, 'running', { now: new Date(now) });
+  assert.equal(existsSync(join(root, stale)), false, 'stale working temp removed');
+  assert.equal(existsSync(join(root, fresh)), true, 'fresh working temp preserved');
+});

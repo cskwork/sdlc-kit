@@ -1,7 +1,10 @@
 // Pure view-model helpers for the Decisions inbox.
 // Translates raw todo/factory metadata into plain-language headlines, clear primary actions,
 // message-draft previews, and non-fabricated recommendations.
-import { glanceOf } from '../status.mjs';
+import { glanceOf, evidenceLinks } from '../status.mjs';
+import { DEFAULT_JUDGE_POLICY, JUDGE_CONFIDENCE_RANGE, JUDGE_POLICY_SWITCHES, MANUAL_RUNNABLE_JOBS, LANES_RANGE } from './defaults.js';
+
+export { LANES_RANGE };
 
 const ESC_MD_HEADING = /^##\s+(.+?)\s*$/;
 
@@ -40,6 +43,157 @@ export function parseMarkdownSections(markdown) {
   return { sections, ordered };
 }
 
+/* ───────────── Factory-fix humanization ───────────── */
+// Factory-fix cards (`[공장 수정] …` / `[Factory fix] …`) carry raw developer diagnostics in their title and brief.
+// These helpers turn them into a plain, scannable sentence; callers keep the original text for tooltips and Developer details.
+
+export const FACTORY_FIX_TAG_RX = /^\[(?:공장 수정|Factory fix)\]\s*/i;
+
+const FACTORY_JARGON = /\b(?:env-human|human-risk|audit-kube|audit-e2e|dev-e2e|check-result|check-intent|check_base|lost-run|lost-lease|reproduce-first|asis-attempts|model_refused|pre-commit-gate)\b/i;
+const TECH_TOKEN_RULES = [
+  /`[^`]*`/,                                                  // inline code
+  /\b[\w./<>-]+\.(?:py|mjs|cjs|js|ts|sh|json|toml|ya?ml)\b/i,  // script / config file names
+  /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/,                        // UPPER_SNAKE error codes
+  /\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/,                        // snake_case identifiers
+  /\b[a-z]+[A-Z][A-Za-z0-9]*\b/,                              // camelCase identifiers
+  /\b[a-z][a-z0-9]*(?:-[a-z0-9]+){2,}\b/,                     // long kebab-case (pre-commit-gate)
+  /"[A-Za-z][^"]{8,}"/,                                       // quoted English error dumps
+  /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{12,}\b/i,      // hex hashes / run ids
+  /\b\w+=\S+/,                                                // key=value
+  /[\w.<>-]+\/[\w.<>-]+\//,                                   // multi-segment paths (runs/<tt>/...)
+  FACTORY_JARGON,
+];
+// A Korean sentence that ends with a short lowercase ASCII word was cut mid-phrase (`…놓쳐 check`).
+const CUT_TAIL_RX = /[가-힣][^\s]*\s+[a-z][a-z0-9_-]{0,15}$/;
+
+/** True when text holds developer jargon (file names, error codes, identifiers, hashes) or a cut-off tail. */
+export function isCrypticFactoryText(text) {
+  const s = String(text || '').trim();
+  if (!s) return false;
+  return TECH_TOKEN_RULES.some(rx => rx.test(s)) || CUT_TAIL_RX.test(s);
+}
+
+const FACTORY_FIX_RULES = [
+  {
+    test: /^\s*lost-run\b/i,
+    ko: () => '실행 중이던 작업 연결이 끊겨 복구가 필요해요',
+    en: () => 'An active worker run lost connection and needs recovery',
+  },
+  {
+    test: /^\s*lost-lease\b/i,
+    ko: () => '작업 잠금(lease)이 만료되어 실행이 중단됐어요',
+    en: () => 'A worker lock lease expired and interrupted the run',
+  },
+  {
+    test: /래칫|ratchet|unclosed_deliver_slugs/i,
+    ko: (s) => {
+      const n = ratchetNumbers(s);
+      if (/unclosed_deliver/i.test(s)) {
+        return n ? `마무리되지 않은 배포 작업이 상한을 넘었어요 (현재 ${n.cur}건 / 상한 ${n.max}건)` : '마무리되지 않은 배포 작업이 상한을 넘었어요';
+      }
+      return n ? `자동화 품질 한도를 넘었어요 (현재 ${n.cur} / 상한 ${n.max})` : '자동화 품질 한도를 넘었어요';
+    },
+    en: (s) => {
+      const n = ratchetNumbers(s);
+      if (/unclosed_deliver/i.test(s)) {
+        return n ? `Unfinished delivery work exceeded the limit (now ${n.cur} / limit ${n.max})` : 'Unfinished delivery work exceeded the limit';
+      }
+      return n ? `Automation quality limit exceeded (now ${n.cur} / limit ${n.max})` : 'Automation quality limit exceeded';
+    },
+  },
+  {
+    test: /model_refused|cybersecurity|flagged for possible|safety refus|보안 정책으로 거절/i,
+    ko: () => 'AI 모델이 보안 정책으로 작업을 거절했지만 자동 재시도로 이어지지 않았어요',
+    en: () => 'AI model safety refusal was not routed to automatic retry',
+  },
+  {
+    test: /pre-commit|검증 영수증|verification receipt/i,
+    ko: () => '작업 안내에 커밋 사전 검증 조건이 빠져 작업자 커밋이 거부됐어요',
+    en: () => 'Commit rejected because build brief omitted pre-commit verification hook',
+  },
+  {
+    test: /preflight|audit-kube|\bnextStep\b|env-human/i,
+    ko: () => '사전 환경 점검이 금지된 직접 연결을 계속 요구해 대기가 풀리지 않았어요',
+    en: () => 'Preflight kept requiring a blocked environment check, keeping ticket paused',
+  },
+  {
+    test: /verifier-field-missing|검증 artifact|verification artifact|(?:결과|검증).*(?:덮었|덮어)/i,
+    ko: () => '작업 결과 파일과 검증 결과 파일 경로가 겹쳐 검증이 실패했어요',
+    en: () => 'Worker output overwrote the verification artifact at the same path',
+  },
+  {
+    test: /check-intent|reproduce-first|asis-attempts/i,
+    ko: () => '재현 확인 로그 파일 이름 규칙이 맞지 않아 검사가 실패했어요',
+    en: () => 'Reproduction log file naming mismatch failed the check',
+  },
+  {
+    test: /\binbox\b|\bhandled\b|쓰기 범위|human-risk|duplicate comment|중복 댓글/i,
+    ko: () => '작업 지시서와 자동화 규칙이 충돌해 실패로 처리됐어요',
+    en: () => 'Work order conflicted with automation rules and was marked failed',
+  },
+  {
+    test: /check-result|\bexit\b|\brequirements\b/i,
+    ko: () => '작업 결과 검증 형식이 맞지 않아 자동 진행이 멈췄어요',
+    en: () => 'Result validation format mismatch paused automation',
+  },
+];
+
+function ratchetNumbers(s) {
+  const m = s.match(/현재\s*(\d+)\s*[,·/]?\s*상한\s*(\d+)/) || s.match(/current\s*(\d+)\s*[,·/]?\s*(?:limit|max)\s*(\d+)/i);
+  return m ? { cur: m[1], max: m[2] } : null;
+}
+
+const HUMAN_TITLE_MAX = 75;
+
+/** Cap text at a word boundary (never mid-word), adding an ellipsis only when cut. */
+function capAtWord(text, max = HUMAN_TITLE_MAX) {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s,·:;—–-]+$/, '')}…`;
+}
+
+/** Strip developer tokens from text and return the readable remainder (may be empty). */
+function stripFactoryJargon(text) {
+  let s = String(text || '');
+  s = s.replace(/`[^`]*`/g, ' ')
+    .replace(/["“][^"”]*["”]/g, ' ')
+    .replace(/'[A-Za-z][^']{8,}'/g, ' ')
+    .replace(/\b\w+=\S+/g, ' ')
+    .replace(/[\w.<>-]*\/[\w./<>-]+/g, ' ')
+    .replace(/\b[\w<>-]+\.(?:py|mjs|cjs|js|ts|sh|json|toml|ya?ml)\b/gi, ' ')
+    .replace(/\b[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\b/g, ' ')
+    .replace(/\b[a-z]+[A-Z][A-Za-z0-9]*\b/g, ' ')
+    .replace(/\b[a-z][a-z0-9]*(?:-[a-z0-9]+){2,}\b/g, ' ')
+    .replace(new RegExp(FACTORY_JARGON.source, 'gi'), ' ')
+    .replace(/\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{12,}\b/gi, ' ');
+  // Drop a dangling half-cut ASCII tail after Korean text (`…놓쳐 check`).
+  s = s.replace(/\s+/g, ' ').trim();
+  if (CUT_TAIL_RX.test(s)) s = s.replace(/\s+[a-z][a-z0-9_-]{0,15}$/, '');
+  return s
+    .replace(/\(\s*\)|\[\s*\]/g, ' ')
+    .replace(/\s+([,.·:;)])/g, '$1')
+    .replace(/(^|\s)[,.·:;]+(?=\s|$)/g, '$1')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s,.·:;—–-]+|[\s,·:;—–-]+$/g, '')
+    .trim();
+}
+
+/** Turn cryptic factory-fix diagnostics into a plain sentence; clean text is returned untouched. */
+export function humanizeFactoryFixText(text, lang = 'ko') {
+  const raw = String(text ?? '');
+  const s = raw.trim();
+  if (!s || !isCrypticFactoryText(s)) return raw;
+  const en = lang === 'en';
+  for (const rule of FACTORY_FIX_RULES) {
+    if (rule.test.test(s)) return en ? rule.en(s) : rule.ko(s);
+  }
+  const rest = stripFactoryJargon(s);
+  const readable = en ? rest.length >= 10 && /[A-Za-z가-힣]{3}/.test(rest) : rest.length >= 10 && /[가-힣]/.test(rest);
+  if (readable) return capAtWord(rest);
+  return en ? 'Recurring internal automation error needs a fix' : '반복되는 자동화 내부 오류를 수정해야 해요';
+}
+
 /** Remove duplicated ticket keys and internal machine tags from an item title while preserving tag meaning. */
 export function cleanDecisionTitle(rawTitle, ticketLabel = '', lang = 'ko') {
   const raw = String(rawTitle || '').trim();
@@ -47,9 +201,10 @@ export function cleanDecisionTitle(rawTitle, ticketLabel = '', lang = 'ko') {
   let text = raw;
   let originTag = '';
   let decisionCode = '';
+  const isFactoryFix = FACTORY_FIX_TAG_RX.test(raw);
 
   const tagPatterns = [
-    [/^\[공장 수정\]\s*/i, en ? 'Automation fix' : '자동화 오류 수정'],
+    [FACTORY_FIX_TAG_RX, en ? 'Automation fix' : '자동화 오류 수정'],
     [/^\[심사 승인\]\s*/i, en ? 'Staging approval' : '심사 배포 승인'],
     [/^\[공장 알림\]\s*/i, en ? 'Automation notice' : '자동화 안내'],
     [/^\[결정\s+(D\d+)\]\s*/i, 'DECISION'],
@@ -71,7 +226,18 @@ export function cleanDecisionTitle(rawTitle, ticketLabel = '', lang = 'ko') {
     const escaped = ticketLabel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     text = text.replace(new RegExp(`^(?:\\[${escaped}\\]|${escaped})\\s*[·—–:-]?\\s*`), '').trim();
   }
-  return { text: text || raw, originTag, decisionCode };
+  const rawHeadline = text || raw;
+  const human = isFactoryFix ? humanizeFactoryFixText(rawHeadline, lang).trim() : rawHeadline;
+  const wasHumanized = Boolean(human && human !== rawHeadline);
+  return {
+    text: wasHumanized ? human : rawHeadline,
+    originTag,
+    decisionCode,
+    isFactoryFix,
+    wasHumanized,
+    rawHeadline,
+    originalText: raw,
+  };
 }
 
 /** Strip internal wait prefixes (`공장 대기 — env-human:`) and repetitive tail boilerplate into structured fields. */
@@ -151,6 +317,14 @@ export function parseWaitingText(rawWaiting, lang = 'ko') {
       /\s*·\s*Jira에 답한 뒤 \[Jira에 답했어요\]를 누르면 공장이 그 답을 읽고 이어가요\.?/g,
       en ? 'After replying in Jira, click the confirmation button below.' : 'Jira에 댓글을 남기신 뒤 아래 완료 버튼을 눌러 주세요.',
     ],
+    [
+      /\s*·\s*앱에서 권장 답을 누르거나 답글을 남기면 공장이 Jira에 반영하고 이어가요\.?/g,
+      en ? 'Use the recommended button or reply below — your agent will update Jira and continue.' : 'Jira에 직접 가지 않고 아래 권장 버튼을 누르거나 답글을 보내면 자동으로 반영돼요.',
+    ],
+    [
+      /\s*·\s*앱에서 권장 답을 누르거나 답글을 남기면 공장이 Jira에 대신 답해요\.?/g,
+      en ? 'Use the recommended button or reply below — your agent will reply on Jira for you.' : 'Jira에 직접 가지 않고 아래 권장 버튼을 누르거나 답글을 보내면 대신 답변해요.',
+    ],
   ];
   for (const [rx, replacementHint] of tailRules) {
     if (rx.test(s)) {
@@ -158,6 +332,9 @@ export function parseWaitingText(rawWaiting, lang = 'ko') {
       if (replacementHint && !hints.includes(replacementHint)) hints.push(replacementHint);
     }
   }
+
+  // Tuck trailing machine trace notes (`· [2026-12-07T10:48:22+09:00 ...] ...`) into rawWaiting (Developer details)
+  s = s.replace(/\s*·\s*\[20\d\d-\d\d-\d\dT[^\]]+\][\s\S]*$/, '').trim();
 
   // Also clean redundant "바꾼 뒤 [했어요]를 누르면 ..." only if it's purely trailing boilerplate
   s = s.replace(/\s*[·—–-]+\s*$/, '').trim();
@@ -271,6 +448,11 @@ function stripFieldPrefix(value) {
     .trim();
 }
 
+/** True for factory-fix items: a `[공장 수정]` / `[Factory fix]` title or a `공장 수정 필요 —` wait line. */
+export function isFactoryFixItem(item) {
+  return FACTORY_FIX_TAG_RX.test(String(item?.title || '').trim()) || /^공장 수정 필요\s*[—–:-]/.test(String(item?.waiting || '').trim());
+}
+
 /** Extract concise plain-language context facts (never using `item.suggest`). */
 export function extractContextFacts(item, art, lang = 'ko') {
   const en = lang === 'en';
@@ -278,17 +460,28 @@ export function extractContextFacts(item, art, lang = 'ko') {
   const glance = art?.markdown ? glanceOf(art.markdown) : null;
   const fields = glance?.fields || {};
   const seen = new Set();
+  const isFactoryFix = isFactoryFixItem(item);
 
+  // Factory-fix facts are humanized for the card body; the exact original rides along as `raw` for Developer details.
   const pushFact = (label, raw) => {
-    const text = stripFieldPrefix(raw);
-    if (!text || text.length < 3) return;
+    const original = stripFieldPrefix(raw);
+    if (!original || original.length < 3) return;
+    const human = isFactoryFix ? humanizeFactoryFixText(original, lang).trim() : original;
+    const text = human || original;
     const norm = text.replace(/\s+/g, ' ').toLowerCase();
     if (seen.has(norm)) return;
     seen.add(norm);
-    facts.push({ label, text });
+    facts.push(text !== original ? { label, text, raw: original } : { label, text });
   };
 
-  if (fields.background) pushFact(en ? 'Current state' : '지금 상황', fields.background);
+  let background = fields.background;
+  if (!background && isFactoryFix && art?.markdown) {
+    // Factory-fix briefs may describe the problem in a `## 어떤 문제가 반복됐나요` section instead of the glance.
+    const { sections } = parseMarkdownSections(art.markdown);
+    const entry = sections.get('어떤 문제가 반복됐나요') || sections.get('what keeps repeating') || sections.get('background');
+    background = String(entry?.text || '').split(/\r?\n\s*\r?\n/)[0].replace(/^\s*[-*]\s+/gm, '').replace(/\s+/g, ' ').trim();
+  }
+  if (background) pushFact(en ? 'Current state' : '지금 상황', background);
   if (fields['what changes']) pushFact(en ? 'What changes' : '바뀌는 것', fields['what changes']);
   if (fields.why && fields.why !== fields['what changes']) pushFact(en ? 'Why now' : '필요한 이유', fields.why);
   if (fields.uncertain) pushFact(en ? 'Least certain' : '불확실한 점', fields.uncertain);
@@ -415,10 +608,18 @@ export function buildDecisionModel({ item, art = null, goal = null, gate = '', t
   const manualMessage = kind !== 'message' ? detectManualMessageTask(calloutText || item?.waiting || '', lang) : null;
 
   // Context facts (exclude any fact identical to headline or askText)
-  const contextFacts = extractContextFacts(item, art, lang).filter(f => {
+  const allFacts = extractContextFacts(item, art, lang);
+  const contextFacts = allFacts.filter(f => {
     const nf = norm(f.text);
     return nf !== norm(headline) && nf !== norm(askText);
   });
+
+  // Exact technical originals of anything humanized above, so engineers lose nothing in Developer details.
+  const devDetails = [];
+  if (titleInfo.wasHumanized) devDetails.push({ label: en ? 'Original title' : '원래 제목', text: titleInfo.rawHeadline });
+  for (const f of allFacts) {
+    if (f.raw && !devDetails.some(d => d.text === f.raw)) devDetails.push({ label: en ? `Original ${f.label.toLowerCase()}` : `원문 ${f.label}`, text: f.raw });
+  }
 
   // Honest recommendation — ONLY when real recommendation evidence exists (no fabricated % or boilerplate)
   const parseAiPick = () => {
@@ -470,6 +671,9 @@ export function buildDecisionModel({ item, art = null, goal = null, gate = '', t
     decisionCode: waitInfo.decisionCode || titleInfo.decisionCode,
     listTitle: titleInfo.text,
     headline,
+    isFactoryFix: titleInfo.isFactoryFix || waitInfo.factoryFix,
+    rawTitle: titleInfo.wasHumanized ? titleInfo.originalText : '',
+    devDetails,
     askText,
     calloutText,
     askHint,
@@ -484,4 +688,534 @@ export function buildDecisionModel({ item, art = null, goal = null, gate = '', t
     suggestButtonLabel,
     rawWaiting: String(item?.waiting || '').trim(),
   };
+}
+
+/** Sort feed run records newest-first (handles chronological oldest-first feeds safely). */
+export function sortRunsNewestFirst(runs) {
+  if (!Array.isArray(runs) || !runs.length) return [];
+  return runs
+    .map((run, idx) => ({ run, idx, ts: Date.parse(run?.startedAt || run?.endedAt || '') }))
+    .sort((a, b) => {
+      const aOk = Number.isFinite(a.ts);
+      const bOk = Number.isFinite(b.ts);
+      if (aOk && bOk && a.ts !== b.ts) return b.ts - a.ts;
+      if (aOk !== bOk) return aOk ? -1 : 1;
+      return b.idx - a.idx;
+    })
+    .map(entry => entry.run);
+}
+
+/** Detect version drift between the running server/app binary and the kit on disk (B-17). */
+export function kitStaleInfo(kit) {
+  const running = typeof kit?.running === 'string' ? kit.running.trim() : '';
+  const disk = typeof kit?.disk === 'string' ? kit.disk.trim() : '';
+  const server = typeof kit?.server === 'string' ? kit.server.trim() : '';
+  return { stale: Boolean(running && disk && running !== disk), running, disk, server };
+}
+
+/** Extract high-severity (`level === 'bad'`) operational alerts from a feed payload. */
+export function criticalAlerts(feed) {
+  if (!Array.isArray(feed?.alerts)) return [];
+  return feed.alerts
+    .filter(a => a && a.level === 'bad' && String(a.text ?? '').trim())
+    .map(a => ({ ...a, text: String(a.text).replace(/\r\n?/g, '\n').trim() }));
+}
+
+/**
+ * Locate a pinned board card that controls the live judge mode. Accepts the legacy two-choice card
+ * (`켜기 | 끄기` / `on | off`) and the three-choice card (`켜기 | 기록만 | 끄기` / `on | shadow | off`).
+ * `enabled` stays true only for `on`, so the legacy on/off switch keeps its meaning.
+ */
+export function findLiveJudgeItem(items) {
+  if (!Array.isArray(items)) return null;
+  for (const item of items) {
+    if (!item || item.done || !item.pin) continue;
+    const title = String(item.title || '');
+    if (!/(?:judge|판정\s*에이전트)/i.test(title)) continue;
+    const choices = Array.isArray(item.choices) ? item.choices : [];
+    const onLabel = choices.find(c => /^(?:켜기|on)$/i.test(String(c).trim()));
+    const offLabel = choices.find(c => /^(?:끄기|off)$/i.test(String(c).trim()));
+    if (!onLabel || !offLabel) continue;
+    const shadowLabel = choices.find(c => /^(?:기록만|shadow)$/i.test(String(c).trim())) || '';
+    const modeOf = label => label === onLabel ? 'on' : label === offLabel ? 'off' : shadowLabel && label === shadowLabel ? 'shadow' : null;
+    let mode = null;
+    let pending = false;
+    const events = Array.isArray(item.events) ? item.events : [];
+    if (Number(item.unread) > 0) {
+      const lastReply = [...events].reverse().find(e => e?.who === 'human' && String(e.what || '').startsWith('reply — '));
+      const answer = lastReply ? String(lastReply.what).slice('reply — '.length).trim() : '';
+      mode = modeOf(answer);
+      if (mode) pending = true;
+    }
+    if (mode === null && Number.isInteger(item.pick) && item.pick >= 1 && item.pick <= choices.length) {
+      mode = modeOf(choices[item.pick - 1]);
+    }
+    if (mode === null) {
+      if (/(?:기록만|\bshadow\b)/i.test(title)) mode = 'shadow';
+      else if (/(?:켜짐|\bon\b)/i.test(title)) mode = 'on';
+      else if (/(?:꺼짐|\boff\b)/i.test(title)) mode = 'off';
+      else mode = 'on';
+    }
+    return { item, mode, enabled: mode === 'on', onLabel, shadowLabel, offLabel, pending };
+  }
+  return null;
+}
+
+/* ───────────── Judge & self-discovery feed view models (todo-feed.json v1, additive fields) ───────────── */
+const JUDGE_MODES = ['on', 'shadow', 'off'];
+const JUDGE_DECISIONS = ['decide', 'escalate', 'advice', 'waiting', 'skipped', 'error'];
+const JUDGE_KINDS = ['choice', 'human-risk', 'stg', 'promotion', 'sql-dev'];
+const DISCOVERY_STATUSES = ['pending-approval', 'filed', 'dismissed', 'duplicate', 'blocked'];
+export const JUDGE_FILTERS = ['all', 'decided', 'escalated', 'promotion'];
+
+const isObj = v => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+const str = (v, max = 2000) => (typeof v === 'string' ? v.replace(/\r\n?/g, '\n').trim().slice(0, max) : '');
+const num = (v, fallback = 0) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : fallback);
+const count = v => Math.max(0, Math.round(num(v, 0)));
+/** Confidence/rate as a 0..1 ratio; accepts 0..1 or 0..100 input, null when missing. */
+export function toRatio(v) {
+  if (v === null || v === undefined || v === '' || !Number.isFinite(Number(v))) return null;
+  const n = Number(v);
+  const r = n > 1 ? n / 100 : n;
+  return Math.min(1, Math.max(0, r));
+}
+const pct = r => (r === null ? null : Math.round(r * 100));
+const tsOf = at => { const ts = Date.parse(at || ''); return Number.isFinite(ts) ? ts : -Infinity; };
+const newestFirst = list => list
+  .map((v, idx) => ({ v, idx, ts: tsOf(v.at) }))
+  .sort((a, b) => (b.ts - a.ts) || (b.idx - a.idx))
+  .map(e => e.v);
+const httpsUrl = u => { const s = str(u, 600); return /^https:\/\/[^\s"'<>]+$/i.test(s) ? s : ''; };
+
+function normalizeVerdict(v) {
+  if (!isObj(v)) return null;
+  const decision = JUDGE_DECISIONS.includes(v.decision) ? v.decision : 'error';
+  const kind = JUDGE_KINDS.includes(v.kind) ? v.kind : 'choice';
+  const risk = ['low', 'medium', 'high'].includes(v.risk) ? v.risk : '';
+  const confidence = toRatio(v.confidence);
+  return {
+    at: str(v.at, 64), kind, key: str(v.key, 64), title: str(v.title, 400), decision,
+    applied: v.applied === true, option: str(v.option, 400), risk, confidence, confidencePct: pct(confidence),
+    against: str(v.against), why: str(v.why), humanNeeded: str(v.humanNeeded),
+    costUsd: v.costUsd === null || v.costUsd === undefined ? null : num(v.costUsd, null),
+  };
+}
+
+const policyBool = (v, fallback) => {
+  if (typeof v === 'boolean') return v;
+  const s = typeof v === 'string' ? v.trim().toLowerCase() : '';
+  if (['on', 'true', 'yes', '1'].includes(s)) return true;
+  if (['off', 'false', 'no', '0'].includes(s)) return false;
+  return Boolean(fallback);
+};
+const policyRatio = (v, fallback, key) => {
+  const { min, max } = JUDGE_CONFIDENCE_RANGE[key];
+  const r = toRatio(v) ?? toRatio(fallback) ?? DEFAULT_JUDGE_POLICY[key];
+  return Math.min(max, Math.max(min, Math.round(r * 100))) / 100;
+};
+
+/**
+ * Judge automation policy with every field present: four on/off switches plus two confidence ratios clamped to
+ * the Settings slider ranges (60–99% and 70–99%). Switches accept booleans or `on|off`; ratios accept 0..1 or
+ * 0..100. Missing or invalid fields fall back to `fallback`, then to DEFAULT_JUDGE_POLICY.
+ */
+export function normalizeJudgePolicy(raw, fallback = DEFAULT_JUDGE_POLICY) {
+  const src = isObj(raw) ? raw : {};
+  const fb = isObj(fallback) ? fallback : DEFAULT_JUDGE_POLICY;
+  const out = {};
+  for (const key of JUDGE_POLICY_SWITCHES) out[key] = policyBool(src[key], fb[key] ?? DEFAULT_JUDGE_POLICY[key]);
+  for (const key of Object.keys(JUDGE_CONFIDENCE_RANGE)) out[key] = policyRatio(src[key], fb[key], key);
+  out.updatedAt = str(src.updatedAt, 64) || str(fb.updatedAt, 64);
+  return out;
+}
+
+/** True when two policies agree on every switch and threshold (updatedAt is ignored). */
+export function judgePoliciesMatch(a, b) {
+  if (!isObj(a) || !isObj(b)) return false;
+  const x = normalizeJudgePolicy(a), y = normalizeJudgePolicy(b);
+  return [...JUDGE_POLICY_SWITCHES, ...Object.keys(JUDGE_CONFIDENCE_RANGE)].every(k => x[k] === y[k]);
+}
+
+/** The single-line `policy …` reply the factory reads from the live judge card. */
+export function formatJudgePolicyCommand(policy) {
+  const p = normalizeJudgePolicy(policy);
+  return ['policy',
+    ...JUDGE_POLICY_SWITCHES.map(k => `${k}=${p[k] ? 'on' : 'off'}`),
+    ...Object.keys(JUDGE_CONFIDENCE_RANGE).map(k => `${k}=${p[k].toFixed(2)}`),
+  ].join(' ');
+}
+
+/** Defensive view of `feed.judge`; null when the feed has no judge block (v1 feeds stay unchanged). */
+export function normalizeFeedJudge(feed) {
+  const j = feed?.judge;
+  if (!isObj(j)) return null;
+  const minConfidence = toRatio(j.minConfidence) ?? 0.8;
+  const recent = newestFirst((Array.isArray(j.recent) ? j.recent : []).map(normalizeVerdict).filter(Boolean)).slice(0, 200);
+  const s = isObj(j.stats) ? j.stats : {};
+  const stats = {
+    windowDays: count(s.windowDays) || 28,
+    total: count(s.total ?? recent.length),
+    decided: count(s.decided ?? recent.filter(v => v.decision === 'decide').length),
+    applied: count(s.applied ?? recent.filter(v => v.applied).length),
+    escalated: count(s.escalated ?? recent.filter(v => v.decision === 'escalate').length),
+    advice: count(s.advice),
+    promotion: count(s.promotion),
+    confidenceAvg: toRatio(s.confidenceAvg),
+    costUsd: s.costUsd === null || s.costUsd === undefined ? null : num(s.costUsd, null),
+  };
+  let accuracy = null;
+  if (isObj(j.accuracy)) {
+    const a = j.accuracy;
+    const decided = count(a.decided);
+    const minDecided = count(a.minDecided) || 10;
+    const rate = toRatio(a.rate);
+    const threshold = toRatio(a.threshold);
+    accuracy = {
+      at: str(a.at, 64), windowDays: count(a.windowDays) || 28, minDecided, threshold, decided,
+      agree: count(a.agree), rate, ratePct: pct(rate), thresholdPct: pct(threshold),
+      short: a.short === true || (rate !== null && threshold !== null && decided >= minDecided && rate < threshold),
+      action: str(a.action, 120),
+      state: decided < minDecided || rate === null ? 'collecting' : 'measured',
+    };
+  }
+  return {
+    mode: JUDGE_MODES.includes(j.mode) ? j.mode : 'off',
+    minConfidence, minConfidencePct: pct(minConfidence),
+    policy: isObj(j.policy) ? normalizeJudgePolicy(j.policy) : null,
+    rulesSummary: (Array.isArray(j.rulesSummary) ? j.rulesSummary : []).map(r => str(r, 400)).filter(Boolean).slice(0, 12),
+    accuracy, stats, recent,
+  };
+}
+
+/** Judge verdicts recorded for one ticket key, newest first. */
+export function judgeVerdictsForKey(feed, key) {
+  const k = str(key, 64);
+  if (!k) return [];
+  return normalizeFeedJudge(feed)?.recent.filter(v => v.key === k) || [];
+}
+
+/** Filter verdicts by `all | decided | escalated | promotion`; unknown filters behave like `all`. */
+export function filterJudgeVerdicts(verdicts, filter) {
+  const list = Array.isArray(verdicts) ? verdicts.filter(Boolean) : [];
+  if (filter === 'decided') return list.filter(v => v.decision === 'decide');
+  if (filter === 'escalated') return list.filter(v => v.decision === 'escalate');
+  if (filter === 'promotion') return list.filter(v => v.kind === 'promotion' || v.kind === 'stg');
+  return list;
+}
+
+/** Defensive view of `feed.discoveries`; null when the feed has no discoveries block. */
+export function normalizeFeedDiscoveries(feed) {
+  const d = feed?.discoveries;
+  if (!isObj(d)) return null;
+  const enabled = d.enabled !== false;
+  const mode = !enabled ? 'off' : JUDGE_MODES.includes(d.mode) ? d.mode : 'shadow';
+  const minConfidence = toRatio(d.minConfidence) ?? 0.9;
+  const cap = isObj(d.cap) ? d.cap : {};
+  const recent = newestFirst((Array.isArray(d.recent) ? d.recent : []).filter(isObj).map((x, i) => {
+    const confidence = toRatio(x.confidence);
+    const jiraKey = /^[A-Z][A-Z0-9]+-\d+$/.test(str(x.jiraKey, 64)) ? str(x.jiraKey, 64) : '';
+    return {
+      id: str(x.id, 120) || `d${i}`, at: str(x.at, 64), source: str(x.source, 120), service: str(x.service, 120),
+      title: str(x.title, 400), userImpact: str(x.userImpact, 600), confidence, confidencePct: pct(confidence),
+      label: str(x.label, 80) || str(d.label, 80), status: DISCOVERY_STATUSES.includes(x.status) ? x.status : 'pending-approval',
+      jiraKey, jiraUrl: httpsUrl(x.jiraUrl), todoId: str(x.todoId, 120),
+      against: str(x.against), why: str(x.why), evidenceSummary: str(x.evidenceSummary),
+    };
+  })).slice(0, 200);
+  return {
+    enabled, mode, label: str(d.label, 80) || 'ai-self-discovered',
+    minConfidence, minConfidencePct: pct(minConfidence), lastScanAt: str(d.lastScanAt, 64) || null,
+    cap: { daily: count(cap.daily), dailyUsed: count(cap.dailyUsed), weekly: count(cap.weekly), weeklyUsed: count(cap.weeklyUsed) },
+    recent,
+    pending: recent.filter(x => x.status === 'pending-approval').length,
+  };
+}
+
+/* ───────────── Board priority ordering (Kanban columns, stage columns, list view) ───────────── */
+const TIER4_TITLE = /\[(긴급|P0|보안|장애|운영\s*자가탐지|urgent|critical|security)\]/i;
+const TIER3_TITLE = /\[(운영|P1|심사\s*승인|결정\s+D\d+|운영\s*반영\s*전\s*점검|prod|high|decision\s+D\d+)\]/i;
+const TIER2_TITLE = /\[(공장\s*수정|공장\s*알림|factory\s+fix|factory\s+alert)\]/i;
+const STAGE_RANK = { deliver: 5, evidence: 4, build: 3, plan: 2, intent: 1, general: 0 };
+
+/** Milliseconds for a `YYYY-MM-DD HH:MM` stamp or ISO string; 0 when missing or unparsable. */
+function stampMs(v) {
+  if (typeof v !== 'string' || !v.trim()) return 0;
+  const ms = Date.parse(v.trim().replace(/^(\d{4}-\d{2}-\d{2}) (\d)/, '$1T$2'));
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+/** Latest activity: the feed's updatedAt or the item's last event, whichever is newer. */
+function activityMs(item, feedEntry) {
+  const events = Array.isArray(item?.events) ? item.events : [];
+  return Math.max(stampMs(feedEntry?.updatedAt), stampMs(events[events.length - 1]?.at));
+}
+
+/**
+ * Priority facts for one board item. `live` and `phase` come from the caller because they depend on
+ * workspace state; everything else is read from the item and its feed entry.
+ * tier: 4 urgent/security/self-discovered · 3 prod/decision/unread · 2 factory fix or late stage · 1 build/plan · 0 intent/general.
+ */
+export function taskPriorityInfo(item, { live = false, blocked = false, phase = 'general', feedEntry = null, hasGate = false } = {}) {
+  const title = String(item?.title || '');
+  const isBlocked = Boolean(blocked || item?.status === 'blocked' || feedEntry?.turn === 'blocked');
+  let tier = 0;
+  if (feedEntry?.origin === 'self-discovered' || hasGate || TIER4_TITLE.test(title)) tier = 4;
+  else if (Number(item?.unread) > 0 || TIER3_TITLE.test(title)) tier = 3;
+  else if (phase === 'deliver' || phase === 'evidence' || TIER2_TITLE.test(title)) tier = 2;
+  else if (phase === 'build' || phase === 'plan') tier = 1;
+  return {
+    live: Boolean(live), blocked: isBlocked, pin: Boolean(item?.pin), tier,
+    stage: STAGE_RANK[phase] ?? 0, activityAt: activityMs(item, feedEntry),
+  };
+}
+
+/** Highest priority first: live, blocked, pinned, tier, stage, newest activity, then original order. */
+export function sortTasksByPriority(items, getCtx = () => ({})) {
+  const list = Array.isArray(items) ? items.filter(Boolean) : [];
+  return list
+    .map((item, index) => ({ item, index, p: taskPriorityInfo(item, getCtx(item) || {}) }))
+    .sort((a, b) => (Number(b.p.live) - Number(a.p.live))
+      || (Number(b.p.blocked) - Number(a.p.blocked))
+      || (Number(b.p.pin) - Number(a.p.pin))
+      || (b.p.tier - a.p.tier)
+      || (b.p.stage - a.p.stage)
+      || (b.p.activityAt - a.p.activityAt)
+      || (a.index - b.index))
+    .map(x => x.item);
+}
+
+/** Done items, most recently completed first (doneAt, feed updatedAt or last event); stable on ties. */
+export function sortDoneNewestFirst(items, getFeedEntry = () => null) {
+  const list = Array.isArray(items) ? items.filter(Boolean) : [];
+  return list
+    .map((item, index) => ({ item, index, at: Math.max(stampMs(item.doneAt), activityMs(item, getFeedEntry(item))) }))
+    .sort((a, b) => (b.at - a.at) || (a.index - b.index))
+    .map(x => x.item);
+}
+
+/* ───────────── Scheduled jobs: live status (feed.jobs) and manual run command ───────────── */
+const JOB_STATUSES = ['idle', 'queued', 'running', 'ok', 'fail'];
+const JOB_STATUS_ALIASES = { done: 'ok', success: 'ok', succeeded: 'ok', failed: 'fail', error: 'fail', failure: 'fail' };
+const JOB_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+/**
+ * Defensive view of `feed.jobs` keyed by job id: `{ status, runnable, startedAt, finishedAt, summary }`.
+ * Accepts an object map or an array of `{ id, ... }`; returns {} when the feed has no jobs block.
+ */
+export function normalizeFeedJobs(feed) {
+  const raw = feed?.jobs;
+  const entries = Array.isArray(raw) ? raw.filter(isObj).map(j => [j.id, j]) : isObj(raw) ? Object.entries(raw) : [];
+  const out = {};
+  for (const [id, j] of entries) {
+    if (typeof id !== 'string' || !JOB_ID.test(id) || !isObj(j)) continue;
+    const s = String(j.status || '').toLowerCase();
+    const status = JOB_STATUSES.includes(s) ? s : JOB_STATUS_ALIASES[s] || 'idle';
+    out[id] = {
+      status, runnable: j.runnable === true,
+      startedAt: str(j.startedAt, 64), finishedAt: str(j.finishedAt || j.lastRunAt, 64), summary: str(j.summary, 300).split('\n')[0],
+    };
+  }
+  return out;
+}
+
+/** True when the factory can start this job on request: allowlisted or advertised by the feed. */
+export function isJobRunnable(jobId, feedJob = null) {
+  return feedJob?.runnable === true || MANUAL_RUNNABLE_JOBS.includes(jobId);
+}
+
+/** The single-line reply the factory control card reads to start one job now. */
+export function formatRunJobCommand(jobId) {
+  const id = String(jobId || '').trim();
+  if (!JOB_ID.test(id)) throw new Error(`invalid job id: ${jobId}`);
+  return `run-job ${id}`;
+}
+
+/* ───────────── Parallel agent lanes & host telemetry (Settings → Parallel agents) ───────────── */
+const clampInt = (n, lo, hi) => Math.min(hi, Math.max(lo, Math.round(n)));
+const round1 = n => Math.round(n * 10) / 10;
+const finiteOrNull = v => (v === null || v === undefined || v === '' || typeof v === 'boolean' || !Number.isFinite(Number(v)) ? null : Number(v));
+const laneCount = v => {
+  const n = finiteOrNull(v);
+  return n === null ? null : clampInt(n, LANES_RANGE.min, LANES_RANGE.max);
+};
+
+/**
+ * Lane recommendation shared with the server: one lane per performance core minus one (or a third of all cores
+ * when the split is unknown), capped by memory at one lane per 6 GB above a 12 GB base, inside 1..8.
+ */
+function recommendLanes({ cpuCores, perfCores, memTotalGb }) {
+  const cpuRec = perfCores > 0 ? Math.max(1, perfCores - 1) : Math.max(1, Math.floor(cpuCores / 3));
+  const memRec = memTotalGb > 0 ? Math.max(1, Math.floor((memTotalGb - 12) / 6)) : cpuRec;
+  return clampInt(Math.min(cpuRec, memRec), LANES_RANGE.min, LANES_RANGE.max);
+}
+
+/**
+ * Defensive view of the `host` block from GET /api/workspace; null when it is missing or has no usable core count
+ * (older servers). Percentages clamp to 0..100, loads and GB round to one decimal, and the three lane counts are
+ * computed with the shared formula when the server did not send valid ones.
+ */
+export function normalizeHostTelemetry(raw) {
+  if (!isObj(raw)) return null;
+  const cpuCores = finiteOrNull(raw.cpuCores);
+  if (cpuCores === null || cpuCores < 1) return null;
+  const cores = Math.round(cpuCores);
+  const perf = finiteOrNull(raw.perfCores);
+  const eff = finiteOrNull(raw.effCores);
+  const perfCores = perf !== null && perf > 0 && perf <= cores ? Math.round(perf) : 0;
+  const effCores = perfCores && eff !== null && eff >= 0 ? Math.round(eff) : 0;
+  const dec1 = v => { const n = finiteOrNull(v); return n === null || n < 0 ? null : round1(n); };
+  const pct100 = v => { const n = finiteOrNull(v); return n === null ? null : clampInt(n, 0, 100); };
+  const memTotalGb = dec1(raw.memTotalGb);
+  const memAvail = dec1(raw.memAvailableGb);
+  const recommendedLanes = laneCount(raw.recommendedLanes)
+    ?? recommendLanes({ cpuCores: cores, perfCores, memTotalGb: memTotalGb ?? 0 });
+  return {
+    cpuModel: str(raw.cpuModel, 80).split('\n')[0],
+    cpuCores: cores, perfCores, effCores,
+    load1: dec1(raw.load1), load5: dec1(raw.load5),
+    cpuBusyPct: pct100(raw.cpuBusyPct),
+    memTotalGb,
+    memAvailableGb: memAvail === null || memTotalGb === null ? memAvail : Math.min(memAvail, memTotalGb),
+    memUsedPct: pct100(raw.memUsedPct),
+    recommendedLanes,
+    comfortableLanes: laneCount(raw.comfortableLanes) ?? Math.max(1, recommendedLanes - 1),
+    maxSafeLanes: laneCount(raw.maxSafeLanes) ?? Math.min(LANES_RANGE.max, recommendedLanes + 1),
+  };
+}
+
+const LANE_KEY = /^[A-Za-z0-9][\w.:#/-]{0,63}$/;
+const defaultLaneLive = item => Boolean(item && !item.done && item.working);
+const laneLabel = v => str(typeof v === 'string' || typeof v === 'number' ? String(v) : '', 64).split('\n')[0];
+const laneKeyOf = item => {
+  for (const v of [item?.key, item?.ticket, item?.link?.label]) {
+    const s = laneLabel(v);
+    if (s && LANE_KEY.test(s)) return s;
+  }
+  return laneLabel(item?.title);
+};
+
+/**
+ * Parallel lane status for Settings and the Automation strip: `feed.status.lanes` when present, otherwise the
+ * live board items (`isLive`, default: open items with a `working` block) over the locally saved maximum.
+ * `total` always stays inside LANES_RANGE; `busy` never goes negative.
+ */
+export function normalizeParallelLanes(feed, items, localMaxLanes = null, isLive = defaultLaneLive) {
+  const lanes = feed?.status?.lanes;
+  const fallbackTotal = laneCount(localMaxLanes) ?? LANES_RANGE.defaultTotal;
+  if (isObj(lanes) && finiteOrNull(lanes.total) !== null) {
+    const keys = Array.isArray(lanes.activeKeys) ? lanes.activeKeys.map(laneLabel).filter(Boolean) : [];
+    const total = laneCount(lanes.total);
+    return {
+      busy: count(lanes.busy ?? keys.length),
+      total,
+      configured: laneCount(lanes.configured) ?? total,
+      activeKeys: [...new Set(keys)].slice(0, 32),
+      min: LANES_RANGE.min,
+      max: LANES_RANGE.max,
+      source: 'feed',
+    };
+  }
+  const live = (Array.isArray(items) ? items : []).filter(it => { try { return Boolean(isLive(it)); } catch { return false; } });
+  return {
+    busy: live.length,
+    total: fallbackTotal,
+    configured: fallbackTotal,
+    activeKeys: [...new Set(live.map(laneKeyOf).filter(Boolean))].slice(0, 32),
+    min: LANES_RANGE.min,
+    max: LANES_RANGE.max,
+    source: 'local',
+  };
+}
+
+/** The single-line `lanes <N>` reply the factory control card reads; throws unless N is an integer in 1..8. */
+export function formatLanesCommand(value) {
+  const ok = (typeof value === 'number' && Number.isInteger(value))
+    || (typeof value === 'string' && /^\d{1,2}$/.test(value.trim()));
+  const n = ok ? Number(typeof value === 'string' ? value.trim() : value) : NaN;
+  if (!ok || n < LANES_RANGE.min || n > LANES_RANGE.max) throw new Error(`invalid lanes count: ${String(value).slice(0, 40)}`);
+  return `lanes ${n}`;
+}
+
+/**
+ * How the current lane maximum sits against this machine: `over` above the safe maximum, `high` above the
+ * recommendation or while the CPU is already busy (≥ 80% or 1-min load ≥ 85% of cores), otherwise `ok`.
+ */
+export function evaluateLanesLoad(lanes, host) {
+  const total = laneCount(lanes?.total) ?? LANES_RANGE.defaultTotal;
+  const h = isObj(host) && Number.isFinite(host.recommendedLanes) ? host : null;
+  if (!h) return { level: 'ok', cpuHigh: false, overRecommended: false, overSafe: false };
+  const cpuHigh = (Number.isFinite(h.cpuBusyPct) && h.cpuBusyPct >= 80)
+    || (Number.isFinite(h.load1) && h.cpuCores > 0 && h.load1 >= h.cpuCores * 0.85);
+  const overRecommended = total > h.recommendedLanes;
+  const overSafe = total > h.maxSafeLanes;
+  return { level: overSafe ? 'over' : overRecommended || cpuHigh ? 'high' : 'ok', cpuHigh, overRecommended, overSafe };
+}
+
+// ---------- evidence screenshots ----------
+export const EVIDENCE_MAX = 12;
+const IMG_EXT_RX = /\.(?:png|jpe?g|gif|webp)$/i;
+const baseName = value => String(value ?? '').split(/[\\/]/).pop().split(/[?#]/)[0];
+
+/**
+ * Kind badge and a readable caption for one evidence picture. AS-IS / TO-BE come from the label or file name
+ * (`asis-04-…`, `…_tobe`), environment captures from a `dev-` / `stg-` / `audit-` / `prod-` prefix.
+ */
+export function classifyEvidenceImage(label, target = '') {
+  const raw = String(label ?? '').trim();
+  const file = baseName(target);
+  const names = [raw, file.replace(IMG_EXT_RX, '')].filter(Boolean);
+  let kind = 'capture', badge = '';
+  for (const name of names) {
+    if (/^asis\d*[-_]|[-_]asis\b/i.test(name)) { kind = 'asis'; badge = 'AS-IS'; break; }
+    if (/^tobe\d*[-_]|[-_]tobe\b/i.test(name)) { kind = 'tobe'; badge = 'TO-BE'; break; }
+    const env = name.match(/^(dev|stg|audit|prod)[-_]/i);
+    if (env) { kind = 'env'; badge = env[1].toUpperCase(); break; }
+  }
+  const caption = (baseName(raw) || file).replace(IMG_EXT_RX, '').trim() || raw || file;
+  return { kind, badge, caption, label: raw || file };
+}
+
+/**
+ * Evidence pictures of an item and of the sibling items that share its ticket, in order and without repeats.
+ * `primaryItem`/`primaryArt` come first; `siblingPairs` is `[{ item, art }]`. Each picture keeps the id of the item
+ * whose brief named it, because `/api/evidence` resolves `src` against that brief.
+ */
+export function collectEvidenceItems(primaryItem, primaryArt, siblingPairs = []) {
+  const pairs = [{ item: primaryItem, art: primaryArt }, ...(Array.isArray(siblingPairs) ? siblingPairs : [])];
+  const seen = new Set();
+  const out = [];
+  for (const { item, art } of pairs) {
+    if (!item?.id || !art?.markdown) continue;
+    for (const link of evidenceLinks(glanceOf(art.markdown)?.fields?.evidence)) {
+      if (seen.has(link.target)) continue;
+      seen.add(link.target);
+      const info = classifyEvidenceImage(link.label, link.target);
+      out.push({ itemId: item.id, label: info.label, target: link.target, kind: info.kind, badge: info.badge, caption: info.caption });
+      if (out.length >= EVIDENCE_MAX) return out;
+    }
+  }
+  return out;
+}
+
+/**
+ * The brief without its `- **Evidence:** …` bullet under `## At a glance`, for views that already show those
+ * pictures as a gallery. Other sections, fenced code, and every other field stay as written.
+ */
+export function stripAtAGlanceEvidenceLine(markdown) {
+  const lines = String(markdown ?? '').split(/\r?\n/);
+  const out = [];
+  let inside = false, closingFence = null;
+  for (const line of lines) {
+    const fence = line.match(/^ {0,3}(`{3,}|~{3,})/);
+    if (closingFence || fence) {
+      if (!closingFence) closingFence = new RegExp('^ {0,3}' + fence[1][0] + '{' + fence[1].length + ',}\\s*$');
+      else if (closingFence.test(line)) closingFence = null;
+      out.push(line);
+      continue;
+    }
+    if (/^#{1,2}\s/.test(line)) inside = /^##\s+At a glance\s*$/i.test(line);
+    else if (inside && /^\s*[-*]\s+\*\*Evidence:?\*\*/i.test(line)) continue;
+    out.push(line);
+  }
+  return out.join('\n');
 }
