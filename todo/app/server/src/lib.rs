@@ -68,6 +68,52 @@ fn disk_kit_version(kit: &Path) -> String {
 pub fn todo_path() -> String { setting("SDLC_TODO").unwrap_or_else(|| js::join(&js::home(), &[".sdlc", "todo.md"])) }
 pub fn session_path() -> PathBuf { setting("SDLC_TODO_SESSION").unwrap_or_else(|| js::join(&js::dirname(&todo_path()), &["todo-web.json"])).into() }
 
+#[cfg(unix)]
+const APP_LOG_MAX_BYTES: u64 = 512 * 1024;
+
+/// Opens the desktop app's owner-only diagnostic log, rotating once when it passes `max_bytes`.
+#[cfg(any(unix, test))]
+fn open_app_log(log_file: &Path, max_bytes: u64) -> std::io::Result<std::fs::File> {
+    if let Some(parent) = log_file.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    if std::fs::metadata(log_file).is_ok_and(|meta| meta.len() >= max_bytes) {
+        let mut rotated = log_file.as_os_str().to_os_string();
+        rotated.push(".1");
+        let _ = std::fs::rename(log_file, PathBuf::from(rotated));
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }
+    let file = options.open(log_file)?;
+    #[cfg(unix)]
+    { use std::os::unix::fs::PermissionsExt; let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600)); }
+    Ok(file)
+}
+
+/// Finder / LaunchServices starts `.app` bundles with stderr pointed at `/dev/null`, silently dropping every
+/// `eprintln!` diagnostic. Redirect stderr to a private rotating log file only when stderr is `/dev/null`.
+pub fn attach_app_log(log_file: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::AsRawFd;
+        // SAFETY: fstat/stat/dup2 operate on valid file descriptors and static NUL-terminated path.
+        unsafe {
+            let mut err_stat: libc::stat = std::mem::zeroed();
+            let mut null_stat: libc::stat = std::mem::zeroed();
+            if libc::fstat(libc::STDERR_FILENO, &mut err_stat) != 0 { return; }
+            if libc::stat(c"/dev/null".as_ptr(), &mut null_stat) != 0 { return; }
+            if err_stat.st_dev != null_stat.st_dev || err_stat.st_ino != null_stat.st_ino { return; }
+            if let Ok(file) = open_app_log(log_file, APP_LOG_MAX_BYTES) {
+                let _ = libc::dup2(file.as_raw_fd(), libc::STDERR_FILENO);
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = log_file;
+}
+
 impl Options {
     /// The server `todo.mjs serve` would be: the list from the environment, pages and scripts from the kit.
     pub fn for_kit(kit: &Path, session: &Path, node: &str, lang: &str) -> Options {
@@ -1069,6 +1115,30 @@ mod tests {
         assert!(live(&file).is_some_and(|session| session == handle.session()));
         for path in ["/proof", "/proof?n=xyz", "/proof?n=0123456789ABCDEF0123456789ABCDEF"] { assert_eq!(status(ask(&handle, "GET", path, "\r\n")), "400", "{path}"); }
         handle.close();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn app_log_creates_private_file_and_rotates_past_limit() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("sdlc-todo-applog-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let log = dir.join("todo-app.log");
+        {
+            let mut file = open_app_log(&log, 16).unwrap();
+            file.write_all(b"0123456789abcdef0123").unwrap();
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&log).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        {
+            let mut file = open_app_log(&log, 16).unwrap();
+            file.write_all(b"fresh\n").unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "fresh\n");
+        assert_eq!(std::fs::read_to_string(dir.join("todo-app.log.1")).unwrap(), "0123456789abcdef0123");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

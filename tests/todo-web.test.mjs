@@ -994,13 +994,13 @@ async function execServer(t, options = {}) {
   const run = body => request(ctx, '/api/exec', { method: 'POST', body, ...slowRequest });
   const runShown = async () => { const now = await shown(); return run({ id: now.id, version: now.version, path: now.execPath }); };
   const set = value => core.exec(ctx.file, item.id, JSON.stringify(value));
-  const log = () => readFileSync(join(home, '.sdlc', 'todo-runs.log'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  const log = () => readFileSync(join(dirname(ctx.file), 'todo-runs.log'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
   return { ctx, home, item, shown, run, runShown, set, log };
 }
 const until = async (check, ms = 20000) => { const end = Date.now() + ms; while (!check()) { if (Date.now() > end) throw new Error('timed out'); await new Promise(r => setTimeout(r, 50)); } };
 
 test('exec: runs the resolved program after the shown version and path are checked; exit 0 replies and clears, a failure keeps the wait', posixOnly, async t => {
-  const { ctx, item, shown, run, runShown, set, log } = await execServer(t);
+  const { ctx, home, item, shown, run, runShown, set, log } = await execServer(t);
   await core.wait(ctx.file, item.id, '빌드 폴더를 지워 주세요');
   await core.run(ctx.file, item.id, 'open -a Terminal /x.command');
   await set({ argv: ['sh', '-c', 'echo first; echo hi'], cwd: ctx.root, why: 'test' });
@@ -1057,6 +1057,7 @@ test('exec: runs the resolved program after the shown version and path are check
   assert.equal(missing.status, 409);
   assert.match(missing.json.error, /command not found: no-such-command-xyz/);
 
+  assert.equal(existsSync(join(home, '.sdlc', 'todo-runs.log')), false, 'runs log stays beside todo.md and never leaks into $HOME/.sdlc');
   const lines = log();
   assert.deepEqual(lines.map(line => line.event || line.exitCode), ['start', 0, 'start', 3], 'a start and an end line per run; refusals run nothing');
   assert.deepEqual(Object.keys(lines[1]), ['at', 'id', 'run', 'argv', 'cwd', 'exitCode', 'ms']);
@@ -1254,11 +1255,12 @@ test('exec: on Windows the board does not run commands: no program is resolved a
 
 test('exec: a log that cannot be written never skips the reply', posixOnly, async t => {
   const { ctx, home, item, set, runShown } = await execServer(t);
-  writeFileSync(join(home, '.sdlc'), 'a file where the folder should be');
+  mkdirSync(join(dirname(ctx.file), 'todo-runs.log'));
   await set({ argv: ['sh', '-c', 'echo still'], cwd: ctx.root });
   const result = await runShown();
   assert.equal(result.status, 200, result.text);
   assert.match(items(result, ctx.file).find(i => i.id === item.id).events.at(-1).what, /^reply — 실행함: .* → exit 0 · 출력: "still"$/);
+  assert.equal(existsSync(join(home, '.sdlc', 'todo-runs.log')), false);
 });
 
 test('an answered request leaves no idle connection to reuse; the event stream stays open', async t => {

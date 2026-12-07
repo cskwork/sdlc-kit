@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import {
   createAutoGoalRecord,
@@ -71,7 +72,8 @@ test('autopilot CLI ticks workspace.json and syncs prototype wait & completion i
     assert.equal(goal.stage, 'prototype_build');
     writeFileSync(wsFile, JSON.stringify({ version: 1, autoGoals: [goal], rooms: [] }, null, 2));
 
-    const out = execFileSync(process.execPath, [join(process.cwd(), 'todo/autopilot.mjs'), 'tick', '--file', todoFile], {
+    const autopilotScript = fileURLToPath(new URL('../todo/autopilot.mjs', import.meta.url));
+    const out = execFileSync(process.execPath, [autopilotScript, 'tick', '--file', todoFile], {
       env: { ...process.env, SDLC_TODO_WORKSPACE: wsFile },
       encoding: 'utf8',
     });
