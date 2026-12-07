@@ -2061,7 +2061,7 @@ function renderBotDetail(host, advisorId) {
           <div class="field"><label for="adv-name">${h(tr('bot.name'))}</label><input id="adv-name" name="name" value="${h(a.name)}" autocomplete="off" data-fresh="1"></div>
           <div class="field"><label for="adv-model">${h(tr('bot.model'))}</label><select id="adv-model" name="model">${MODELS.map(m => `<option value="${h(m)}" ${a.model === m ? 'selected' : ''}>${h(m)} · ${h(PROVIDERS[m])}</option>`).join('')}</select></div>
           <div class="field"><span class="label" id="effort-label">${h(tr('bot.effort'))}</span>
-            <div class="seg" role="group" aria-labelledby="effort-label">${EFFORTS.map(e => `<button type="button" class="seg-btn mono" data-action="effort" data-id="${e}" aria-pressed="${a.effort === e}">${e}</button>`).join('')}</div></div>
+            <div class="seg" role="group" aria-labelledby="effort-label">${EFFORTS.map(e => `<button type="button" class="seg-btn" data-action="effort" data-id="${e}" aria-pressed="${a.effort === e}" title="${e}">${h(tr('effort.' + e))}</button>`).join('')}</div></div>
           <div class="field"><label for="adv-budget">${h(tr('bot.budget'))}</label><input id="adv-budget" name="budgetCapUsd" type="number" min="0" step="5" value="${h(a.budgetCapUsd ?? 100)}" data-fresh="1"></div>
           <div class="field"><label for="adv-persona">${h(tr('bot.persona'))}</label><textarea id="adv-persona" name="persona" rows="3" data-fresh="1">${h(a.persona || '')}</textarea></div>
         </form>
@@ -2083,8 +2083,8 @@ function renderBotDetail(host, advisorId) {
             <div class="field"><label for="na-name">${h(tr('bot.name'))}</label><input id="na-name" name="name" autocomplete="off" placeholder="${h(tr('bot.namePh'))}" data-fresh="1"></div>
             <div class="field"><label for="na-div">${h(tr('bot.divLabel'))}</label><select id="na-div" name="division">${divisions.map(d => `<option>${h(d)}</option>`).join('')}</select></div>
             <div class="field"><label for="na-report">${h(tr('bot.reportLabel'))}</label><select id="na-report" name="reportsTo">${S.ws.advisors.map(x => `<option value="${h(x.id)}" ${x.id === 'ceo' ? 'selected' : ''}>${h(advName(x))} · ${h(x.handle)}</option>`).join('')}</select></div>
-            <div class="field"><label for="na-model">${h(tr('bot.model'))}</label><select id="na-model" name="model">${MODELS.map(m => `<option value="${h(m)}">${h(m)}</option>`).join('')}</select></div>
-            <div class="field"><label for="na-effort">${h(tr('bot.effort'))}</label><select id="na-effort" name="effort">${EFFORTS.map(e => `<option ${e === 'medium' ? 'selected' : ''}>${e}</option>`).join('')}</select></div>
+            <div class="field"><label for="na-model">${h(tr('bot.model'))}</label><select id="na-model" name="model">${MODELS.map(m => `<option value="${h(m)}">${h(m)} · ${h(PROVIDERS[m])}</option>`).join('')}</select></div>
+            <div class="field"><label for="na-effort">${h(tr('bot.effort'))}</label><select id="na-effort" name="effort">${EFFORTS.map(e => { const label = tr('effort.' + e); return `<option value="${e}" ${e === 'medium' ? 'selected' : ''}>${h(label)}${label.toLowerCase() === e ? '' : ` (${e})`}</option>`; }).join('')}</select></div>
             <div class="field"><label for="na-persona">${h(tr('bot.persona'))}</label><textarea id="na-persona" name="persona" rows="2" placeholder="${h(tr('bot.personaPh'))}" data-fresh="1"></textarea></div>
             <p class="field-error" id="na-error" hidden></p>
             <button type="submit" class="btn">${icon('plus', 18)}<span>${h(tr('bot.hireBtn'))}</span></button>
@@ -2838,7 +2838,7 @@ const ACTIONS = {
     if (!a) return;
     a.effort = el.dataset.id;
     persistWorkspace(true); renderOpenDetail();
-    toast(tr('toast.effortChanged', { who: a.handle, effort: a.effort }));
+    toast(tr('toast.effortChanged', { who: a.handle, effort: tr('effort.' + a.effort) }));
   },
   'adv-common': el => {
     const a = advisorById(S.chat.advisorId);

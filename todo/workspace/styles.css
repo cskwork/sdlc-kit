@@ -247,9 +247,26 @@ input:not([type="checkbox"], [type="radio"]), select, textarea {
 textarea { resize: vertical; field-sizing: content; min-block-size: 48px; max-block-size: 200px; }
 input::placeholder, textarea::placeholder { color: var(--ink-2); opacity: 1; }
 input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; border-color: transparent; }
+/* select: a stroke chevron with room for it, ellipsis for long values, hover and disabled states */
+select {
+  appearance: none;
+  padding-inline-end: 44px;
+  background-image:
+    linear-gradient(45deg, transparent calc(50% - 1px), var(--ink-2) calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 1px)),
+    linear-gradient(135deg, transparent calc(50% - 1px), var(--ink-2) calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 1px));
+  background-position: calc(100% - 23px) 54%, calc(100% - 17px) 54%;
+  background-size: 7px 7px;
+  background-repeat: no-repeat;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+select:hover:not(:disabled) { border-color: var(--ink); }
+select:disabled { cursor: not-allowed; opacity: .55; }
+select option { color: var(--ink); background: var(--field); }
 .field { display: grid; gap: 6px; }
 .field > label, .field .label { font-size: 15px; font-weight: 500; color: var(--ink-2); }
-.field-inline { grid-template-columns: auto minmax(0, 320px); align-items: center; gap: 12px; margin-block-end: 20px; }
+.field-inline { grid-template-columns: auto minmax(0, 320px); justify-content: start; align-items: center; gap: 12px; margin-block-end: 20px; }
 .field-row { display: flex; gap: 8px; align-items: flex-start; }
 .field-row > input, .field-row > textarea { flex: 1; min-inline-size: 0; }
 .field-row > .btn { flex: none; min-block-size: 48px; }
@@ -289,6 +306,10 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
   inline-size: 100%; min-block-size: 56px; padding: var(--row-py) 20px;
 }
 .switch-row:hover { background: var(--hover); }
+/* A required skill cannot be turned off, but its name stays readable: only the switch dims. */
+.switch-row[aria-disabled="true"] { opacity: 1; cursor: default; }
+.switch-row[aria-disabled="true"]:hover { background: transparent; }
+.switch-row[aria-disabled="true"] > .switch { opacity: .4; }
 .switch-text { display: grid; gap: 2px; }
 .switch {
   position: relative; inline-size: 40px; block-size: 24px; border-radius: 12px;
@@ -572,7 +593,7 @@ dialog[open]:where(:not([data-closing])) {
 }
 .chat-session-info { display: inline-flex; align-items: center; gap: 7px; flex-wrap: wrap; }
 .chat-session-actions { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
-.chat-engine-select { inline-size: auto; max-inline-size: 230px; min-block-size: 36px; padding: 4px 10px; font-size: 14px; border-radius: var(--r-sm); background: var(--field); color: var(--ink); box-shadow: inset 0 0 0 1px var(--hair); }
+.chat-engine-select { inline-size: auto; max-inline-size: 230px; min-block-size: 36px; padding: 4px 36px 4px 10px; background-position: calc(100% - 19px) 54%, calc(100% - 13px) 54%; font-size: 14px; border-radius: var(--r-sm); background-color: var(--field); color: var(--ink); box-shadow: inset 0 0 0 1px var(--hair); }
 .chat-session-actions .btn { min-block-size: 36px; padding: 4px 10px; font-size: 14px; }
 .summary-fold { margin-block-start: 10px; padding: 8px 12px; border-radius: var(--r-sm); background: var(--plate); font-size: 14px; }
 .summary-fold summary { cursor: pointer; color: var(--ink-2); font-weight: 500; }
