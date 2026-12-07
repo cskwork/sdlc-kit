@@ -156,11 +156,11 @@ function tailBuffer(limit = runLimit) {
   };
 }
 let defaultSearchPath;
-const runsLogPath = () => path.join(os.homedir(), '.sdlc', 'todo-runs.log');
+const runsLogPath = (todoFile = core.todoPath()) => path.join(path.dirname(todoFile), 'todo-runs.log');
 // The log is a record, never a gate: a log that cannot be written must not skip the reply.
-function logRun(entry) {
+function logRun(todoFile, entry) {
   try {
-    const file = runsLogPath();
+    const file = runsLogPath(todoFile);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const fd = fs.openSync(file, 'a', 0o600);
     try { fs.fchmodSync(fd, 0o600); fs.writeSync(fd, `${JSON.stringify(entry)}\n`); }
@@ -426,7 +426,7 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
     for (const run of unfinished(item)) {
       if (live(run)) continue;
       item.events.push({ at: core.stamp(), who: 'human', what: `exec finished run=${run.runId} — ${t('run.interrupted')}` });
-      logRun({ at: new Date().toISOString(), id: item.id, run: run.runId, event: 'interrupted' });
+      logRun(file, { at: new Date().toISOString(), id: item.id, run: run.runId, event: 'interrupted' });
     }
   };
   if (core.load(file).items.some(item => unfinished(item).some(run => !live(run)))) {
@@ -476,10 +476,10 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
       running.add(runId);
     }, version);
     const at = new Date();
-    logRun({ at: at.toISOString(), id, run: runId, event: 'start', argv: command.argv, cwd: command.cwd, path: program });
+    logRun(file, { at: at.toISOString(), id, run: runId, event: 'start', argv: command.argv, cwd: command.cwd, path: program });
     const result = await runArgv({ program, argv: command.argv, cwd: command.cwd, env: childEnv, timeout: runTimeout, killAfter });
     const ms = Date.now() - at.getTime();
-    logRun({ at: at.toISOString(), id, run: runId, argv: command.argv, cwd: command.cwd, exitCode: result.exitCode, ms,
+    logRun(file, { at: at.toISOString(), id, run: runId, argv: command.argv, cwd: command.cwd, exitCode: result.exitCode, ms,
       ...(result.signal ? { signal: result.signal } : {}), ...(result.error ? { error: result.error } : {}), ...(result.timedOut ? { timedOut: true } : {}) });
     const vars = { command: core.shellQuote(command.argv), cwd: shellWord(command.cwd).text,
       code: result.exitCode ?? '-', seconds: Math.round(runTimeout / 1000), signal: result.signal || '', error: result.error };

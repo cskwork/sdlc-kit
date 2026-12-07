@@ -17,7 +17,7 @@ import {
 import { icon } from './icons.js';
 import { createPrototypeView, isProjectPath } from './prototypes.js';
 import { parseDoc, viewerHtml, exportMarkdown, replyLine } from './plannotator.js';
-import { buildDecisionModel } from './decision-view.mjs';
+import { buildDecisionModel, sortRunsNewestFirst, kitStaleInfo, criticalAlerts, findLiveJudgeItem } from './decision-view.mjs';
 import { renderMarkdown, addCopyButtons } from './markdown.js';
 import { gateOf, statusOf, ticketOf, glanceOf, evidenceLinks, feedEntryOf, displayCommand, shellWord, visibleText } from '../status.mjs';
 
@@ -166,6 +166,10 @@ const S = {
   conn: 'connecting',
   canExec: false,
   items: [],
+  kit: null,
+  dismissedAlerts: new Set(),
+  pendingCarry: null,
+  carriedDrafts: { replyById: new Map(), askById: new Map(), add: '', chat: '', proto: '' },
   feed: null,
   feedError: '',
   workspaceUpdatedAt: null,
@@ -406,6 +410,7 @@ async function loadWorkspace(silent = false) {
 function applyPayload(data) {
   if (!data || typeof data !== 'object') return;
   if (Array.isArray(data.items)) S.items = data.items;
+  if (data.kit && typeof data.kit === 'object') S.kit = data.kit;
   if ('feed' in data) S.feed = data.feed;
   if ('feedError' in data) S.feedError = data.feedError || '';
   if (typeof data.canExec === 'boolean') S.canExec = data.canExec;
@@ -414,12 +419,11 @@ function applyPayload(data) {
   if (prevWsAt !== null && S.workspaceUpdatedAt !== prevWsAt && wsSavePending === 0 && !saveTimer && Date.now() - lastLocalWsAt > 1200) {
     void loadWorkspace(true);
   }
-  // Keep selected decision valid
-  const pending = decisionItems();
-  if (!S.inbox.id || !pending.some(d => d.id === S.inbox.id)) {
-    S.inbox.id = pending[0]?.id || heldDecisionItems()[0]?.id || '';
-  }
+  // Keep selected decision valid and drop carried drafts for resolved items
+  reconcileInboxSelection();
   renderAll();
+  restoreCarry();
+  tellUnsent();
   if (S.inbox.id) ensureArtifact(S.inbox.id);
 }
 
@@ -450,6 +454,44 @@ function renderConn() {
     el.hidden = true;
     el.textContent = '';
   }
+  renderTopBanners();
+}
+
+function renderTopBanners() {
+  const host = $('#top-banners');
+  if (!host || WINDOW_KIND) return;
+  host.setAttribute('aria-label', tr('banner.noticesAria'));
+  const rows = [];
+  const stale = kitStaleInfo(S.kit);
+  if (stale.stale) {
+    const key = stale.server === 'serve' ? 'banner.kitStaleServe' : 'banner.kitStaleApp';
+    rows.push(`<div class="top-banner is-stale" data-testid="kit-stale-banner" role="status">
+      <span class="top-banner-main"><span class="badge">${h(tr('banner.kitStaleBadge'))}</span><span>${h(tr(key, { running: stale.running, disk: stale.disk }))}</span></span>
+    </div>`);
+  }
+  const badAlerts = criticalAlerts(S.feed).filter(a => !S.dismissedAlerts.has(a.text));
+  for (const alert of badAlerts) {
+    rows.push(`<div class="top-banner is-bad" data-testid="critical-alert-banner" role="alert">
+      <span class="top-banner-main"><span class="badge tone-risk">${h(tr('auto.alertBad'))}</span><span>${h(alert.text)}</span></span>
+      <span class="top-banner-actions">
+        ${S.tab !== 'automation' ? `<button type="button" class="btn btn-quiet" data-action="tab" data-id="automation">${h(tr('banner.openAuto'))}</button>` : ''}
+        <button type="button" class="btn btn-quiet" data-action="dismiss-alert" data-text="${h(alert.text)}" aria-label="${h(tr('banner.dismiss'))}">${h(tr('banner.dismiss'))}</button>
+      </span>
+    </div>`);
+  }
+  if (!rows.length) {
+    if (!host.hidden || host.dataset.sig) {
+      host.hidden = true;
+      host.innerHTML = '';
+      host.dataset.sig = '';
+    }
+    return;
+  }
+  const html = rows.join('');
+  if (!host.hidden && host.dataset.sig === html) return;
+  host.hidden = false;
+  host.dataset.sig = html;
+  host.innerHTML = html;
 }
 
 /* ───────────── Ticket Popup & Follow (matching sdlc-kit board.js) ───────────── */
@@ -698,7 +740,7 @@ function workingCount() {
 function feedRunsFor(item) {
   const key = ticketOf(item) || item?.link?.label;
   if (!key || !Array.isArray(S.feed?.runs)) return [];
-  return S.feed.runs.filter(r => r.key === key).slice(0, 12);
+  return sortRunsNewestFirst(S.feed.runs.filter(r => r.key === key)).slice(0, 12);
 }
 
 function splitDevSection(markdown) {
@@ -744,13 +786,15 @@ function renderNav() {
   if (!nav || WINDOW_KIND) return;
   const pendingCount = decisionItems().length;
   const activeGoals = S.ws.autoGoals.filter(g => g.status === 'running' || g.stage === 'prototype_gate').length;
+  const badAlertCount = criticalAlerts(S.feed).length;
   preserve(nav, () => {
     nav.innerHTML = `
       <span class="brand">${BRAND}<span class="brand-name">SDLC</span></span>
       <div class="nav-items">
         ${orderedMenu().map(id => {
           const badge = id === 'inbox' && pendingCount ? `<span class="nav-count" aria-label="${pendingCount}">${pendingCount}</span>`
-            : id === 'advisors' && activeGoals ? `<span class="nav-count" aria-label="${activeGoals}">${activeGoals}</span>` : '';
+            : id === 'advisors' && activeGoals ? `<span class="nav-count" aria-label="${activeGoals}">${activeGoals}</span>`
+              : id === 'automation' && badAlertCount ? `<span class="nav-count tone-risk" aria-label="${badAlertCount}">${badAlertCount}</span>` : '';
           return `<button type="button" class="nav-btn" data-testid="tab-${id}" data-action="tab" data-id="${id}"
             aria-controls="panel-${id}" ${S.tab === id ? 'aria-current="page"' : ''} title="${h(menuLabel(id))}">
             <span class="nav-icon">${icon(MENU_ICON[id], 20)}</span>
@@ -770,7 +814,9 @@ function setTab(id) {
   S.tab = id;
   for (const panel of $$('.panel')) panel.hidden = panel.dataset.view !== id;
   renderCurrentPanel();
+  applyCarriedToDom();
   renderNav();
+  renderTopBanners();
   if (changed) {
     const main = $('#main');
     if (main) main.scrollTop = 0;
@@ -804,10 +850,16 @@ function renderInbox() {
           </div>
         </div>`;
     });
+    tellUnsent();
     return;
   }
+  const prevId = S.inbox.id;
   const current = all.find(it => it.id === S.inbox.id) || pending[0] || held[0];
   if (current) S.inbox.id = current.id;
+  if (prevId && current && current.id !== prevId) {
+    if ($('#inbox-reply-input')) $('#inbox-reply-input').value = '';
+    if ($('#inbox-ask-input')) $('#inbox-ask-input').value = '';
+  }
   ensureArtifact(current.id);
 
   if (!$('#decision', panel)) {
@@ -823,6 +875,8 @@ function renderInbox() {
   $('#inbox-head').innerHTML = viewHead('inbox', tr('inbox.title'), sub);
   renderDecisionList(pending, held);
   renderDecisionDetail(current);
+  applyCarriedToDom();
+  tellUnsent();
 }
 
 function decisionModelFor(item, { art = null, goal = null, gate = '', ticketLabel = '' } = {}) {
@@ -1813,6 +1867,9 @@ function renderAutomation() {
   if (!panel) return;
   const status = S.feed?.status;
   const alerts = Array.isArray(S.feed?.alerts) ? S.feed.alerts : [];
+  const liveJudge = findLiveJudgeItem(S.items);
+  const judgeOn = liveJudge ? liveJudge.enabled : S.ws.judgeMode === 'on';
+  const judgeDesc = `${judgeOn ? tr('auto.judgeOn') : tr('auto.judgeOff')} · ${liveJudge ? (liveJudge.pending ? tr('auto.judgePending') : tr('auto.judgeLive')) : tr('auto.judgeLocal')}`;
   const views = [['jobs', tr('auto.tab.jobs')], ['limits', tr('auto.tab.limits')], ['runs', tr('auto.tab.runs')]];
   preserve(panel, () => {
     panel.innerHTML = `
@@ -1820,7 +1877,7 @@ function renderAutomation() {
       <div class="strip">
         <p class="strip-text"><span class="dot${status?.state === 'running' ? ' dot-working' : ''}" aria-hidden="true"></span>
           ${h(status?.text || tr('auto.idle'))}${status?.nextRunAt ? ` · ${h(tr('auto.nextRun'))} <span class="mono">${h(String(status.nextRunAt).slice(11, 16))}</span>` : ''}${status?.lanes ? ` · ${h(tr('auto.lanes'))} <span class="mono">${h(status.lanes.busy)}/${h(status.lanes.total)}</span>` : ''}</p>
-        ${switchRow('judge-toggle', 'judge', S.ws.judgeMode === 'on', tr('auto.judge'), S.ws.judgeMode === 'on' ? tr('auto.judgeOn') : tr('auto.judgeOff'))}
+        ${switchRow('judge-toggle', 'judge', judgeOn, tr('auto.judge'), judgeDesc)}
       </div>
       ${alerts.length ? `<ul class="alerts">${alerts.map(a => `<li><span class="badge ${a.level === 'bad' ? 'tone-risk' : ''}">${h(a.level === 'bad' ? tr('auto.alertBad') : tr('auto.alertWarn'))}</span><span>${h(a.text)}</span></li>`).join('')}</ul>` : ''}
       ${S.feedError ? `<p class="field-error">${h(tr('auto.feedErr', { err: S.feedError }))}</p>` : ''}
@@ -1833,14 +1890,14 @@ function renderAutomation() {
 
 function renderAutoSubpanel() {
   if (S.autoView === 'jobs') {
-    return `<ul class="list">${S.ws.schedules.map(j => {
+    return `<p class="auto-note">${h(tr('auto.jobsNote'))}</p><ul class="list">${S.ws.schedules.map(j => {
       const adv = advisorById(j.ownerAdvisorId);
       const sd = schedDisplay(j);
       return `<li class="li job">
         <span class="li-main"><span>${h(sd.name)}</span><span class="meta">${h(sd.cadence)} · ${h(handleOf(j.ownerAdvisorId))} · ${h(modelTag(adv?.model, adv?.effort))}${j.lastRequestedAt ? ` · ${h(tr('auto.lastReq', { at: j.lastRequestedAt }))}` : ''}</span></span>
         <span class="status${j.enabled ? ' tone-live' : ''}">${h(j.enabled ? tr('auto.enabled') : tr('auto.paused'))}</span>
         <button type="button" class="switch-row switch-only" role="switch" aria-checked="${Boolean(j.enabled)}" data-action="job-toggle" data-id="${h(j.id)}"><span class="vh">${h(sd.name)}</span><span class="switch" aria-hidden="true"></span></button>
-        <button type="button" class="btn btn-quiet" data-action="job-run" data-id="${h(j.id)}">${h(tr('run'))}</button>
+        <button type="button" class="btn btn-quiet" data-action="job-run" data-id="${h(j.id)}">${h(tr('auto.noteRun'))}</button>
       </li>`;
     }).join('')}</ul>`;
   }
@@ -1861,7 +1918,7 @@ function renderAutoSubpanel() {
         <dl>${(card.rows || []).map(r => `<dt>${h(r.label)}</dt><dd class="${r.level === 'bad' ? 'tone-risk' : r.level === 'ok' ? 'tone-live' : ''}">${h(r.value)}</dd>`).join('')}</dl>
       </section>`).join('')}</div>` : `<p class="empty-line">${h(tr('auto.healthEmpty'))}</p>`}`;
   }
-  const runs = Array.isArray(S.feed?.runs) ? S.feed.runs.slice(0, 40) : [];
+  const runs = sortRunsNewestFirst(S.feed?.runs).slice(0, 40);
   if (!runs.length) return `<p class="empty-line">${h(tr('auto.runsEmpty'))}</p>`;
   return `<ul class="list">${runs.map(r => {
     const ti = ticketUrlByKey(r.key);
@@ -2273,7 +2330,7 @@ async function handleGoalRevise(goalId, feedback) {
 }
 
 /* ───────────── Mutations against Real sdlc-kit Server ───────────── */
-async function submitDecompose(raw) {
+async function submitDecompose(raw, { clearInput = false } = {}) {
   const text = String(raw || '').trim();
   const err = $('#decompose-error');
   if (!text) {
@@ -2283,6 +2340,11 @@ async function submitDecompose(raw) {
   }
   try {
     const res = await api('/api/items', { method: 'POST', body: { text } });
+    if (clearInput) {
+      const input = $('#decompose-input');
+      if (input) input.value = '';
+      S.carriedDrafts.add = '';
+    }
     applyPayload(res);
     const created = [...S.items].reverse().find(it => !it.done && it.title === text) || S.items[0];
     if (created) {
@@ -2293,8 +2355,9 @@ async function submitDecompose(raw) {
       persistWorkspace(true);
       toast(tr('toast.decomposeStarted', { n: plan.subtasks.length, who: handleOf(plan.leadAdvisorId) }));
     }
-    S.board.composer = false;
+    if (clearInput) S.board.composer = false;
     if (S.tab !== 'board') setTab('board'); else renderBoard();
+    tellUnsent();
   } catch (e) {
     toast(tr('toast.taskAddFail', { err: e.message }));
   }
@@ -2336,6 +2399,7 @@ async function askAi(item, question) {
   const engine = entry.engine || entry.engines?.[0]?.id || 'claude';
   entry.messages = [...(entry.messages || []), { role: 'you', text: question }];
   entry.streaming = true;
+  tellUnsent();
   entry.text = '';
   entry.step = { kind: 'think' };
   entry.error = '';
@@ -2372,6 +2436,7 @@ async function askAi(item, question) {
     entry.step = null;
     S.asks.set(item.id, entry);
     if (S.tab === 'inbox' && S.inbox.id === item.id) renderInbox();
+    tellUnsent();
   }
 }
 
@@ -2511,9 +2576,13 @@ function renderAll() {
     renderOpenDetail();
     return;
   }
+  reconcileInboxSelection();
   renderNav();
+  renderTopBanners();
   renderCurrentPanel();
+  applyCarriedToDom();
   renderOpenDetail();
+  tellUnsent();
 }
 
 /* ───────────── Actions Map ───────────── */
@@ -2571,6 +2640,7 @@ const ACTIONS = {
 
   /* Decision Inbox */
   'select-decision': el => {
+    if (el.dataset.id !== S.inbox.id) stashInboxDrafts(true);
     S.inbox.id = el.dataset.id;
     S.inbox.composerLine = null;
     const it = itemById(el.dataset.id);
@@ -2580,6 +2650,7 @@ const ACTIONS = {
     renderInbox();
   },
   'goto-decision': el => {
+    if (el.dataset.id !== S.inbox.id) stashInboxDrafts(true);
     S.inbox.id = el.dataset.id;
     S.inbox.composerLine = null;
     closeLayer(activeDetailDialog());
@@ -2594,6 +2665,7 @@ const ACTIONS = {
     $(`#evtab-${CSS.escape(S.inbox.tab)}`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   },
   'inbox-mode': el => {
+    if (el.dataset.id !== S.inbox.mode) stashInboxDrafts(true);
     S.inbox.mode = el.dataset.id;
     if (S.inbox.mode === 'ask' && S.inbox.id) void ensureAsk(S.inbox.id);
     renderInbox();
@@ -2730,11 +2802,12 @@ const ACTIONS = {
     S.board.composer = !S.board.composer;
     renderBoard();
     if (S.board.composer) $('#decompose-input')?.focus();
+    tellUnsent();
   },
   preset: el => {
     const input = $('#decompose-input');
     if (input) input.value = activePresets()[Number(el.dataset.id)] || '';
-    submitDecompose(input?.value || '');
+    submitDecompose(input?.value || '', { clearInput: true });
   },
   'select-sub': el => { S.layer.subId = el.dataset.id; renderOpenDetail(); },
   'sub-pause': el => mutateSub(el.dataset.id, s => { s.status = 'paused'; s.logTail.push(tr('toast.subPausedLog', { at: timeShort() })); }),
@@ -2814,7 +2887,10 @@ const ACTIONS = {
     handleGoalRevise(el.dataset.id, fb);
   },
   'goal-revise-inbox': el => {
-    const fb = $('#inbox-reply-input')?.value || '';
+    const input = $('#inbox-reply-input');
+    const fb = input?.value || '';
+    if (input) input.value = '';
+    if (S.inbox.id) S.carriedDrafts.replyById.delete(S.inbox.id);
     handleGoalRevise(el.dataset.id, fb);
   },
   'mention-pick': el => {
@@ -2866,7 +2942,34 @@ const ACTIONS = {
   },
 
   /* Automation & Skills */
-  'judge-toggle': () => { S.ws.judgeMode = S.ws.judgeMode === 'on' ? 'off' : 'on'; persistWorkspace(true); renderAutomation(); },
+  'dismiss-alert': el => {
+    const key = String(el.dataset.text || '').replace(/\r\n?/g, '\n').trim();
+    if (key) S.dismissedAlerts.add(key);
+    renderTopBanners();
+  },
+  'confirm-quit': () => {
+    closeLayer($('#quit-dialog'));
+    window.todoApp?.quit?.().catch(() => {});
+  },
+  'judge-toggle': async () => {
+    const live = findLiveJudgeItem(S.items);
+    if (live) {
+      const nextOn = !live.enabled;
+      const choice = nextOn ? live.onLabel : live.offLabel;
+      try {
+        await sendItemOp('reply', live.item, { text: choice });
+        S.ws.judgeMode = nextOn ? 'on' : 'off';
+        persistWorkspace(true);
+        toast(tr('toast.judgeCardSent', { choice }));
+      } catch (err) {
+        toast(err?.message || String(err));
+      }
+      return;
+    }
+    S.ws.judgeMode = S.ws.judgeMode === 'on' ? 'off' : 'on';
+    persistWorkspace(true);
+    renderAutomation();
+  },
   'auto-view': el => { S.autoView = el.dataset.id; renderAutomation(); },
   'job-toggle': el => {
     const j = S.ws.schedules.find(x => x.id === el.dataset.id);
@@ -2969,6 +3072,7 @@ async function sendChat(raw, explicitKey = '') {
 
   const abort = new AbortController();
   st.sending = true;
+  tellUnsent();
   st.abort = abort;
   st.error = '';
   st.lastQuestion = text;
@@ -3036,6 +3140,7 @@ async function sendChat(raw, explicitKey = '') {
     st.activeSpeaker = null;
     if (partialSaved) void ensureAdvisorChat(key, true);
     if (S.tab === 'advisors' && currentThreadKey() === key) renderChat();
+    tellUnsent();
   }
 }
 
@@ -3108,7 +3213,7 @@ document.addEventListener('submit', async e => {
   if (!form) return;
   e.preventDefault();
   switch (form.dataset.form) {
-    case 'decompose': await submitDecompose($('#decompose-input')?.value); break;
+    case 'decompose': await submitDecompose($('#decompose-input')?.value, { clearInput: true }); break;
     case 'auto-goal': {
       const data = Object.fromEntries(new FormData(form));
       await startAutoGoal(data.title, data.criteria);
@@ -3122,7 +3227,12 @@ document.addEventListener('submit', async e => {
       if (!text || !it) return;
       try {
         await sendItemOp('reply', it, { text });
-        input.value = '';
+        S.carriedDrafts.replyById.delete(it.id);
+        if (S.inbox.id === it.id) {
+          const live = $('#inbox-reply-input');
+          if (live && live.value.trim() === text) live.value = '';
+        }
+        tellUnsent();
         toast(tr('toast.replied'));
       } catch (err) { toast(err.message); }
       break;
@@ -3220,6 +3330,7 @@ document.addEventListener('input', e => {
   S.lastTypingAt = Date.now();
   if (e.target.id === 'chat-input') updateMentionUi(e.target);
   if (e.target.id === 'decompose-input') { const err = $('#decompose-error'); if (err) err.hidden = true; }
+  tellUnsent();
 });
 
 document.addEventListener('change', e => {
@@ -3269,10 +3380,193 @@ if (CHANNEL) {
 }
 
 /* ───────────── Tauri Desktop Shell Hooks (carry / busy / askQuit / sendHeld) ───────────── */
+let toldUnsent = null;
+function pruneCarriedInboxDrafts() {
+  for (const map of [S.carriedDrafts.replyById, S.carriedDrafts.askById]) {
+    for (const id of map.keys()) {
+      if (!S.items.some(it => it.id === id && needsHuman(it))) map.delete(id);
+    }
+  }
+}
+
+function reconcileInboxSelection() {
+  pruneCarriedInboxDrafts();
+  const pending = decisionItems();
+  const held = heldDecisionItems();
+  const prevInboxId = S.inbox.id;
+  if (!S.inbox.id || (!pending.some(d => d.id === S.inbox.id) && !held.some(d => d.id === S.inbox.id))) {
+    S.inbox.id = pending[0]?.id || held[0]?.id || '';
+  }
+  if (prevInboxId && S.inbox.id !== prevInboxId) {
+    if ($('#inbox-reply-input')) $('#inbox-reply-input').value = '';
+    if ($('#inbox-ask-input')) $('#inbox-ask-input').value = '';
+  }
+}
+
+function hasCarriedDrafts() {
+  const c = S.carriedDrafts;
+  return Boolean(c.replyById.size || c.askById.size || c.add.trim() || c.chat.trim() || c.proto.trim());
+}
+
+function isWorkspaceBusy() {
+  if (S.pendingCarry || hasCarriedDrafts()) return true;
+  const reply = $('#inbox-reply-input')?.value?.trim();
+  const askInput = $('#inbox-ask-input')?.value?.trim();
+  const chatInput = $('#chat-input')?.value?.trim();
+  const addInput = S.board.composer ? $('#decompose-input')?.value?.trim() : '';
+  const protoInput = prototypeView?.getUnsentText?.();
+  const streaming = [...S.advisorChats.values()].some(c => c.sending)
+    || [...S.asks.values()].some(a => a.streaming)
+    || Boolean(prototypeView?.isBusy?.());
+  return Boolean(reply || askInput || chatInput || addInput || protoInput || streaming);
+}
+
+function tellUnsent() {
+  const now = isWorkspaceBusy();
+  S.unsent = now;
+  if (!window.todoApp?.unsent || toldUnsent === now) return;
+  toldUnsent = now;
+  window.todoApp.unsent(now).catch(() => { toldUnsent = null; });
+}
+
+function carryWorkspace() {
+  if (S.pendingCarry) return { ...S.pendingCarry, idle: 1e9 };
+  const replyMap = new Map(S.carriedDrafts.replyById);
+  const askMap = new Map(S.carriedDrafts.askById);
+  const reply = $('#inbox-reply-input')?.value || '';
+  if (S.inbox.id && reply.trim()) replyMap.set(S.inbox.id, reply);
+  const askText = $('#inbox-ask-input')?.value || '';
+  if (S.inbox.id && askText.trim()) askMap.set(S.inbox.id, askText);
+  const drafts = [
+    ...[...replyMap].map(([id, text]) => [id, { reply: text }]),
+    ...[...askMap].map(([id, text]) => [`ask:${id}`, { reply: text }]),
+  ];
+  const proto = prototypeView?.getUnsentText?.() || S.carriedDrafts.proto || '';
+  if (proto.trim()) drafts.push(['proto', { reply: proto }]);
+  const add = (S.board.composer ? $('#decompose-input')?.value : '') || S.carriedDrafts.add || '';
+  const chat = $('#chat-input')?.value || S.carriedDrafts.chat || '';
+  return {
+    idle: S.lastTypingAt ? Math.min(Date.now() - S.lastTypingAt, 1e9) : 1e9,
+    list: { drafts, add },
+    board: { drafts: [], note: chat },
+    memos: {},
+  };
+}
+
+function stashInboxDrafts(clearDom = false) {
+  if (!S.inbox.id) return;
+  const replyEl = $('#inbox-reply-input');
+  if (replyEl) {
+    if (replyEl.value.trim()) S.carriedDrafts.replyById.set(S.inbox.id, replyEl.value);
+    else S.carriedDrafts.replyById.delete(S.inbox.id);
+    if (clearDom) replyEl.value = '';
+  }
+  const askEl = $('#inbox-ask-input');
+  if (askEl) {
+    if (askEl.value.trim()) S.carriedDrafts.askById.set(S.inbox.id, askEl.value);
+    else S.carriedDrafts.askById.delete(S.inbox.id);
+    if (clearDom) askEl.value = '';
+  }
+}
+
+function applyCarriedToDom() {
+  const c = S.carriedDrafts;
+  if (S.inbox.id && c.replyById.has(S.inbox.id) && $('#inbox-reply-input')) {
+    if (!$('#inbox-reply-input').value) $('#inbox-reply-input').value = c.replyById.get(S.inbox.id);
+    c.replyById.delete(S.inbox.id);
+  }
+  if (S.inbox.id && c.askById.has(S.inbox.id) && $('#inbox-ask-input')) {
+    if (!$('#inbox-ask-input').value) $('#inbox-ask-input').value = c.askById.get(S.inbox.id);
+    c.askById.delete(S.inbox.id);
+  }
+  if (c.add && $('#decompose-input')) {
+    S.board.composer = true;
+    const composer = $('#composer');
+    if (composer) composer.hidden = false;
+    if (!$('#decompose-input').value) $('#decompose-input').value = c.add;
+    c.add = '';
+  }
+  if (c.chat && $('#chat-input')) {
+    if (!$('#chat-input').value) $('#chat-input').value = c.chat;
+    c.chat = '';
+  }
+  if (c.proto && prototypeView?.restoreUnsentText) {
+    if (!prototypeView.getUnsentText?.()) prototypeView.restoreUnsentText(c.proto);
+    c.proto = '';
+  }
+}
+
+function restoreCarry() {
+  if (!S.pendingCarry) return;
+  const held = S.pendingCarry;
+  S.pendingCarry = null;
+  const c = S.carriedDrafts;
+  let focusInbox = null;
+  const drafts = Array.isArray(held.list?.drafts) ? held.list.drafts : [];
+  for (const [id, draft] of drafts) {
+    const text = typeof draft?.reply === 'string' ? draft.reply : '';
+    if (!text.trim()) continue;
+    if (id === 'proto') {
+      c.proto = text;
+    } else if (typeof id === 'string' && id.startsWith('ask:')) {
+      const target = id.slice(4);
+      if (S.items.some(it => it.id === target && needsHuman(it))) {
+        c.askById.set(target, text);
+        focusInbox ||= { id: target, mode: 'ask' };
+      }
+    } else if (typeof id === 'string' && S.items.some(it => it.id === id && needsHuman(it))) {
+      c.replyById.set(id, text);
+      focusInbox ||= { id, mode: 'reply' };
+    }
+  }
+  if (typeof held.list?.add === 'string' && held.list.add.trim()) {
+    c.add = held.list.add;
+    S.board.composer = true;
+  }
+  if (typeof held.board?.note === 'string' && held.board.note.trim()) c.chat = held.board.note;
+  // Navigate to the carried draft's surface so the restored input is visible immediately.
+  if (focusInbox) {
+    S.inbox.id = focusInbox.id;
+    S.inbox.mode = focusInbox.mode;
+    setTab('inbox');
+  } else if (c.chat) {
+    setTab('advisors');
+  } else if (c.add) {
+    S.board.composer = true;
+    setTab('board');
+  } else if (c.proto) {
+    setTab('prototypes');
+  } else {
+    applyCarriedToDom();
+  }
+  tellUnsent();
+}
+
+function askQuitWorkspace() {
+  const dlg = $('#quit-dialog');
+  if (!dlg) return false;
+  if (dlg.open) return true;
+  dlg.innerHTML = `
+    <header class="drawer-head">
+      <h2 id="quit-title">${h(tr('quit.title'))}</h2>
+      <button type="button" class="icon-btn drawer-close" data-action="close-layer" aria-label="${h(tr('close'))}">${icon('x', 20)}</button>
+    </header>
+    <div class="drawer-body">
+      <p>${h(tr('quit.body'))}</p>
+      <div class="actions">
+        <button type="button" class="btn btn-primary" data-action="confirm-quit">${h(tr('quit.confirm'))}</button>
+        <button type="button" class="btn" data-action="close-layer">${h(tr('quit.stay'))}</button>
+      </div>
+    </div>`;
+  openLayer(dlg);
+  dlg.querySelector('[data-action="close-layer"]')?.focus();
+  return true;
+}
+
 globalThis.todoPage = {
-  carry: () => ({ idle: Date.now() - S.lastTypingAt, list: {}, board: {}, memos: {} }),
-  busy: () => Boolean($('#inbox-reply-input')?.value?.trim() || $('#chat-input')?.value?.trim() || [...S.advisorChats.values()].some(c => c.sending)),
-  askQuit: () => false,
+  carry: carryWorkspace,
+  busy: isWorkspaceBusy,
+  askQuit: askQuitWorkspace,
   sendHeld: () => {},
 };
 
@@ -3291,6 +3585,10 @@ async function boot() {
       if (st) {
         S.appState = { ...S.appState, ...st };
         if (st.size) root.style.fontSize = `${st.size}%`;
+        if (st.carried) {
+          S.pendingCarry = st.carried;
+          tellUnsent();
+        }
       }
     } catch { /* ignore */ }
   }
@@ -3300,6 +3598,8 @@ async function boot() {
     const initial = await api('/api/items');
     applyPayload(initial);
   } catch { /* EventSource will populate */ }
+  tellUnsent();
+  setInterval(tellUnsent, 1000);
 }
 
 void boot();

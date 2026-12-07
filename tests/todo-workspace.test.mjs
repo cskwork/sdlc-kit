@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, wri
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { startWeb } from '../todo/web.mjs';
-import { buildDecisionModel } from '../todo/workspace/decision-view.mjs';
+import { buildDecisionModel, sortRunsNewestFirst, kitStaleInfo, criticalAlerts, findLiveJudgeItem } from '../todo/workspace/decision-view.mjs';
 import { discoverQuotas, readWorkspaceState, writeWorkspaceState } from '../todo/workspace-store.mjs';
 
 function tempDir(t) {
@@ -354,4 +354,50 @@ test('decision view model strips machine prefixes, separates terminal steps, pre
   });
   assert.equal(nonDraftTeamsTask.kind, 'command');
   assert.equal(nonDraftTeamsTask.askText, 'VPN을 staging으로 전환하고 다시 실행하세요.');
+});
+
+test('workspace view helpers sort runs newest-first, detect stale kit, filter critical alerts, and bind live judge card', async t => {
+  const ctx = await web(t);
+  const html = await (await ctx.request('/', { authenticated: false })).text();
+  assert.match(html, /id="top-banners"/);
+  assert.match(html, /id="quit-dialog"/);
+
+  // Chronological oldest-first feed (45 runs) must surface newest 40 first
+  const chronoRuns = Array.from({ length: 45 }, (_, i) => ({
+    key: i % 2 === 0 ? 'PROJ-10' : 'PROJ-20',
+    label: `run-${i}`,
+    startedAt: new Date(Date.UTC(2026, 10, 30, 0, i)).toISOString(),
+  }));
+  const sorted = sortRunsNewestFirst(chronoRuns);
+  assert.equal(sorted[0].label, 'run-44');
+  assert.equal(sorted[39].label, 'run-5');
+  assert.equal(sorted.at(-1).label, 'run-0');
+  assert.equal(sortRunsNewestFirst([{ label: 'first' }, { label: 'second' }])[0].label, 'second');
+
+  // B-17 stale kit version detection
+  assert.deepEqual(kitStaleInfo({ running: '3.18.0', disk: '3.18.2', server: 'app' }), { stale: true, running: '3.18.0', disk: '3.18.2', server: 'app' });
+  assert.equal(kitStaleInfo({ running: '3.18.2', disk: '3.18.2', server: 'app' }).stale, false);
+  assert.equal(kitStaleInfo(null).stale, false);
+
+  // Critical alerts filter
+  const bad = criticalAlerts({ alerts: [{ level: 'warn', text: 'slow' }, { level: 'bad', text: 'Notifier disconnected' }, { level: 'bad', text: '' }] });
+  assert.deepEqual(bad, [{ level: 'bad', text: 'Notifier disconnected' }]);
+
+  // Live pinned judge card binding (normal + pending unread toggle)
+  const items = [
+    { id: '1', title: 'Normal item', pin: false, done: false, choices: ['켜기', '끄기'] },
+    { id: 'j1', title: '[공장 설정] 판정 에이전트(judge): 켜짐', pin: true, done: false, choices: ['켜기', '끄기'], pick: 1, unread: 0, events: [] },
+  ];
+  const live = findLiveJudgeItem(items);
+  assert.equal(live?.item.id, 'j1');
+  assert.equal(live?.enabled, true);
+  assert.equal(live?.pending, false);
+  assert.equal(live?.onLabel, '켜기');
+  assert.equal(live?.offLabel, '끄기');
+
+  const pendingOff = findLiveJudgeItem([
+    { ...items[1], unread: 1, events: [{ at: '2026-12-07 10:00', who: 'human', what: 'reply — 끄기' }] },
+  ]);
+  assert.equal(pendingOff?.enabled, false);
+  assert.equal(pendingOff?.pending, true);
 });
