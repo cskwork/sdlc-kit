@@ -53,12 +53,9 @@ fn start_of(item: &Item, run: &str) -> Option<usize> {
 fn human(what: String) -> Event { Event { at: js::stamp(), who: "human".into(), what } }
 
 /// The log is a record, never a gate: one that cannot be written must not skip the reply.
-fn log(entry: Json) {
+fn log(todo_file: &str, entry: Json) {
     use std::io::Write;
-    #[cfg(test)]
-    let file = { let _ = js::home(); js::join(&std::env::temp_dir().to_string_lossy(), &[&format!("sdlc-todo-runs-{}.log", std::process::id())]) };
-    #[cfg(not(test))]
-    let file = js::join(&js::home(), &[".sdlc", "todo-runs.log"]);
+    let file = js::join(&js::dirname(todo_file), &["todo-runs.log"]);
     let written = (|| -> std::io::Result<()> {
         std::fs::create_dir_all(js::dirname(&file))?;
         let mut options = std::fs::OpenOptions::new();
@@ -97,7 +94,7 @@ impl Server {
         for run in unfinished(item) {
             if self.live(&run) { continue; }
             item.events.push(human(format!("exec finished run={} — {}", run.run, message(&self.options.lang, "run.interrupted", &[]))));
-            log(object(vec![("at", Json::str(&js::iso(js::now_ms()))), ("id", Json::str(&item.id)), ("run", Json::str(&run.run)), ("event", Json::str("interrupted"))]));
+            log(&self.options.file, object(vec![("at", Json::str(&js::iso(js::now_ms()))), ("id", Json::str(&item.id)), ("run", Json::str(&run.run)), ("event", Json::str("interrupted"))]));
         }
     }
     pub fn mark_dead_runs(&self) -> Result<(), Fail> {
@@ -164,7 +161,7 @@ impl Server {
         let head = || vec![("at", Json::str(&at)), ("id", Json::str(id)), ("run", Json::str(&run_id))];
         let mut entry = head();
         entry.extend([("event", Json::str("start")), ("argv", strings(&command.argv)), ("cwd", Json::Str(command.cwd.clone())), ("path", Json::str(shown))]);
-        log(object(entry));
+        log(&self.options.file, object(entry));
         let argv: Vec<String> = command.argv.iter().map(Text::lossy).collect();
         let result = run::run_argv(run::Job { program: shown, argv: &argv, cwd: &command.cwd.lossy(), path: &path, timeout: options.run_timeout, kill_after: options.kill_after });
         let mut entry = head();
@@ -172,7 +169,7 @@ impl Server {
         if !result.signal.is_empty() { entry.push(("signal", Json::str(&result.signal))); }
         if !result.error.is_empty() { entry.push(("error", Json::str(&result.error))); }
         if result.timed_out { entry.push(("timedOut", Json::Bool(true))); }
-        log(object(entry));
+        log(&self.options.file, object(entry));
         let words = self.words(&command, &result);
         let record = object(vec![("argv", strings(&command.argv)), ("cwd", Json::Str(command.cwd.clone())), ("resolved", Json::str(shown)), ("exitCode", number(result.exit_code)),
             ("timedOut", Json::Bool(result.timed_out)), ("signal", or_null(&result.signal)), ("at", Json::Null), ("run", Json::str(&run_id))]);

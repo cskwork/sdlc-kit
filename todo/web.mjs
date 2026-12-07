@@ -15,6 +15,73 @@ import { prototypeRequest } from './prototype-bridge.mjs';
 import { launchPrototype } from './prototype-worker.mjs';
 
 const execute = promisify(execFile);
+const bytesPerGib = 1024 ** 3;
+const round2 = value => Math.round(value * 100) / 100;
+let previousCpuTicks;
+let macCoreCounts;
+
+function cpuBusyPct(cpus, load1, cpuCores) {
+  const ticks = cpus.reduce(([total, idle], { times }) =>
+    [total + times.user + times.nice + times.sys + times.idle + times.irq, idle + times.idle], [0, 0]);
+  const previous = previousCpuTicks;
+  previousCpuTicks = ticks;
+  const totalDelta = previous ? ticks[0] - previous[0] : 0;
+  if (totalDelta > 0) {
+    const idleDelta = ticks[1] - previous[1];
+    return Math.min(100, Math.max(0, Math.round((totalDelta - idleDelta) / totalDelta * 100)));
+  }
+  return load1 === null ? null : Math.min(100, Math.round(load1 / cpuCores * 100));
+}
+
+async function macMemoryAvailable() {
+  const { stdout } = await execute('/usr/bin/vm_stat', [], { timeout: 1000 });
+  const pageSize = Number(stdout.match(/page size of (\d+) bytes/)?.[1]);
+  const pages = ['free', 'inactive', 'speculative'].map(name =>
+    Number(stdout.match(new RegExp(`^Pages ${name}:\\s*(\\d+)`, 'm'))?.[1]));
+  return pageSize * pages.reduce((sum, count) => sum + count, 0);
+}
+
+function recommendLanes(cpuCores, perfCores, memTotalGb) {
+  const cpuRec = Math.max(1, perfCores > 0 ? perfCores - 1 : Math.floor(cpuCores / 3));
+  const memRec = memTotalGb > 0 ? Math.max(1, Math.floor((memTotalGb - 12) / 6)) : cpuRec;
+  return Math.min(8, cpuRec, memRec);
+}
+
+async function hostTelemetry() {
+  const cpus = os.cpus();
+  const cpuCores = Math.max(1, cpus.length);
+  const cpuModel = String(cpus[0]?.model || '').trim().slice(0, 80);
+  const [load1, load5] = process.platform === 'win32' ? [null, null] : os.loadavg().slice(0, 2).map(round2);
+  const busy = cpuBusyPct(cpus, load1, cpuCores);
+  let [perfCores, effCores] = [null, null];
+  let memTotal = os.totalmem(), memAvailable = os.freemem();
+  if (process.platform === 'darwin') {
+    macCoreCounts ??= execute('/usr/sbin/sysctl', ['-n', 'hw.perflevel0.physicalcpu', 'hw.perflevel1.physicalcpu'], { timeout: 1000 })
+      .then(({ stdout }) => stdout.trim().split(/\s+/).map(value => Number(value) > 0 ? Number(value) : null))
+      .catch(() => []);
+    const [cores, available] = await Promise.all([macCoreCounts, macMemoryAvailable().catch(() => NaN)]);
+    [perfCores = null, effCores = null] = cores;
+    if (Number.isFinite(available)) memAvailable = available;
+  } else if (process.platform === 'linux') {
+    try {
+      const memory = fs.readFileSync('/proc/meminfo', 'utf8');
+      const total = Number(memory.match(/^MemTotal:\s+(\d+) kB/m)?.[1]) * 1024;
+      const available = Number(memory.match(/^MemAvailable:\s+(\d+) kB/m)?.[1]) * 1024;
+      if (total > 0 && Number.isFinite(available)) [memTotal, memAvailable] = [total, available];
+    } catch { /* Keep the OS memory readings if procfs is unavailable. */ }
+  }
+  memAvailable = Math.min(memTotal, memAvailable);
+  const memTotalGb = memTotal / bytesPerGib;
+  const recommendedLanes = recommendLanes(cpuCores, perfCores, memTotalGb);
+  return {
+    cpuModel, cpuCores, perfCores, effCores, load1, load5, cpuBusyPct: busy,
+    memTotalGb: memTotal > 0 ? round2(memTotalGb) : null,
+    memAvailableGb: memTotal > 0 ? round2(memAvailable / bytesPerGib) : null,
+    memUsedPct: memTotal > 0 ? Math.round((memTotal - memAvailable) / memTotal * 100) : null,
+    recommendedLanes, comfortableLanes: Math.max(1, recommendedLanes - 1), maxSafeLanes: Math.min(8, recommendedLanes + 1),
+  };
+}
+
 const defaultKit = fileURLToPath(new URL('../', import.meta.url));
 function readKitVersion(kit) {
   try { return fs.readFileSync(path.join(kit, 'VERSION'), 'utf8').trim(); }
@@ -156,11 +223,11 @@ function tailBuffer(limit = runLimit) {
   };
 }
 let defaultSearchPath;
-const runsLogPath = () => path.join(os.homedir(), '.sdlc', 'todo-runs.log');
+const runsLogPath = (todoFile = core.todoPath()) => path.join(path.dirname(todoFile), 'todo-runs.log');
 // The log is a record, never a gate: a log that cannot be written must not skip the reply.
-function logRun(entry) {
+function logRun(todoFile, entry) {
   try {
-    const file = runsLogPath();
+    const file = runsLogPath(todoFile);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const fd = fs.openSync(file, 'a', 0o600);
     try { fs.fchmodSync(fd, 0o600); fs.writeSync(fd, `${JSON.stringify(entry)}\n`); }
@@ -426,7 +493,7 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
     for (const run of unfinished(item)) {
       if (live(run)) continue;
       item.events.push({ at: core.stamp(), who: 'human', what: `exec finished run=${run.runId} — ${t('run.interrupted')}` });
-      logRun({ at: new Date().toISOString(), id: item.id, run: run.runId, event: 'interrupted' });
+      logRun(file, { at: new Date().toISOString(), id: item.id, run: run.runId, event: 'interrupted' });
     }
   };
   if (core.load(file).items.some(item => unfinished(item).some(run => !live(run)))) {
@@ -476,10 +543,10 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
       running.add(runId);
     }, version);
     const at = new Date();
-    logRun({ at: at.toISOString(), id, run: runId, event: 'start', argv: command.argv, cwd: command.cwd, path: program });
+    logRun(file, { at: at.toISOString(), id, run: runId, event: 'start', argv: command.argv, cwd: command.cwd, path: program });
     const result = await runArgv({ program, argv: command.argv, cwd: command.cwd, env: childEnv, timeout: runTimeout, killAfter });
     const ms = Date.now() - at.getTime();
-    logRun({ at: at.toISOString(), id, run: runId, argv: command.argv, cwd: command.cwd, exitCode: result.exitCode, ms,
+    logRun(file, { at: at.toISOString(), id, run: runId, argv: command.argv, cwd: command.cwd, exitCode: result.exitCode, ms,
       ...(result.signal ? { signal: result.signal } : {}), ...(result.error ? { error: result.error } : {}), ...(result.timedOut ? { timedOut: true } : {}) });
     const vars = { command: core.shellQuote(command.argv), cwd: shellWord(command.cwd).text,
       code: result.exitCode ?? '-', seconds: Math.round(runTimeout / 1000), signal: result.signal || '', error: result.error };
@@ -556,6 +623,7 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
             hermesProfiles: discoverHermesProfiles(),
             quotas: discoverQuotas(file),
             capabilities: { canExec, hasLegacy: true },
+            host: await hostTelemetry(),
           });
         } else if (url.pathname === '/api/items') {
           await synced();
