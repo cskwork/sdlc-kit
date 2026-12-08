@@ -497,7 +497,14 @@ export async function add(file, text, options = {}) {
   const parsed = options.exactTitle ? { title: text, project: '', link: null } : parseText(text);
   const brief = briefPath(options.brief);
   const project = normalizeProject(options.project ?? parsed.project), slug = line(options.slug || '');
+  // A stable marker event (e.g. advice:<id>) written in the same save as the task: a retry finds the task it made.
+  const uniqueEvent = options.uniqueEvent === undefined ? '' : String(options.uniqueEvent);
+  if (options.uniqueEvent !== undefined && (!uniqueEvent.trim() || /[\r\n\0]/.test(uniqueEvent))) fail('invalid unique event');
   return mutate(file, model => {
+    if (uniqueEvent) {
+      const existing = model.items.find(i => (i.events || []).some(e => e.what === uniqueEvent));
+      if (existing) return existing;
+    }
     if (slug) {
       const existing = model.items.find(i => i.sdlc?.slug === slug && (options.uniqueSlug || i.project === project));
       if (existing) return existing;
@@ -510,6 +517,7 @@ export async function add(file, text, options = {}) {
       sdlc: slug ? { slug, phase: 'intent', state: '', action: '' } : null, waiting: '', brief, repos: [], choices: [], pick: null, suggest: '', run: '', exec: null, execResult: null, events: [], notes: [] };
     model.items.splice(model.items.findIndex(i => i.done) < 0 ? model.items.length : model.items.findIndex(i => i.done), 0, item);
     event(item, by, 'added');
+    if (uniqueEvent) event(item, by, uniqueEvent);
     identify(model);
     return item;
   });
