@@ -1148,6 +1148,27 @@ test('app: a terminal opens with the command on screen; a changed one is refused
   assert.equal(a.p.nodes.get('error-text').textContent, a.p.context.todoPage.t('run.changed'));
 });
 
+test('app: non-macOS shell (terminal: false) labels run button Copy command without ⌘ in en and ko', async () => {
+  for (const [lang, expectedCopy, expectedOpen] of [
+    ['en', 'Copy command', 'Open in Terminal'],
+    ['ko', '명령 복사', '터미널에서 열기'],
+  ]) {
+    const noTerm = await appPage([plain('aaaaaa', { run: 'vpn login' })], { state: { terminal: false } });
+    noTerm.run(`apply({ items: list, lang: ${JSON.stringify(lang)} })`);
+    const box = noTerm.run("runCommandControl({ id: 'aaaaaa', run: 'vpn login' })");
+    const btn = box.children.find(child => child.listeners?.click);
+    assert.equal(btn.textContent, expectedCopy);
+    assert.ok(!btn.textContent.includes('⌘'));
+    assert.equal(box.children.some(child => child.className === 'hint'), false);
+
+    const withTerm = await appPage([plain('aaaaaa', { run: 'vpn login' })], { state: { terminal: true } });
+    withTerm.run(`apply({ items: list, lang: ${JSON.stringify(lang)} })`);
+    const macBox = withTerm.run("runCommandControl({ id: 'aaaaaa', run: 'vpn login' })");
+    const macBtn = macBox.children.find(child => child.listeners?.click);
+    assert.equal(macBtn.textContent, expectedOpen);
+  }
+});
+
 test('app: a view picked on the tray while the page loaded is taken up', async () => {
   const a = await appPage([], { state: { view: 'list' } });
   assert.deepEqual(a.calls().filter(call => call[0] === 'todo-view'), [['todo-view', 'list']]);
