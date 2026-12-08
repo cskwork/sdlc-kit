@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { BUILTIN_ADVISORS, BUILTIN_COMMON_SKILLS } from '../todo/advisor-brief.mjs';
 import { startWeb } from '../todo/web.mjs';
 import {
   buildDecisionModel, sortRunsNewestFirst, kitStaleInfo, criticalAlerts, findLiveJudgeItem,
@@ -15,6 +18,7 @@ import {
 } from '../todo/workspace/decision-view.mjs';
 import {
   LANES_RANGE, DEFAULT_JUDGE_POLICY, JUDGE_CONFIDENCE_RANGE, defaultState, DEFAULT_PREFS, PREF_CHOICES, SCHEDULES, MANUAL_RUNNABLE_JOBS,
+  ADVISORS, COMMON_SKILLS,
 } from '../todo/workspace/defaults.js';
 import { DICT_KEYS, EN_SCHEDULES, t as wsT } from '../todo/workspace/i18n.js';
 import { discoverQuotas, readWorkspaceState, writeWorkspaceState } from '../todo/workspace-store.mjs';
@@ -1143,8 +1147,9 @@ test('evidence gallery opens a CSP-clean lightbox; scroll stays put across tabs 
   assert.match(flat, /\.main \{[^}]*overflow-y: auto; overflow-x: clip; overscroll-behavior: contain;/);
   assert.doesNotMatch(flat, /\.main \{[^}]*overflow: auto/);
   for (const sel of ['.drawer', '.sheet']) assert.match(flat, new RegExp(`\\${sel} \\{[^}]*overflow-y: auto; overflow-x: clip;`));
-  assert.match(flat, /#panel-advisors:not\(\[hidden\]\) \{[^}]*grid-template-rows: auto minmax\(0, 1fr\)/);
-  assert.match(flat, /#panel-advisors \.chat \{ block-size: 100%; min-block-size: 0; max-block-size: none; \}/);
+  // The advisors panel flows inside #main (no fixed-height clipped grid); only the advice desk sticks beside the reader.
+  assert.doesNotMatch(flat, /#panel-advisors[^{,]*\{[^}]*(?:block-size: 100%|overflow: hidden|grid-template-rows)/);
+  assert.match(flat, /#panel-advisors \{ container-type: inline-size; \}/);
   // Calm surfaces: no colored glow on the gallery or lightbox.
   for (const m of flat.matchAll(/([^{}]*(?:\.ev-|\.lightbox)[^{}]*)\{([^{}]*)\}/g)) {
     assert.doesNotMatch(m[2], /box-shadow|text-shadow|filter:\s*drop-shadow/, `${m[1].trim()} has no glow`);
@@ -1160,4 +1165,233 @@ test('evidence gallery opens a CSP-clean lightbox; scroll stays put across tabs 
   assert.equal(wsT('ko', 'ev.taskTitle'), '증빙 캡처');
   assert.equal(wsT('ko', 'lightbox.fit'), '화면 맞춤');
   assert.equal(wsT('ko', 'lightbox.actual'), '원본 크기 (100%)');
+});
+
+test('advisors tab is the Variant B split desk reader wired to /api/advisor-briefs, with #goals and direct questions in drawers', () => {
+  const app = readFileSync(new URL('../todo/workspace/app.js', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../todo/workspace/index.html', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../todo/workspace/styles.css', import.meta.url), 'utf8');
+  const flat = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const between = (from, to) => app.slice(app.indexOf(from), app.indexOf(to));
+
+  // Panel: header band, quiet secondary buttons, sticky desk + raised reader, quiet fold. No chat wall on the tab.
+  const panel = between('function renderAdvisors(', 'function paintBriefProgress(');
+  assert.match(panel, /<h1 id="h-advisors">\$\{h\(tr\('adv\.title'\)\)\}<\/h1>/);
+  assert.doesNotMatch(panel, /id="chat"|chat-layout|renderChat\(/, 'the #goals chat wall is gone from the tab');
+  const head = between('function advHeaderButtons(', 'function advNoCliHint(');
+  for (const action of ['open-adv-settings', 'open-adv-goals', 'open-adv-ask']) assert.match(head, new RegExp(`data-action="${action}" aria-haspopup="dialog"`));
+  const desk = between('function advDesk(', 'function renderAdvisors(');
+  assert.match(desk, /<aside class="adv-side"/);
+  assert.match(desk, /<article class="adv-reader" id="advb-reader" tabindex="-1"/);
+  assert.match(desk, /advQuietFold\(\)/);
+  assert.match(between('function adviceGroups(', 'function briefStatusLine('), /\['urgent'[\s\S]*\['suggest'[\s\S]*\['later'/);
+  assert.match(between('function advAutoSwitch(', 'function advScanButton('), /role="switch" aria-checked="\$\{on\}" data-action="advb-auto"/);
+  const fold = between('function advQuietFold(', 'function advEvidenceCards(');
+  assert.match(fold, /<details class="adv-quiet"/);
+  assert.match(fold, /data-action="advb-reopen"/);
+  assert.match(fold, /scan\.failed\.length/);
+  assert.doesNotMatch(between('function advQuietFold(', 'function advEvidenceCards('), /<summary>[^]*?<h\d[^]*?<\/summary>/, 'no heading inside summary');
+
+  // Real APIs: briefs (show/config/update/evidence/scan/follow), /api/items for "Add to to-do", /api/advisor-chat for questions.
+  assert.match(app, /api\('\/api\/advisor-briefs'\)/);
+  for (const op of ['config', 'update', 'evidence', 'toTodo']) assert.match(app, new RegExp(`'/api/advisor-briefs', \\{ method: 'POST', body: \\{ op: '${op}'`));
+  assert.match(app, /JSON\.stringify\(\{ op: 'scan', lang: L\(\), trigger: 'manual' \}\)/);
+  assert.match(app, /JSON\.stringify\(\{ op: 'follow', id, text, lang: L\(\)/);
+  const todo = between('async function addAdviceToTodo(', 'async function moveAdviceAside(');
+  assert.match(todo, /api\('\/api\/advisor-briefs', \{ method: 'POST', body: \{ op: 'toTodo', id, text \} \}\)/);
+  assert.doesNotMatch(todo, /\/api\/items', \{ method: 'POST'|updateAdvice\(id, 'markTodo'/, 'one idempotent server call, not add-then-mark');
+  assert.match(between('function renderAdvAsk(', 'function renderAdvEvidence('), /renderChat\(\)/);
+  assert.match(app, /fetch\('\/api\/advisor-chat'/);
+
+  // Secondary dialogs reuse #layer-drawer / #layer-sheet; no extra dialog chrome or ARIA dialog roles.
+  const layer = between('function renderActiveLayer(', 'function renderSettingsHost(');
+  for (const kind of ['adv-settings', 'adv-goals', 'adv-ask', 'adv-evidence']) assert.match(layer, new RegExp(`kind === '${kind}'`));
+  assert.match(app, /'open-adv-settings': \(\) => \{ openLayerDialog\('drawer', 'adv-settings'\)/);
+  assert.match(app, /openLayerDialog\('drawer', 'adv-goals'\)/);
+  assert.match(app, /'open-adv-ask': \(\) => \{ openLayerDialog\('sheet', 'adv-ask'\)/);
+  assert.match(app, /openLayerDialog\('sheet', 'adv-evidence', id\)/);
+  assert.doesNotMatch(app, /role="dialog"|aria-modal/);
+  assert.equal((html.match(/<dialog /g) || []).length, 6, 'no new dialog elements');
+
+  // #goals keeps every capability inside its drawer; the Decisions shortcut opens it.
+  const goals = between('function renderAdvGoals(', 'function renderAdvAsk(');
+  assert.match(goals, /renderGoalsControlPanel\(\)/);
+  const control = between('function renderGoalsControlPanel(', 'function renderGoalCard(');
+  for (const hook of ['full-auto-toggle', 'data-form="auto-goal"', 'data-testid="auto-goal-input"', 'data-testid="auto-goal-submit"', 'renderGoalCard']) assert.ok(control.includes(hook), hook);
+  const card = between('function renderGoalCard(', 'function msgHtml(');
+  for (const action of ['goal-step', 'goal-pause', 'goal-approve', 'goal-revise', 'open-task']) assert.match(card, new RegExp(`data-action="${action}"`));
+  assert.match(app, /data-action="open-adv-goals" aria-haspopup="dialog">\$\{h\(tr\('inbox\.goAdvisors'\)\)\}/);
+  // Settings keep the org chart and bot settings one click away; prototypes still list advisor rooms and DMs.
+  const settings = between('function renderAdvSettings(', 'function renderAdvGoals(');
+  assert.match(settings, /data-action="open-org"/);
+  assert.match(settings, /data-action="open-bot"/);
+  assert.match(settings, /data-action="advb-schedule"/);
+  assert.match(settings, /data-action="advb-project"/);
+  assert.match(between('function advisorPrototypeSources(', 'async function revealPrototypeItem('), /room:\$\{room\.id\}[\s\S]*dm:\$\{advisor\.id\}/);
+  const ask = between('function renderAdvAsk(', 'function renderAdvEvidence(');
+  assert.match(ask, /data-change="adv-ask-target"/);
+  assert.match(ask, /value="room:/);
+  assert.match(ask, /value="dm:/);
+
+  // Reader: sticky actions, structured sections, evidence viewer, IME-safe follow-up form.
+  const reader = between('function advReader(', 'function advFirstRun(');
+  for (const key of ['advb.sec.tldr', 'advb.sec.why', 'advb.sec.evidence', 'advb.sec.steps']) assert.ok(reader.includes(key), key);
+  const acts = between('function advActions(', 'function advFollowLive(');
+  for (const action of ['advb-todo', 'advb-resolve', 'advb-follow', 'advb-snooze', 'advb-unsnooze']) assert.ok(acts.includes(action), action);
+  assert.match(between('function advFollow(', 'function advReader('), /data-form="adv-follow"[\s\S]*data-enter="adv-follow"/);
+  assert.match(app, /if \(!el \|\| e\.isComposing \|\| e\.keyCode === 229\) return;/, 'Enter waits for the IME');
+  assert.match(app, /document\.addEventListener\('compositionend'/);
+  assert.match(app, /closest\?\.\('#panel-advisors \.adv-list \.adv-row'\)/, 'arrow keys move only inside the advice list');
+  const evidence = between('function renderAdvEvidence(', 'function currentThread(');
+  assert.match(evidence, /src\?\.lines\?\.length/);
+  assert.match(evidence, /advb\.ev\.fallback\./);
+
+  // Nav badge counts unread advice, falls back to goals; SSE and a due schedule refresh the briefs.
+  const nav = between('function renderNav(', 'function setTab(');
+  assert.match(nav, /const advisorBadge = unreadAdvice \|\| activeGoals;/);
+  assert.match(app, /const briefsMoved = prevBriefsAt !== null && S\.advisorBriefsUpdatedAt !== prevBriefsAt;/);
+  assert.match(app, /if \(briefsMoved \|\| \(prevWsAt !== null && S\.workspaceUpdatedAt !== prevWsAt\)\) void loadBriefs\(\);/);
+  assert.match(app, /if \(!WINDOW_KIND\) void loadBriefs\(\);/);
+  assert.match(between('function isWorkspaceBusy(', 'function tellUnsent('), /S\.briefs\.scanning/);
+
+  // CSS: Quiet Monolith tokens only, rem/clamp type, calm surfaces, CSP-clean markup.
+  const section = flat.slice(flat.indexOf('#panel-advisors { container-type'), flat.indexOf('.chat { display: flex;'));
+  assert.match(section, /\.adv-desk \{[^}]*grid-template-columns: minmax\(290px, 360px\) minmax\(0, 1fr\)/);
+  assert.match(section, /\.adv-side \{[^}]*position: sticky;[^}]*overflow-x: clip;/);
+  assert.match(section, /@container \(max-width: 60em\)[\s\S]*\.adv-desk\[data-pane="list"\] \.adv-reader \{ display: none; \}/);
+  assert.match(section, /dialog:modal \{ overscroll-behavior: contain; \}/);
+  assert.match(section, /dialog::backdrop \{ overscroll-behavior: contain; \}/);
+  assert.doesNotMatch(section, /#[0-9a-f]{3,8}\b|rgb\(|hsl\(/i, 'tokens only, no raw colours');
+  for (const m of section.matchAll(/font-size:\s*([^;}]+)/g)) {
+    assert.match(m[1], /^(?:clamp\(|inherit|[0-9.]+em\b)|^(?:0\.875|0\.9375|1|1\.125)rem$/, `font-size ${m[1]} uses rem/clamp with a 0.875rem floor`);
+  }
+  for (const m of section.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const shadow = /box-shadow:\s*([^;]+)/.exec(m[2]);
+    if (shadow) assert.match(shadow[1].trim(), /^(?:var\(--shadow\)|inset 0 0 0 1px var\(--(?:hair|control)\))$/, `${m[1].trim()} has no glow`);
+  }
+  assert.match(section, /\.adv-reader \{[^}]*box-shadow: var\(--shadow\)/);
+  const markup = between('/* ───────────── Tab 3: Advisors', 'function currentThread(');
+  assert.doesNotMatch(markup, /\sstyle=|\son[a-z]+=/i, 'no inline style or handler attributes');
+  assert.doesNotMatch(html, /\sstyle=/);
+
+  // i18n: every advisor-brief key exists in both languages and is translated.
+  const used = [...new Set([...app.matchAll(/'(advb\.[A-Za-z.]+[A-Za-z])'/g)].map(m => m[1]))];
+  const families = { 'advb.sched': ['weekday', 'every4h', 'morning', 'manual'], 'advb.st': ['advice', 'silent', 'pending', 'off', 'failed'],
+    'advb.group': ['urgent', 'suggest', 'later'], 'advb.pri': ['urgent', 'suggestion', 'fyi'], 'advb.kind': ['memory', 'ticket', 'code'],
+    'advb.ev.fallback': ['outside', 'missing', 'nopath', 'generic'] };
+  const keys = [...used, ...Object.entries(families).flatMap(([p, list]) => list.map(k => `${p}.${k}`))];
+  assert.ok(keys.length > 100);
+  const enKeys = DICT_KEYS.en.filter(k => k.startsWith('advb.'));
+  const koKeys = DICT_KEYS.ko.filter(k => k.startsWith('advb.'));
+  assert.deepEqual([...enKeys].sort(), [...koKeys].sort(), 'en and ko carry the same advisor-brief keys');
+  for (const key of keys) {
+    assert.ok(DICT_KEYS.en.includes(key) && DICT_KEYS.ko.includes(key), key);
+    assert.notEqual(wsT('ko', key), wsT('en', key), `${key} is translated`);
+  }
+  assert.equal(wsT('ko', 'advb.statusLine', { at: '09:00', n: 3, s: 4 }), '09:00 점검 · 조언 3건 · 이상 없음 4명');
+  assert.equal(wsT('ko', 'advb.paused'), '자동 조언이 멈춰 있어요. 받은 조언은 그대로 읽을 수 있고, 지금 점검으로 한 번씩 실행할 수도 있어요.');
+  assert.equal(wsT('ko', 'advb.goalsBtn'), '목표 · 풀 자동');
+});
+
+test('advisor briefs page keeps task links, saved #goals history, carried follow-up drafts, and reports a failed scan', () => {
+  const app = readFileSync(new URL('../todo/workspace/app.js', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../todo/workspace/styles.css', import.meta.url), 'utf8');
+  const between = (from, to) => app.slice(app.indexOf(from), app.indexOf(to));
+
+  // "Add to to-do" names the item from POST /api/items, and the link survives reopen and unsnooze.
+  const todo = between('async function addAdviceToTodo(', 'async function moveAdviceAside(');
+  assert.match(todo, /res\?\.itemId/);
+  assert.match(todo, /upsertAdvice\(res\.advice\)/);
+  // The task link follows the advice:<id> event first, so a renamed or moved task still opens.
+  const linked = between('function linkedTodoItem(', 'function advRow(');
+  assert.match(linked, /String\(e\?\.what \|\| ''\) === ref/);
+  assert.match(linked, /itemById\(a\.todoItemId\)/);
+  assert.match(between('function advActions(', 'function advFollowLive('), /const linked = linkedTodoItem\(a\);[\s\S]*data-id="\$\{h\(linked\.id\)\}"/);
+  // An update answers with the changed advice only.
+  const update = between('async function updateAdvice(', 'function configBriefs(');
+  assert.match(update, /if \(out\?\.advice\) upsertAdvice\(out\.advice\);/);
+  assert.doesNotMatch(update, /out\.advices/);
+  assert.match(todo, /if \(!a \|\| adviceInTodo\(a\)/);
+  assert.match(app, /const adviceInTodo = a => Boolean\(a\?\.todoItemId\) \|\| a\?\.status === 'addedToTodo';/);
+  assert.match(between('function advActions(', 'function advFollowLive('), /const todo = adviceInTodo\(a\)/);
+  assert.match(between('function advRow(', 'function advQuietFold('), /adviceInTodo\(a\) \? tr\('advb\.addedTag'\)/);
+  assert.doesNotMatch(between('function advRow(', 'function advFirstRun('), /a\.status === 'addedToTodo'/);
+
+  // #목표 drawer merges the saved /api/advisor-chat thread with the workspace room log.
+  const goals = between('function renderAdvGoals(', 'function renderAdvAsk(');
+  assert.match(goals, /ensureAdvisorChat\(key\)/);
+  assert.match(goals, /const key = `room:\$\{GOAL_ROOM_ID\}`;/);
+  assert.match(goals, /mergedThreadMessages\(/);
+  assert.doesNotMatch(goals, /\.slice\(-\d+\)/, 'every retained #goals message stays reachable');
+
+  // A briefs revision from either server refreshes the open page; a change during a fetch is fetched again.
+  assert.match(app, /advisorBriefsUpdatedAt: null,/);
+  const load = between('async function loadBriefs(', 'function briefDayLabel(');
+  assert.match(load, /if \(S\.briefs\.loading\) \{ S\.briefs\.again = true; return; \}/);
+  assert.match(load, /if \(S\.briefs\.again\) void loadBriefs\(\);/);
+
+  // Follow-up drafts ride in list.drafts (the only place the desktop shell counts typed words) and come back.
+  const carry = between('function carryWorkspace(', 'function stashInboxDrafts(');
+  assert.match(carry, /drafts\.push\(\[`follow:\$\{id\}`, \{ reply: f\.draft, open: f\.open \}\]\)/);
+  const restore = between('function restoreCarry(', 'function askQuitWorkspace(');
+  assert.match(restore, /id\.startsWith\('follow:'\)/);
+  assert.match(restore, /function applyCarriedFollows\(/);
+  assert.match(load, /applyCarriedFollows\(\);/);
+  assert.match(between('function isWorkspaceBusy(', 'function tellUnsent('), /S\.carriedDrafts\.followById\.size > 0/);
+
+  // A scan where every advisor failed is not "nothing worth raising".
+  const first = between('function briefScanBroken(', 'function advDesk(');
+  assert.match(first, /scan\.failed\.length > 0 && !scan\.advised\.length && !scan\.silent\.length/);
+  assert.match(first, /if \(briefScanBroken\(d\.lastScan\)\) return advScanFailed\(\);/);
+  assert.match(first, /role="alert"/);
+  assert.match(first, /advScanButton\('first', tr\('advb\.scanRetry'\)\)/);
+  assert.match(app, /advised: list\(scan\.advised\)/);
+  assert.match(css, /\.adv-fail \{/);
+  for (const key of ['advb.scanFailedTitle', 'advb.scanFailedBody', 'advb.scanFailedMore', 'advb.scanRetry', 'advb.ungrounded']) {
+    assert.notEqual(wsT('en', key), key, `en ${key}`);
+    assert.notEqual(wsT('ko', key), key, `ko ${key}`);
+  }
+  assert.match(wsT('en', 'advb.scanFailedBody', { n: 3, at: '09:00' }), /3 failed/);
+
+  // With older advice listed, an all-failed check still shows a banner over the desk and a failure toast.
+  const panel = between('function renderAdvisors(', 'function paintBriefProgress(');
+  assert.match(panel, /\$\{advScanBrokenBanner\(\)\}\$\{advDesk\(\)\}/);
+  const banner = between('function advScanBrokenBanner(', 'function advFirstRun(');
+  assert.match(banner, /briefScanBroken\(d\.lastScan\)/);
+  assert.match(banner, /role="alert"/);
+  assert.match(banner, /advScanButton\('banner', tr\('advb\.scanRetryShort'\)\)/);
+  assert.match(css, /\.adv-fail-banner \{/);
+  const scan = between('async function runBriefScan(', 'function paintFollowLive(');
+  assert.match(scan, /if \(briefScanBroken\(scan\)\) toast\(tr\('advb\.scanAllFailed', \{ n: scan\.failed\.length \}\)\);/);
+  assert.equal(wsT('ko', 'advb.scanRetryShort'), '다시 시도');
+  assert.match(wsT('en', 'advb.scanAllFailed', { n: 4 }), /all 4 advisors failed/);
+
+  // A manual scan waits for pending config saves and never runs after any save of the batch failed, even when a later
+  // sibling save succeeded.
+  assert.match(app, /configChain: Promise\.resolve\(\), configPending: 0, configBatchError: '',/);
+  const config = between('function configBriefs(', '// One server call adds the task');
+  assert.match(config, /const save = S\.briefs\.configChain\.then\(/);
+  assert.match(config, /S\.briefs\.configChain = save;/);
+  assert.match(config, /if \(S\.briefs\.configPending === 0\) S\.briefs\.configBatchError = '';\n  S\.briefs\.configPending\+\+;/);
+  assert.match(config, /if \(!S\.briefs\.configBatchError\) S\.briefs\.configBatchError = detail;/);
+  assert.match(config, /finally \{\n      S\.briefs\.configPending--;/);
+  const success = config.slice(config.indexOf('then(async () => {'), config.indexOf('return true;'));
+  assert.ok(success.length > 0 && !success.includes('configBatchError'), 'a later success never clears the batch error');
+  const wait = scan.indexOf('await pending'), post = scan.indexOf("op: 'scan'");
+  assert.ok(wait > 0 && wait < post, 'the scan waits before it posts');
+  assert.match(scan, /await pending;\n    if \(S\.briefs\.configBatchError\) \{\n      const detail = S\.briefs\.configBatchError;\n      S\.briefs\.configBatchError = '';\n      throw \{ code: 'config', detail \};/);
+  assert.doesNotMatch(app, /configFailed/);
+  assert.match(app, /if \(code === 'config'\) return `\$\{tr\('advb\.scanConfigFail'\)\}/);
+});
+
+test('advisor-brief keeps the page default roster and common skills 1:1 and loads without module detection', t => {
+  assert.deepEqual(BUILTIN_ADVISORS, ADVISORS, 'BUILTIN_ADVISORS matches workspace/defaults.js ADVISORS');
+  assert.deepEqual(BUILTIN_COMMON_SKILLS, COMMON_SKILLS, 'BUILTIN_COMMON_SKILLS matches workspace/defaults.js COMMON_SKILLS');
+  const dir = tempDir(t);
+  const script = fileURLToPath(new URL('../todo/advisor-brief.mjs', import.meta.url));
+  const run = spawnSync(process.execPath, ['--no-experimental-detect-module', script, 'show', '--file', join(dir, 'todo.md')], { encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: '' } });
+  assert.equal(run.status, 0, run.stderr);
+  assert.doesNotMatch(run.stderr, /MODULE_TYPELESS_PACKAGE_JSON/);
+  assert.equal(run.stderr, '', 'no warnings at all');
+  assert.equal(JSON.parse(run.stdout).config.schedule, 'weekday');
 });

@@ -177,10 +177,11 @@ const S = {
   kit: null,
   dismissedAlerts: new Set(),
   pendingCarry: null,
-  carriedDrafts: { replyById: new Map(), askById: new Map(), add: '', chat: '', proto: '' },
+  carriedDrafts: { replyById: new Map(), askById: new Map(), followById: new Map(), add: '', chat: '', proto: '' },
   feed: null,
   feedError: '',
   workspaceUpdatedAt: null,
+  advisorBriefsUpdatedAt: null, // server revision of todo-advisors/briefs.json; a change means another writer touched it
   wsReadOnlyError: '',
   pendingExec: null, // frozen { id, version, path } while #run-dialog is open
   evidenceBlobs: new Map(), // "itemId::src" -> blob URL
@@ -212,6 +213,18 @@ const S = {
   open: new Set(['log']),
   lastTypingAt: 0,
   unsent: false,
+  // Proactive advisor briefs from /api/advisor-briefs (todo/advisor-brief.mjs).
+  briefs: {
+    loaded: false, loading: false, fetchedAt: 0, data: null, error: '',
+    selected: '', pane: 'list', pending: new Set(),
+    scanning: false, scanAbort: null, progress: { total: 0, done: 0, current: '', step: null, advised: 0, silent: 0 },
+    follow: new Map(), // adviceId -> { open, sending, abort, q, step, text, error, lastQ, draft }
+    evidence: null, // { id, index, loading, data, error }
+    composing: false, deferred: false,
+    // Config saves in flight, in order; a manual scan waits for them. configPending counts the saves of the current
+    // batch, and configBatchError keeps the first failure of that batch even when a later save in it succeeds.
+    configChain: Promise.resolve(), configPending: 0, configBatchError: '',
+  },
 };
 
 /* ───────────── Workspace Merge & Persistence ───────────── */
@@ -393,6 +406,8 @@ function chatErrorText(err) {
   if (code === 'busy') return tr('err.busy');
   if (code === 'missing') return tr('err.missing');
   if (code === 'closed') return tr('err.closed');
+  if (code === 'ungrounded') return `${tr('advb.ungrounded')}${detail ? ` (${detail})` : ''}`;
+  if (code === 'config') return `${tr('advb.scanConfigFail')}${detail ? ` (${detail})` : ''}`;
   return detail || tr('err.generic');
 }
 
@@ -444,6 +459,11 @@ function applyPayload(data) {
   if (prevWsAt !== null && S.workspaceUpdatedAt !== prevWsAt && wsSavePending === 0 && !saveTimer && Date.now() - lastLocalWsAt > 1200) {
     void loadWorkspace(true);
   }
+  const prevBriefsAt = S.advisorBriefsUpdatedAt;
+  if (data.advisorBriefsUpdatedAt != null) S.advisorBriefsUpdatedAt = data.advisorBriefsUpdatedAt;
+  // Briefs changed on disk (another tab, a scheduled tick), or the workspace did: settings, advice and the nav badge follow.
+  const briefsMoved = prevBriefsAt !== null && S.advisorBriefsUpdatedAt !== prevBriefsAt;
+  if (briefsMoved || (prevWsAt !== null && S.workspaceUpdatedAt !== prevWsAt)) void loadBriefs();
   // Keep selected decision valid and drop carried drafts for resolved items
   reconcileInboxSelection();
   renderAll();
@@ -841,6 +861,10 @@ function renderNav() {
   if (!nav || WINDOW_KIND) return;
   const pendingCount = decisionItems().length;
   const activeGoals = S.ws.autoGoals.filter(g => g.status === 'running' || g.stage === 'prototype_gate').length;
+  // New scheduled advice surfaces from any tab; with nothing unread the badge falls back to active goals.
+  const unreadAdvice = unreadAdviceCount();
+  const advisorBadge = unreadAdvice || activeGoals;
+  const advisorBadgeLabel = unreadAdvice ? tr('advb.navAria', { n: unreadAdvice }) : String(activeGoals);
   const badAlertCount = criticalAlerts(S.feed).length;
   preserve(nav, () => {
     nav.innerHTML = `
@@ -848,7 +872,7 @@ function renderNav() {
       <div class="nav-items">
         ${orderedMenu().map(id => {
           const badge = id === 'inbox' && pendingCount ? `<span class="nav-count" aria-label="${pendingCount}">${pendingCount}</span>`
-            : id === 'advisors' && activeGoals ? `<span class="nav-count" aria-label="${activeGoals}">${activeGoals}</span>`
+            : id === 'advisors' && advisorBadge ? `<span class="nav-count${unreadAdvice ? ' is-advice' : ''}" aria-label="${h(advisorBadgeLabel)}">${advisorBadge}</span>`
               : id === 'automation' && badAlertCount ? `<span class="nav-count tone-risk" aria-label="${badAlertCount}">${badAlertCount}</span>` : '';
           return `<button type="button" class="nav-btn" data-testid="tab-${id}" data-action="tab" data-id="${id}"
             aria-controls="panel-${id}" ${S.tab === id ? 'aria-current="page"' : ''} title="${h(menuLabel(id))}">
@@ -879,6 +903,7 @@ function setTab(id) {
   if (changed) {
     if (main) main.scrollTop = S.tabScroll[id] ?? 0;
     if (id === 'prototypes') void prototypeView?.refresh();
+    if (id === 'advisors' && S.briefs.loaded && Date.now() - S.briefs.fetchedAt > 30000) void loadBriefs();
   }
 }
 
@@ -904,7 +929,7 @@ function renderInbox() {
           <p>${h(tr('inbox.emptyBody'))}</p>
           <div class="actions">
             <button type="button" class="btn btn-primary" data-action="tab" data-id="board">${h(tr('inbox.goBoard'))}</button>
-            <button type="button" class="btn" data-action="tab" data-id="advisors">${h(tr('inbox.goAdvisors'))}</button>
+            <button type="button" class="btn" data-action="open-adv-goals" aria-haspopup="dialog">${h(tr('inbox.goAdvisors'))}</button>
           </div>
         </div>`;
     });
@@ -1791,52 +1816,879 @@ function boardRow(item) {
 }
 
 /* ───────────── Tab 3: Advisors · #goals Full-Auto · Group Chat ───────────── */
+/* ───────────── Tab 3: Advisors · proactive briefs (Split Desk Reader) ─────────────
+   Advisors check the board, the knowledge base and the project folders on a schedule (/api/advisor-briefs) and
+   leave advice only when they find something grounded. The list sits in a sticky left desk; the right canvas
+   reads one brief. #goals, direct questions and the check settings live behind named drawers. */
+const BRIEF_SCHEDULES = ['weekday', 'every4h', 'morning', 'manual'];
+const BRIEF_PRI = { urgent: 0, suggestion: 1, fyi: 2 };
+const BRIEF_SOURCES = ['knowledge', 'tickets', 'projects'];
+const BRIEF_KINDS = ['memory', 'ticket', 'code'];
+const BRIEF_POLL_MS = 60000;
+const briefData = () => S.briefs.data;
+const briefAdvices = () => S.briefs.data?.advices || [];
+const adviceById = id => briefAdvices().find(a => a.id === id) || null;
+const liveAdvices = () => briefAdvices().filter(a => a.status !== 'resolved');
+const unreadAdviceCount = () => briefAdvices().filter(a => a.status === 'unread').length;
+const briefPri = a => (a?.priority in BRIEF_PRI ? a.priority : 'suggestion');
+const briefText = text => h(text).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\n/g, '<br>');
+const briefHeaders = () => ({ 'Content-Type': 'application/json', ...(AUTH_TOKEN ? { 'X-Todo-Token': AUTH_TOKEN } : {}) });
+
+function followState(id) {
+  let st = S.briefs.follow.get(id);
+  if (!st) {
+    st = { open: false, sending: false, abort: null, q: '', step: null, text: '', error: '', lastQ: '', draft: '' };
+    S.briefs.follow.set(id, st);
+  }
+  return st;
+}
+
+function normalizeBriefs(raw) {
+  const data = raw && typeof raw === 'object' ? raw : {};
+  const cfg = data.config && typeof data.config === 'object' ? data.config : {};
+  const scan = data.lastScan && typeof data.lastScan === 'object' ? data.lastScan : {};
+  const list = value => (Array.isArray(value) ? value : []);
+  return {
+    config: {
+      enabled: cfg.enabled === true,
+      schedule: BRIEF_SCHEDULES.includes(cfg.schedule) ? cfg.schedule : 'weekday',
+      advisorMode: cfg.advisorMode === 'custom' ? 'custom' : 'all',
+      selectedAdvisors: list(cfg.selectedAdvisors),
+      sources: Object.fromEntries(BRIEF_SOURCES.map(k => [k, cfg.sources?.[k] !== false])),
+      enabledProjects: list(cfg.enabledProjects),
+    },
+    lastScan: { ...scan, at: typeof scan.at === 'string' ? scan.at : '', advised: list(scan.advised), silent: list(scan.silent), failed: list(scan.failed), checked: list(scan.checked) },
+    advices: list(data.advices).filter(a => a && typeof a.id === 'string').map(a => ({
+      ...a,
+      evidence: list(a.evidence),
+      recommendations: list(a.recommendations),
+      followUps: list(a.followUps),
+      read: list(a.read),
+    })),
+    engines: list(data.engines),
+    off: typeof data.off === 'string' ? data.off : '',
+    error: typeof data.error === 'string' ? data.error : '',
+    projects: list(data.projects).filter(p => p && typeof p.path === 'string'),
+    nextRunAt: typeof data.nextRunAt === 'string' ? data.nextRunAt : '',
+    busy: data.busy === true,
+  };
+}
+
+function renderBriefViews() {
+  if (WINDOW_KIND) return;
+  renderNav();
+  if (S.tab === 'advisors') renderAdvisors();
+  const dlg = activeDetailDialog();
+  if (dlg && (S.layer.kind === 'adv-settings' || S.layer.kind === 'adv-evidence')) renderActiveLayer(dlg);
+}
+
+async function loadBriefs() {
+  if (WINDOW_KIND) return;
+  // A change that lands during a fetch is fetched again afterwards, not dropped.
+  if (S.briefs.loading) { S.briefs.again = true; return; }
+  S.briefs.loading = true;
+  S.briefs.again = false;
+  try {
+    const data = await api('/api/advisor-briefs');
+    // A running stream owns the list until its done event; the next refresh picks up the rest.
+    if (!S.briefs.scanning) S.briefs.data = normalizeBriefs(data);
+    S.briefs.error = '';
+  } catch (err) {
+    S.briefs.error = err.message;
+  } finally {
+    S.briefs.loading = false;
+    S.briefs.loaded = true;
+    S.briefs.fetchedAt = Date.now();
+  }
+  renderBriefViews();
+  applyCarriedFollows();
+  if (S.briefs.again) void loadBriefs();
+}
+
+function briefDayLabel(iso, { bare = false } = {}) {
+  const date = new Date(iso);
+  if (!iso || Number.isNaN(date.getTime())) return '';
+  const time = timeShort(date);
+  const day = new Date(date); day.setHours(0, 0, 0, 0);
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const diff = Math.round((day - today) / 86400000);
+  if (diff === 0) return bare ? time : tr('advb.today', { t: time });
+  if (diff === 1) return tr('advb.tomorrow', { t: time });
+  return tr('advb.onDay', { m: date.getMonth() + 1, d: date.getDate(), t: time });
+}
+
+function briefActiveIds() {
+  const all = S.ws.advisors.map(a => a.id);
+  const cfg = briefData()?.config;
+  return cfg?.advisorMode === 'custom' ? all.filter(id => cfg.selectedAdvisors.includes(id)) : all;
+}
+const briefSourceCount = () => BRIEF_SOURCES.filter(k => briefData()?.config.sources[k]).length;
+
+function advisorBriefStatus(id) {
+  const d = briefData();
+  if (!briefActiveIds().includes(id)) return 'off';
+  if (liveAdvices().some(a => a.advisorId === id)) return 'advice';
+  if (d?.lastScan.failed.some(f => f?.advisorId === id)) return 'failed';
+  if (d?.lastScan.silent.some(s => s?.advisorId === id)) return 'silent';
+  return 'pending';
+}
+
+function sortAdvices(list) {
+  return [...list].sort((a, b) =>
+    (a.status === 'snoozed') - (b.status === 'snoozed')
+    || (b.fresh ? 1 : 0) - (a.fresh ? 1 : 0)
+    || BRIEF_PRI[briefPri(a)] - BRIEF_PRI[briefPri(b)]
+    || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+}
+
+function adviceGroups() {
+  const all = sortAdvices(liveAdvices());
+  return [
+    ['urgent', all.filter(a => briefPri(a) === 'urgent' && a.status !== 'snoozed')],
+    ['suggest', all.filter(a => briefPri(a) !== 'urgent' && a.status !== 'snoozed')],
+    ['later', all.filter(a => a.status === 'snoozed')],
+  ].filter(([, list]) => list.length);
+}
+// The ids in the order the desk lists them, so arrow keys and "resolve, then next" follow what the user sees.
+const adviceOrder = () => adviceGroups().flatMap(([, list]) => list.map(a => a.id));
+
+function briefStatusLine() {
+  const d = briefData();
+  if (S.briefs.scanning) return tr('advb.statusScanning', { n: S.briefs.progress.total || briefActiveIds().length, s: briefSourceCount() });
+  if (!d) return S.briefs.error ? tr('advb.loadErr', { err: S.briefs.error }) : tr('advb.loading');
+  if (d.busy) return tr('advb.statusBusy');
+  const scan = d.lastScan;
+  const base = scan.at
+    ? tr('advb.statusLine', { at: briefDayLabel(scan.at, { bare: true }), n: liveAdvices().length, s: scan.silent.length })
+    : tr('advb.statusNone');
+  if (!d.config.enabled) return base + tr('advb.statusOff');
+  if (d.config.schedule === 'manual') return base + tr('advb.statusManual');
+  return d.nextRunAt ? base + tr('advb.statusNext', { when: briefDayLabel(d.nextRunAt) }) : base;
+}
+
+function briefProgressLine() {
+  const p = S.briefs.progress;
+  if (!p.current) return tr('advb.progressStart');
+  return tr('advb.progress', { who: handleOf(p.current), step: stepLabel(p.step), n: Math.min(p.total || 1, p.done + 1), total: p.total || 1 });
+}
+
+/* Small pieces shared by the desk, the reader and the drawers. */
+function advAutoSwitch(where) {
+  const d = briefData();
+  const on = Boolean(d?.config.enabled);
+  return `<button type="button" class="adv-auto" role="switch" aria-checked="${on}" data-action="advb-auto" data-id="${where}" ${d ? '' : 'aria-disabled="true"'}>
+    <span>${h(tr('advb.autoSwitch'))}</span><span class="switch" aria-hidden="true"></span></button>`;
+}
+
+function advScanButton(where, label = tr('advb.scan')) {
+  if (S.briefs.scanning) {
+    return `<button type="button" class="btn" data-action="advb-scan-stop" data-id="${where}">${icon('pause', 18)}<span>${h(tr('stop'))}</span></button>`;
+  }
+  const d = briefData();
+  const blocked = !d || d.busy || !d.engines.length;
+  return `<button type="button" class="btn btn-primary" data-action="advb-scan" data-id="${where}" ${blocked ? 'aria-disabled="true"' : ''}>
+    ${icon(d?.busy ? 'rotate' : 'play', 18)}<span>${h(d?.busy ? tr('advb.scanning') : label)}</span></button>`;
+}
+
+function advHeaderButtons() {
+  const d = briefData();
+  const n = briefActiveIds().length;
+  let summary = tr('advb.settingsBtn');
+  if (d) {
+    const who = d.config.advisorMode === 'custom' ? tr('advb.whoPicked', { n }) : tr('advb.whoAll', { n });
+    const sched = d.config.enabled ? tr(`advb.sched.${d.config.schedule}`) : tr('advb.autoOffShort');
+    summary = tr('advb.settingsSum', { sched, who, s: briefSourceCount() });
+  }
+  const goals = S.ws.autoGoals.filter(g => g.stage !== 'completed').length;
+  return `<button type="button" class="btn btn-quiet adv-sched-sum" data-action="open-adv-settings" aria-haspopup="dialog" aria-label="${h(tr('advb.settingsBtn'))} · ${h(summary)}">
+      ${icon('sliders', 18)}<span class="adv-long tnum">${h(summary)}</span><span class="adv-short">${h(tr('advb.settingsBtn'))}</span></button>
+    <button type="button" class="btn btn-quiet" data-action="open-adv-goals" aria-haspopup="dialog">
+      ${icon('automation', 18)}<span>${h(tr('advb.goalsBtn'))}</span>${goals ? `<span class="count">${goals}</span>` : ''}</button>
+    <button type="button" class="btn btn-quiet" data-action="open-adv-ask" aria-haspopup="dialog">${icon('comment', 18)}<span>${h(tr('advb.askBtn'))}</span></button>`;
+}
+
+function advNoCliHint() {
+  const d = briefData();
+  if (!d) return '';
+  if (d.off === 'invalid') return `<p class="adv-note" role="note">${icon('alert', 18)}<span>${h(tr('advb.offInvalid', { err: d.error || '' }))}</span></p>`;
+  if (!d.engines.length) return `<p class="adv-note" role="note">${icon('alert', 18)}<span>${h(tr('advb.noCli'))}</span></p>`;
+  return '';
+}
+
+function advRoster() {
+  const items = S.ws.advisors.map(a => {
+    const st = advisorBriefStatus(a.id);
+    const inner = `<span class="dot adv-st-${st}" aria-hidden="true"></span>${h(a.handle)}<span class="vh"> ${h(advName(a))}, ${h(tr(`advb.st.${st}`))}</span>`;
+    return st === 'advice'
+      ? `<li><button type="button" class="adv-rost is-advice" data-action="advb-roster" data-id="${h(a.id)}">${inner}</button></li>`
+      : `<li class="adv-rost adv-rost-${st}">${inner}</li>`;
+  }).join('');
+  const legend = ['advice', 'silent', 'pending', 'off'].map(st =>
+    `<span><span class="dot adv-st-${st}" aria-hidden="true"></span>${h(tr(`advb.st.${st}`))}</span>`).join('');
+  return `<ul class="adv-roster" aria-label="${h(tr('advb.rosterAria'))}">${items}</ul><p class="meta adv-legend" aria-hidden="true">${legend}</p>`;
+}
+
+// The task link outlives the reading status: resolving and reopening, or snoozing and waking, keeps it.
+const adviceInTodo = a => Boolean(a?.todoItemId) || a?.status === 'addedToTodo';
+// The board item an advice made: the one whose history names advice:<id> (a rename or a move changes its id, not
+// that event), else the item its todoItemId still names.
+function linkedTodoItem(a) {
+  if (!a?.id) return null;
+  const ref = `advice:${a.id}`;
+  return S.items.find(item => (item.events || []).some(e => String(e?.what || '') === ref)) || (a.todoItemId ? itemById(a.todoItemId) : null);
+}
+
+function advRow(a) {
+  const cur = a.id === S.briefs.selected;
+  const target = [a.ticketKey, a.project].filter(Boolean).join(' · ');
+  const tail = [target, adviceInTodo(a) ? tr('advb.addedTag') : '', a.fresh ? tr('advb.new') : ''].filter(Boolean).join(' · ');
+  const when = briefDayLabel(a.createdAt, { bare: true });
+  return `<li><button type="button" class="adv-row${a.status === 'unread' ? ' is-unread' : ''}" data-action="advb-select" data-id="${h(a.id)}" aria-current="${cur}">
+    <span class="adv-row-meta"><span class="dot adv-pri-${briefPri(a)}" aria-hidden="true"></span><b>${h(handleOf(a.advisorId))}</b>${a.category ? `<span>${h(a.category)}</span>` : ''}${when ? `<time class="tnum" datetime="${h(a.createdAt)}">${h(when)}</time>` : ''}${a.status === 'unread' ? `<span class="adv-unread" aria-hidden="true"></span><span class="vh">${h(tr('advb.unread'))}</span>` : ''}</span>
+    <span class="adv-row-head">${briefText(a.headline)}</span>
+    ${tail ? `<span class="adv-row-tgt">${h(tail)}</span>` : ''}
+  </button></li>`;
+}
+
+function advQuietFold() {
+  const d = briefData();
+  const scan = d.lastScan;
+  const done = briefAdvices().filter(a => a.status === 'resolved');
+  const at = scan.at ? briefDayLabel(scan.at, { bare: true }) : '';
+  const silent = scan.silent.length
+    ? `<ul class="adv-quiet-list">${scan.silent.map(s => `<li><span class="adv-who"><span class="dot adv-st-silent" aria-hidden="true"></span><b>${h(handleOf(s.advisorId))}</b></span><span class="adv-q-text">${h(s.note || tr('advb.silentDefault'))}</span></li>`).join('')}</ul>`
+    : `<p class="meta">${h(scan.at ? tr('advb.quietSilentNone') : tr('advb.statusNone'))}</p>`;
+  const failed = scan.failed.length
+    ? `<h3 class="adv-bh">${h(tr('advb.failedTitle'))}</h3><ul class="adv-quiet-list">${scan.failed.map(f => `<li><span class="adv-who"><span class="dot adv-st-failed" aria-hidden="true"></span><b>${h(f.advisorId && f.advisorId !== '*' ? handleOf(f.advisorId) : tr('advb.allAdvisors'))}</b></span><span class="adv-q-text">${h(chatErrorText(f))}</span></li>`).join('')}</ul>`
+    : '';
+  const resolved = done.length
+    ? `<ul class="adv-quiet-list">${done.map(a => `<li><span class="adv-who"><b>${h(handleOf(a.advisorId))}</b></span><span class="adv-q-text">${briefText(a.headline)}</span>
+        <button type="button" class="btn btn-quiet" data-action="advb-reopen" data-id="${h(a.id)}">${h(tr('advb.reopen'))}</button></li>`).join('')}</ul>`
+    : `<p class="meta">${h(tr('advb.doneNone'))}</p>`;
+  return `<details class="adv-quiet" data-keep="adv-quiet" ${S.open.has('adv-quiet') ? 'open' : ''}>
+    <summary><span class="tnum">${h(tr('advb.quietSum', { s: scan.silent.length, d: done.length }))}${scan.failed.length ? ` · ${h(tr('advb.failedSum', { n: scan.failed.length }))}` : ''}</span><span class="chev" aria-hidden="true">${icon('down', 18)}</span></summary>
+    <div class="adv-quiet-body">
+      <h3 class="adv-bh">${h(at ? tr('advb.quietSilentTitle', { at }) : tr('advb.quietSilentTitleNone'))}</h3>${silent}
+      ${failed}
+      <h3 class="adv-bh">${h(tr('advb.doneTitle'))}</h3>${resolved}
+    </div>
+  </details>`;
+}
+
+function advEvidenceCards(a) {
+  return `<ul class="adv-ev-cards">${a.evidence.map((e, i) => {
+    const kind = BRIEF_KINDS.includes(e?.kind) ? e.kind : 'code';
+    const lines = String(e?.snippet || '').split('\n');
+    const at = Array.isArray(e?.hl) && e.hl.length && e.line ? e.hl[0] - e.line : 0;
+    const peek = String(lines[at] ?? lines[0] ?? '').trim();
+    const loc = e?.path ? `${e.path}${e.line ? `:${e.line}` : ''}` : '';
+    const label = e?.label || loc || tr('advb.ev.title');
+    return `<li class="adv-ev">
+      <span class="adv-tag adv-kind">${h(tr(`advb.kind.${kind}`))}</span>
+      <span class="adv-ev-main"><span class="adv-ev-label">${h(label)}</span>${loc ? `<code class="adv-ev-path">${h(loc)}</code>` : ''}${peek ? `<code class="adv-ev-peek">${h(peek)}</code>` : ''}</span>
+      <button type="button" class="btn btn-quiet adv-ev-open" data-action="advb-evidence" data-id="${h(a.id)}" data-opt="${i}" aria-haspopup="dialog" aria-label="${h(tr('advb.sourceAria', { label }))}">${icon('eye', 18)}<span>${h(tr('advb.source'))}</span></button>
+    </li>`;
+  }).join('')}</ul>`;
+}
+
+function advActions(a) {
+  const st = followState(a.id);
+  const snoozed = a.status === 'snoozed';
+  const linked = linkedTodoItem(a);
+  const todo = adviceInTodo(a)
+    ? linked
+      ? `<button type="button" class="btn btn-strong" data-action="open-task" data-id="${h(linked.id)}" aria-label="${h(tr('advb.inTodoOpen'))}">${icon('check', 18)}<span>${h(tr('advb.inTodo'))}</span></button>`
+      : `<button type="button" class="btn btn-strong" aria-disabled="true">${icon('check', 18)}<span>${h(tr('advb.inTodo'))}</span></button>`
+    : `<button type="button" class="btn btn-strong" data-action="advb-todo" data-id="${h(a.id)}" ${S.briefs.pending.has(a.id) ? 'aria-disabled="true"' : ''}>${icon('plus', 18)}<span>${h(tr('advb.toTodo'))}</span></button>`;
+  return `<div class="adv-acts" role="group" aria-label="${h(tr('advb.actsAria'))}">
+    ${todo}
+    <button type="button" class="btn" data-action="advb-resolve" data-id="${h(a.id)}">${icon('check', 18)}<span>${h(tr('advb.resolve'))}</span></button>
+    <button type="button" class="btn btn-quiet" data-action="advb-follow" data-id="${h(a.id)}" aria-expanded="${st.open || st.sending}" aria-controls="advb-fu-${h(a.id)}">${icon('comment', 18)}<span>${h(tr('advb.follow'))}</span></button>
+    <button type="button" class="btn btn-quiet" data-action="${snoozed ? 'advb-unsnooze' : 'advb-snooze'}" data-id="${h(a.id)}">${icon('clock', 18)}<span>${h(snoozed ? tr('advb.unsnooze') : tr('advb.snooze'))}</span></button>
+  </div>`;
+}
+
+function advFollowLive(st, who) {
+  return `<p class="chat-step"><span class="ph-dot col-working is-pulse" aria-hidden="true"></span><span>${h(st.text ? tr('advb.fuWriting', { who }) : stepLabel(st.step))}</span></p>
+    ${st.text ? `<div class="doc">${renderMarkdown(st.text)}</div>` : ''}`;
+}
+
+function advFollow(a) {
+  const st = followState(a.id);
+  const who = handleOf(a.advisorId);
+  const turns = a.followUps.filter(f => f && typeof f.q === 'string');
+  const thread = turns.length || st.sending
+    ? `<ol class="adv-fu-thread" aria-label="${h(tr('advb.threadAria'))}">${turns.map(f => `<li>
+        <p class="adv-fu-q"><span class="vh">${h(tr('advb.fuYou'))}</span>${h(f.q)}</p>
+        <div class="adv-fu-a"><p class="adv-fu-by">${h(who)}</p><div class="doc">${renderMarkdown(String(f.a || ''))}</div></div>
+      </li>`).join('')}
+      ${st.sending ? `<li><p class="adv-fu-q"><span class="vh">${h(tr('advb.fuYou'))}</span>${h(st.q)}</p>
+        <div class="adv-fu-a adv-fu-live" id="advb-fu-live" data-id="${h(a.id)}" aria-live="polite">${advFollowLive(st, who)}</div></li>` : ''}
+    </ol>`
+    : '';
+  const err = st.error
+    ? `<p class="chat-err" role="alert"><span>${h(st.error)}</span>${st.lastQ ? `<button type="button" class="btn" data-action="advb-follow-retry" data-id="${h(a.id)}">${h(tr('retry'))}</button>` : ''}</p>`
+    : '';
+  const d = briefData();
+  const canAsk = Boolean(d?.engines.length);
+  return `<section class="adv-fu" aria-labelledby="advb-fu-h">
+    <h3 class="vh" id="advb-fu-h">${h(tr('advb.follow'))}</h3>
+    ${thread}${err}
+    <form class="adv-fu-form" id="advb-fu-${h(a.id)}" data-form="adv-follow" data-id="${h(a.id)}" novalidate ${st.open || st.sending ? '' : 'hidden'}>
+      <label class="adv-fu-label" for="advb-fu-in-${h(a.id)}">${h(tr('advb.fuLabel', { who }))}</label>
+      <div class="field-row">
+        <textarea id="advb-fu-in-${h(a.id)}" rows="1" data-enter="adv-follow" data-follow-draft="${h(a.id)}" placeholder="${h(tr('advb.fuPlaceholder'))}">${h(st.draft)}</textarea>
+        ${st.sending
+          ? `<button type="button" class="btn" data-action="advb-follow-stop" data-id="${h(a.id)}">${h(tr('stop'))}</button>`
+          : `<button type="submit" class="btn" ${canAsk ? '' : 'aria-disabled="true"'}>${icon('send', 18)}<span>${h(tr('send'))}</span></button>`}
+      </div>
+      <p class="meta">${h(canAsk ? tr('advb.fuHint') : tr('advb.noCli'))}</p>
+    </form>
+  </section>`;
+}
+
+function advReader(a) {
+  const adv = advisorById(a.advisorId);
+  const model = a.model || MODEL_SHORT[adv?.model] || adv?.model || '';
+  const when = briefDayLabel(a.createdAt);
+  const target = [a.ticketKey, a.project].filter(Boolean).join(' · ');
+  const state = [
+    adviceInTodo(a) ? `<span class="adv-tag adv-tag-live">${h(tr('advb.addedTag'))}</span>` : '',
+    a.status === 'snoozed' ? `<span class="adv-tag">${h(tr('advb.snooze'))}</span>` : '',
+    a.fresh && !adviceInTodo(a) && a.status !== 'snoozed' ? `<span class="adv-tag adv-tag-new">${h(tr('advb.new'))}</span>` : '',
+  ].join('');
+  const sec = (key, title, body, extra = '') =>
+    `<section class="adv-sec" aria-labelledby="advb-sec-${key}"><h3 class="adv-bh" id="advb-sec-${key}">${h(title)}${extra}</h3>${body}</section>`;
+  const steps = a.recommendations.length
+    ? `<ol class="adv-steps">${a.recommendations.map(r => `<li>${briefText(r)}</li>`).join('')}</ol>` : '';
+  const ba = a.beforeAfter && (a.beforeAfter.before || a.beforeAfter.after)
+    ? `<div class="adv-ba">
+        <div class="adv-ba-before"><p class="adv-ba-k">${h(tr('advb.before'))}</p><p>${briefText(a.beforeAfter.before || '')}</p></div>
+        <div class="adv-ba-after"><p class="adv-ba-k">${h(tr('advb.after'))}</p><p>${briefText(a.beforeAfter.after || '')}</p></div></div>` : '';
+  return `<button type="button" class="btn btn-quiet adv-back" data-action="advb-back">${icon('down', 18)}<span>${h(tr('advb.back'))}</span></button>
+    <p class="adv-kicker"><span class="adv-who"><b>${h(adv?.handle || handleOf(a.advisorId))}</b><span>${h(adv ? advName(adv) : a.advisorId)}</span></span><span class="tnum">${model ? `· ${h(model)} ` : ''}${when ? `· ${h(when)}` : ''}</span></p>
+    <h2 class="adv-title" id="advb-title">${briefText(a.headline)}</h2>
+    <p class="adv-tags"><span class="adv-tag adv-pri-${briefPri(a)}">${h(tr(`advb.pri.${briefPri(a)}`))}</span>${a.category ? `<span class="adv-tag">${h(a.category)}</span>` : ''}${target ? `<span class="adv-tgt">${h(target)}</span>` : ''}${state}</p>
+    <div class="adv-brief">
+      ${advActions(a)}
+      ${a.tldr ? sec('t', tr('advb.sec.tldr'), `<p class="adv-tldr">${briefText(a.tldr)}</p>`) : ''}
+      ${a.whyNow ? sec('w', tr('advb.sec.why'), `<div class="doc">${renderMarkdown(a.whyNow)}</div>`) : ''}
+      ${a.evidence.length ? sec('e', tr('advb.sec.evidence'), advEvidenceCards(a), ` <span class="count">${a.evidence.length}</span>`) : ''}
+      ${steps || ba ? sec('r', tr('advb.sec.steps'), `${steps}${ba}`) : ''}
+      ${advFollow(a)}
+      ${a.read.length ? `<p class="meta adv-read">${h(tr('advb.readFiles', { files: a.read.map(f => String(f).split('/').pop()).join(', ') }))}</p>` : ''}
+    </div>`;
+}
+
+// The last scan heard from no advisor at all: every one failed, so "nothing worth raising" would be untrue.
+function briefScanBroken(scan) {
+  return Boolean(scan?.at) && scan.failed.length > 0 && !scan.advised.length && !scan.silent.length;
+}
+
+function advScanFailed() {
+  const d = briefData();
+  const failed = d.lastScan.failed;
+  const shown = failed.slice(0, 3).map(f => `<li><b>${h(f.advisorId && f.advisorId !== '*' ? handleOf(f.advisorId) : tr('advb.allAdvisors'))}</b> <span>${h(chatErrorText(f))}</span></li>`).join('');
+  return `<section class="adv-first adv-first-failed" aria-labelledby="advb-first-h">
+    <h2 id="advb-first-h">${h(tr('advb.scanFailedTitle'))}</h2>
+    <div class="callout adv-fail" role="alert">
+      <p class="callout-text">${h(tr('advb.scanFailedBody', { n: failed.length, at: briefDayLabel(d.lastScan.at, { bare: true }) }))}</p>
+      <ul class="adv-fail-list">${shown}</ul>
+      ${failed.length > 3 ? `<p class="meta">${h(tr('advb.scanFailedMore', { n: failed.length - 3 }))}</p>` : ''}
+    </div>
+    ${advNoCliHint()}
+    <div class="adv-first-acts">${advScanButton('first', tr('advb.scanRetry'))}${advAutoSwitch('first')}</div>
+    ${S.briefs.scanning ? `<p class="meta adv-progress" id="advb-progress" role="status">${h(briefProgressLine())}</p>` : ''}
+  </section>
+  ${advQuietFold()}`;
+}
+
+// Above the desk: older advice is still listed, but the last check heard from no advisor, so it is not a clean check.
+function advScanBrokenBanner() {
+  const d = briefData();
+  if (!d || S.briefs.scanning || !briefScanBroken(d.lastScan)) return '';
+  return `<div class="callout adv-fail adv-fail-banner" role="alert">
+    <p class="callout-text">${h(tr('advb.scanFailedBanner', { n: d.lastScan.failed.length, at: briefDayLabel(d.lastScan.at, { bare: true }) }))}</p>
+    ${advScanButton('banner', tr('advb.scanRetryShort'))}
+  </div>`;
+}
+
+function advFirstRun() {
+  const d = briefData();
+  if (briefScanBroken(d.lastScan)) return advScanFailed();
+  const open = S.items.filter(i => !i.done).length;
+  return `<section class="adv-first" aria-labelledby="advb-first-h">
+    <h2 id="advb-first-h">${h(tr('advb.emptyTitle'))}</h2>
+    <p class="lede">${h(tr('advb.emptyBody', { p: d.projects.length, t: open }))}</p>
+    ${d.lastScan.at ? `<p class="meta">${h(tr('advb.emptyQuiet'))}</p>` : ''}
+    ${advNoCliHint()}
+    <div class="adv-first-acts">${advScanButton('first', tr('advb.scanRun'))}${advAutoSwitch('first')}</div>
+    ${S.briefs.scanning ? `<p class="meta adv-progress" id="advb-progress" role="status">${h(briefProgressLine())}</p>` : ''}
+  </section>
+  ${d.lastScan.at ? advQuietFold() : ''}`;
+}
+
+function advDesk() {
+  const groups = adviceGroups();
+  const sel = adviceById(S.briefs.selected);
+  const list = groups.map(([key, items]) => `<section aria-labelledby="advb-g-${key}"><h2 class="adv-group" id="advb-g-${key}">${h(tr(`advb.group.${key}`))} <span class="count">${items.length}</span></h2>
+      <ul>${items.map(advRow).join('')}</ul></section>`).join('')
+    || `<p class="empty-line">${h(tr('advb.listEmpty'))}</p>`;
+  return `<div class="adv-desk" data-pane="${S.briefs.pane}">
+    <aside class="adv-side" aria-label="${h(tr('advb.listAria'))}">
+      <div class="adv-side-top">${advAutoSwitch('side')}${advScanButton('side')}</div>
+      ${S.briefs.scanning ? `<p class="meta adv-progress" id="advb-progress" role="status">${h(briefProgressLine())}</p>` : ''}
+      ${advNoCliHint()}
+      ${advRoster()}
+      <div class="adv-list">${list}</div>
+      <p class="meta adv-hint">${h(tr('advb.hint'))}</p>
+      ${advQuietFold()}
+    </aside>
+    <article class="adv-reader" id="advb-reader" tabindex="-1" ${sel ? 'aria-labelledby="advb-title"' : `aria-label="${h(tr('advb.readerAria'))}"`}>
+      ${sel ? advReader(sel) : `<p class="empty-line">${h(tr('advb.readerEmpty'))}</p>`}
+    </article>
+  </div>`;
+}
+
 function renderAdvisors() {
   const panel = $('#panel-advisors');
   if (!panel) return;
-  if (!$('#chat', panel)) {
-    panel.innerHTML = `<div id="adv-head"></div>
-      <div class="chat-layout">
-        <nav class="side-list" id="rooms" aria-label="${h(tr('adv.roomsAria'))}"></nav>
+  if (!S.briefs.loaded && !S.briefs.loading) void loadBriefs();
+  // Never rebuild the panel under an active Korean IME composition; compositionend repaints.
+  if (S.briefs.composing && panel.contains(document.activeElement)) { S.briefs.deferred = true; return; }
+  const d = briefData();
+  const order = adviceOrder();
+  if (!order.includes(S.briefs.selected)) S.briefs.selected = order[0] || '';
+  if (!S.briefs.selected) S.briefs.pane = 'list';
+  let body;
+  if (!d) {
+    body = S.briefs.error
+      ? `<div class="callout" role="alert"><p class="callout-text">${h(tr('advb.loadErr', { err: S.briefs.error }))}</p><button type="button" class="btn" data-action="advb-reload">${h(tr('retry'))}</button></div>`
+      : `<p class="empty-line">${h(tr('advb.loading'))}</p>`;
+  } else {
+    const paused = !d.config.enabled && briefAdvices().length
+      ? `<div class="adv-paused" role="note"><p>${icon('pause', 18)}<span>${h(tr('advb.paused'))}</span></p><button type="button" class="btn" data-action="advb-auto" data-id="cta">${icon('play', 18)}<span>${h(tr('advb.turnOn'))}</span></button></div>`
+      : '';
+    const first = !briefAdvices().length && !S.briefs.scanning;
+    body = `${paused}${first ? advFirstRun() : `${advScanBrokenBanner()}${advDesk()}`}`;
+  }
+  preserve(panel, () => {
+    panel.innerHTML = `<header class="view-head adv-head">
+        <div class="view-title"><h1 id="h-advisors">${h(tr('adv.title'))}</h1><p class="view-sub adv-status tnum" id="advb-status">${h(briefStatusLine())}</p></div>
+        <div class="view-actions">${advHeaderButtons()}</div>
+      </header>
+      ${body}`;
+  });
+  if (![...S.briefs.follow.values()].some(st => st.sending)) addCopyButtons(panel, COPY_OPTS);
+}
+
+function paintBriefProgress() {
+  const line = $('#advb-progress');
+  if (line) line.textContent = briefProgressLine();
+  const status = $('#advb-status');
+  if (status) status.textContent = briefStatusLine();
+}
+
+function isNarrowDesk() {
+  const desk = $('#panel-advisors .adv-desk');
+  if (!desk) return false;
+  return desk.getBoundingClientRect().width <= 60 * (parseFloat(getComputedStyle(root).fontSize) || 16);
+}
+
+function selectAdvice(id, { openPane = true } = {}) {
+  const a = adviceById(id);
+  if (!a) return;
+  S.briefs.selected = id;
+  if (openPane) S.briefs.pane = 'reader';
+  if (a.status === 'unread') void updateAdvice(id, 'read', {}, { quiet: true });
+  else renderAdvisors();
+}
+
+function applyAdviceLocal(a, action, extra = {}) {
+  if (action === 'read') { if (a.status === 'unread') a.status = 'read'; }
+  else if (action === 'resolve') a.status = 'resolved';
+  else if (action === 'reopen' || action === 'unsnooze') a.status = 'read';
+  else if (action === 'snooze') a.status = 'snoozed';
+  else if (action === 'markTodo') { a.status = 'addedToTodo'; a.todoItemId = extra.todoItemId || ''; }
+  a.fresh = false;
+}
+
+// Optimistic: the page changes first, the server confirms, and a failure puts the advice back.
+async function updateAdvice(id, action, extra = {}, { quiet = false } = {}) {
+  const a = adviceById(id);
+  if (!a) return false;
+  const before = { status: a.status, fresh: a.fresh, todoItemId: a.todoItemId };
+  applyAdviceLocal(a, action, extra);
+  renderBriefViews();
+  try {
+    const out = await api('/api/advisor-briefs', { method: 'POST', body: { op: 'update', id, action, ...extra } });
+    // The server answers with the changed advice only.
+    if (out?.advice) upsertAdvice(out.advice);
+    renderBriefViews();
+    return true;
+  } catch (err) {
+    Object.assign(a, before);
+    renderBriefViews();
+    if (!quiet || action !== 'read') toast(tr('advb.toastFail', { err: err.message }));
+    return false;
+  }
+}
+
+// Saves run one after another on S.briefs.configChain, so a manual scan can wait for the last one.
+function configBriefs(patch) {
+  const d = briefData();
+  if (!d) return Promise.resolve(false);
+  const prev = structuredClone(d.config);
+  d.config = { ...d.config, ...patch, sources: { ...d.config.sources, ...(patch.sources || {}) } };
+  renderBriefViews();
+  // A new batch starts when no save is pending: only then is an older batch's failure forgotten.
+  if (S.briefs.configPending === 0) S.briefs.configBatchError = '';
+  S.briefs.configPending++;
+  const save = S.briefs.configChain.then(async () => {
+    try {
+      const out = normalizeBriefs(await api('/api/advisor-briefs', { method: 'POST', body: { op: 'config', ...patch } }));
+      const cur = briefData();
+      if (S.briefs.scanning && cur) Object.assign(cur, { config: out.config, nextRunAt: out.nextRunAt });
+      else S.briefs.data = out;
+      renderBriefViews();
+      return true;
+    } catch (err) {
+      const cur = briefData();
+      if (cur) cur.config = prev;
+      const detail = err?.message || String(err);
+      if (!S.briefs.configBatchError) S.briefs.configBatchError = detail;
+      renderBriefViews();
+      toast(tr('advb.toastFail', { err: detail }));
+      return false;
+    } finally {
+      S.briefs.configPending--;
+    }
+  });
+  S.briefs.configChain = save;
+  return save;
+}
+
+// One server call adds the task and links it; a second click, another tab or a retry finds the same task.
+async function addAdviceToTodo(id) {
+  const a = adviceById(id);
+  if (!a || adviceInTodo(a) || S.briefs.pending.has(id)) return;
+  const text = `${a.ticketKey ? `[${a.ticketKey}] ` : ''}${a.headline}`.trim();
+  S.briefs.pending.add(id);
+  renderAdvisors();
+  let res;
+  try {
+    res = await api('/api/advisor-briefs', { method: 'POST', body: { op: 'toTodo', id, text } });
+  } catch (err) {
+    S.briefs.pending.delete(id);
+    renderAdvisors();
+    toast(tr('toast.taskAddFail', { err: err.message }));
+    return;
+  }
+  S.briefs.pending.delete(id);
+  if (res?.advice) upsertAdvice(res.advice);
+  const itemId = typeof res?.itemId === 'string' ? res.itemId : '';
+  // The broadcast usually brings the new task first; fetch the list when it has not arrived yet.
+  if (itemId && !itemById(itemId)) { try { applyPayload(await api('/api/items')); } catch { /* the next broadcast brings it */ } }
+  renderBriefViews();
+  toast(tr('advb.toastTodo', { title: text }), itemId ? { label: tr('advb.openTask'), run: () => openDetailLayer('task', linkedTodoItem(adviceById(id))?.id || itemId) } : undefined);
+}
+
+async function moveAdviceAside(id, action) {
+  const order = adviceOrder();
+  const i = order.indexOf(id);
+  if (S.briefs.selected === id && action === 'resolve') S.briefs.selected = order[i + 1] || order[i - 1] || '';
+  const ok = await updateAdvice(id, action);
+  if (!ok) return;
+  $('#advb-reader')?.focus({ preventScroll: true });
+  const undo = action === 'resolve' ? 'reopen' : 'unsnooze';
+  toast(tr(action === 'resolve' ? 'advb.toastResolved' : 'advb.toastSnoozed'), {
+    label: tr('undo'),
+    run: () => { S.briefs.selected = id; void updateAdvice(id, undo); },
+  });
+}
+
+function upsertAdvice(advice) {
+  if (!S.briefs.data || !advice?.id) return;
+  const [clean] = normalizeBriefs({ advices: [advice] }).advices;
+  const list = S.briefs.data.advices;
+  const i = list.findIndex(a => a.id === clean.id);
+  if (i >= 0) list[i] = clean; else list.unshift(clean);
+}
+
+async function runBriefScan() {
+  const d = briefData();
+  if (!d || S.briefs.scanning || d.busy || !d.engines.length) return;
+  const abort = new AbortController();
+  S.briefs.scanning = true;
+  S.briefs.scanAbort = abort;
+  S.briefs.progress = { total: briefActiveIds().length, done: 0, current: '', step: null, advised: 0, silent: 0 };
+  renderBriefViews();
+  tellUnsent();
+  let finished = false;
+  try {
+    // A scan reads the saved settings: it waits for pending saves, and never runs after any save of that batch failed,
+    // even when a later save succeeded. The failure was rolled back on the page; the next press scans what it shows.
+    const pending = S.briefs.configChain;
+    await pending;
+    if (S.briefs.configBatchError) {
+      const detail = S.briefs.configBatchError;
+      S.briefs.configBatchError = '';
+      throw { code: 'config', detail };
+    }
+    if (abort.signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+    const res = await fetch('/api/advisor-briefs', {
+      method: 'POST', headers: briefHeaders(), signal: abort.signal,
+      body: JSON.stringify({ op: 'scan', lang: L(), trigger: 'manual' }),
+    });
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => ({}));
+      throw { code: errJson.code || '', detail: errJson.error || `HTTP ${res.status}` };
+    }
+    const p = S.briefs.progress;
+    const last = await readNdjsonStream(res, ev => {
+      if (ev?.started) { p.total = Number(ev.started.total) || p.total; paintBriefProgress(); }
+      else if (ev?.advisorStart) { p.current = ev.advisorStart.advisorId; p.step = null; paintBriefProgress(); }
+      else if (ev?.step) { p.current = ev.step.advisorId || p.current; p.step = ev.step; paintBriefProgress(); }
+      else if (ev?.advice) { p.done++; p.advised++; upsertAdvice(ev.advice); renderBriefViews(); }
+      else if (ev?.silent) { p.done++; p.silent++; paintBriefProgress(); }
+      else if (ev?.advisorError) { p.done++; paintBriefProgress(); }
+    });
+    if (last?.done) {
+      finished = true;
+      const { done, ...rest } = last;
+      S.briefs.data = normalizeBriefs(rest);
+      const fresh = sortAdvices(liveAdvices()).find(a => a.fresh);
+      if (fresh && !adviceById(S.briefs.selected)?.fresh) S.briefs.selected = fresh.id;
+      // Every advisor failed: older advice may still be listed, but this check found nothing out.
+      const scan = S.briefs.data.lastScan;
+      if (briefScanBroken(scan)) toast(tr('advb.scanAllFailed', { n: scan.failed.length }));
+      else toast(tr('advb.toastScanDone', { n: scan.advised?.length ?? p.advised, s: scan.silent.length }));
+    } else if (last?.error) {
+      toast(tr('advb.toastScanFail', { err: chatErrorText(last.error) }));
+    }
+  } catch (err) {
+    toast(err?.name === 'AbortError' ? tr('advb.stopped') : tr('advb.toastScanFail', { err: chatErrorText(err) }));
+  } finally {
+    S.briefs.scanning = false;
+    S.briefs.scanAbort = null;
+    renderBriefViews();
+    tellUnsent();
+    if (!finished) void loadBriefs();
+  }
+}
+
+function paintFollowLive(id) {
+  const live = $('#advb-fu-live');
+  const st = followState(id);
+  if (live && live.dataset.id === id) live.innerHTML = advFollowLive(st, handleOf(adviceById(id)?.advisorId));
+  else if (S.tab === 'advisors') renderAdvisors();
+}
+
+async function sendAdviceFollow(id, raw) {
+  const text = String(raw || '').trim();
+  const a = adviceById(id);
+  const st = followState(id);
+  if (!text || !a || st.sending || !briefData()?.engines.length) return;
+  const abort = new AbortController();
+  Object.assign(st, { open: true, sending: true, abort, q: text, step: { kind: 'think' }, text: '', error: '', lastQ: text, draft: '' });
+  const input = document.getElementById(`advb-fu-in-${id}`);
+  if (input) input.value = '';
+  renderAdvisors();
+  tellUnsent();
+  const adv = advisorById(a.advisorId);
+  try {
+    const res = await fetch('/api/advisor-briefs', {
+      method: 'POST', headers: briefHeaders(), signal: abort.signal,
+      body: JSON.stringify({ op: 'follow', id, text, lang: L(), ...(adv ? { advisor: advisorPayloadFor(adv) } : {}) }),
+    });
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => ({}));
+      throw { code: errJson.code || '', detail: errJson.error || `HTTP ${res.status}` };
+    }
+    const last = await readNdjsonStream(res, ev => {
+      if (ev?.step) st.step = ev.step;
+      else if (typeof ev?.text === 'string') st.text = ev.text;
+      else return;
+      paintFollowLive(id);
+    });
+    if (last?.done && last.advice) { upsertAdvice(last.advice); st.lastQ = ''; }
+    else if (last?.error) st.error = chatErrorText(last.error);
+  } catch (err) {
+    st.error = err?.name === 'AbortError' ? tr('advb.stopped') : chatErrorText(err);
+  } finally {
+    Object.assign(st, { sending: false, abort: null, q: '', text: '', step: null });
+    renderBriefViews();
+    tellUnsent();
+  }
+}
+
+async function openAdviceEvidence(id, index) {
+  const a = adviceById(id);
+  if (!a || !a.evidence[index]) return;
+  S.briefs.evidence = { id, index, loading: true, data: null, error: '' };
+  openLayerDialog('sheet', 'adv-evidence', id);
+  let next;
+  try {
+    const out = await api('/api/advisor-briefs', { method: 'POST', body: { op: 'evidence', id, index } });
+    next = { id, index, loading: false, data: out.evidence || null, error: '' };
+  } catch (err) {
+    next = { id, index, loading: false, data: null, error: err.message };
+  }
+  if (S.briefs.evidence?.id !== id || S.briefs.evidence.index !== index) return;
+  S.briefs.evidence = next;
+  const dlg = $('#layer-sheet');
+  if (dlg?.open && S.layer.kind === 'adv-evidence') renderActiveLayer(dlg);
+}
+
+/* Drawers and sheets: they reuse #layer-drawer / #layer-sheet through openLayerDialog. */
+function renderAdvSettings(host) {
+  const d = briefData();
+  if (!d) {
+    host.innerHTML = `<header class="drawer-head"><div><p class="meta">${h(tr('adv.title'))}</p><h2 id="layer-title">${h(tr('advb.set.title'))}</h2></div>${layerCloseBtn(host)}</header>
+      <div class="drawer-body"><p class="meta">${h(S.briefs.error ? tr('advb.loadErr', { err: S.briefs.error }) : tr('advb.loading'))}</p></div>`;
+    return;
+  }
+  const cfg = d.config;
+  const all = S.ws.advisors;
+  const ids = briefActiveIds();
+  const nextText = !cfg.enabled ? tr('advb.set.nextOff')
+    : cfg.schedule === 'manual' ? tr('advb.set.nextManual')
+      : d.nextRunAt ? tr('advb.set.next', { when: briefDayLabel(d.nextRunAt) }) : '';
+  const projectOn = p => !cfg.enabledProjects.length || cfg.enabledProjects.includes(p.path) || cfg.enabledProjects.includes(p.name);
+  const srcRow = (key, title, desc) => `<button type="button" class="switch-row" role="switch" aria-checked="${cfg.sources[key]}" data-action="advb-source" data-id="${key}">
+      <span class="switch-text"><span>${h(title)}</span><span class="meta">${h(desc)}</span></span><span class="switch" aria-hidden="true"></span></button>`;
+  const projects = d.projects.length
+    ? `<div class="adv-projects" role="group" aria-label="${h(tr('advb.src.projectsAria'))}">${d.projects.map(p =>
+      `<button type="button" class="chip" aria-pressed="${projectOn(p)}" data-action="advb-project" data-id="${h(p.path)}" title="${h(p.path)}" ${cfg.sources.projects ? '' : 'aria-disabled="true"'}>${h(p.name)}</button>`).join('')}</div>`
+    : `<p class="meta adv-projects">${h(tr('advb.src.noProjects'))}</p>`;
+  preserve(host, () => {
+    host.innerHTML = `
+      <header class="drawer-head"><div><p class="meta">${h(tr('adv.title'))}</p><h2 id="layer-title">${h(tr('advb.set.title'))}</h2></div>${layerCloseBtn(host)}</header>
+      <div class="drawer-body">
+        <section aria-labelledby="advb-st-auto"><h3 class="sub-title" id="advb-st-auto">${h(tr('advb.set.auto'))}</h3>
+          <div class="rows"><button type="button" class="switch-row" role="switch" aria-checked="${cfg.enabled}" data-action="advb-auto" data-id="settings">
+            <span class="switch-text"><span>${h(tr('advb.set.autoTitle'))}</span><span class="meta">${h(tr('advb.set.autoDesc'))}</span></span>
+            <span class="switch" aria-hidden="true"></span></button></div></section>
+        <section aria-labelledby="advb-st-sched"><h3 class="sub-title" id="advb-st-sched">${h(tr('advb.set.schedule'))}</h3>
+          <div class="seg seg-4" role="group" aria-labelledby="advb-st-sched">${BRIEF_SCHEDULES.map(s =>
+            `<button type="button" class="seg-btn tnum" aria-pressed="${cfg.schedule === s}" data-action="advb-schedule" data-id="${s}">${h(tr(`advb.sched.${s}`))}</button>`).join('')}</div>
+          ${nextText ? `<p class="meta tnum adv-st-note">${h(nextText)}</p>` : ''}</section>
+        <section aria-labelledby="advb-st-who"><h3 class="sub-title" id="advb-st-who">${h(tr('advb.set.who'))} <span class="count">${h(tr('advb.set.whoCount', { n: ids.length, total: all.length }))}</span></h3>
+          <div class="seg" role="group" aria-labelledby="advb-st-who">
+            <button type="button" class="seg-btn" aria-pressed="${cfg.advisorMode === 'all'}" data-action="advb-mode" data-id="all">${h(tr('advb.set.allMode', { n: all.length }))}</button>
+            <button type="button" class="seg-btn" aria-pressed="${cfg.advisorMode === 'custom'}" data-action="advb-mode" data-id="custom">${h(tr('advb.set.customMode'))}</button></div>
+          ${cfg.advisorMode === 'custom'
+            ? `<ul class="rows adv-st-advisors">${all.map(a => `<li><button type="button" class="switch-row" role="switch" aria-checked="${ids.includes(a.id)}" data-action="advb-pick" data-id="${h(a.id)}">
+                <span class="switch-text"><span><b>${h(a.handle)}</b> ${h(advName(a))}</span><span class="meta">${h(advSpec(a))} · ${h(MODEL_SHORT[a.model] || a.model || '')}</span></span>
+                <span class="switch" aria-hidden="true"></span></button></li>`).join('')}</ul>`
+            : `<p class="meta adv-st-note">${h(tr('advb.set.allNote', { n: all.length }))}</p>`}</section>
+        <section aria-labelledby="advb-st-src"><h3 class="sub-title" id="advb-st-src">${h(tr('advb.set.sources'))}</h3>
+          <ul class="rows">
+            <li>${srcRow('knowledge', tr('advb.src.knowledge'), tr('advb.src.knowledgeDesc'))}</li>
+            <li>${srcRow('tickets', tr('advb.src.tickets'), tr('advb.src.ticketsDesc', { n: S.items.filter(i => !i.done).length }))}</li>
+            <li>${srcRow('projects', tr('advb.src.projects'), tr('advb.src.projectsDesc', { n: d.projects.length }))}${projects}</li>
+          </ul></section>
+        <section class="adv-st-run" aria-labelledby="advb-st-run"><h3 class="vh" id="advb-st-run">${h(tr('advb.scanRun'))}</h3>
+          ${advScanButton('settings', tr('advb.scanRun'))}
+          <p class="meta tnum" role="status">${h(S.briefs.scanning ? briefProgressLine() : briefStatusLine())}</p>
+          ${advNoCliHint()}</section>
+        <section aria-labelledby="advb-st-more"><h3 class="sub-title" id="advb-st-more">${h(tr('advb.set.more'))}</h3>
+          <div class="adv-st-links">
+            <button type="button" class="btn btn-quiet" data-action="open-org" aria-haspopup="dialog">${icon('advisors', 18)}<span>${h(tr('advb.set.org'))}</span></button>
+            <button type="button" class="btn btn-quiet" data-action="open-bot" aria-haspopup="dialog">${icon('sliders', 18)}<span>${h(tr('adv.botBtn'))}</span></button>
+          </div>
+          ${S.hermesProfiles.length ? `<p class="meta">${h(tr('adv.hermesTitle'))}</p><div class="profiles">${S.hermesProfiles.map(p => `<span class="badge">${h(p.name)}</span>`).join('')}</div>` : ''}
+        </section>
+      </div>`;
+  });
+}
+
+function renderAdvGoals(host) {
+  const room = roomById(GOAL_ROOM_ID);
+  // #목표 conversations saved by /api/advisor-chat stay readable here, merged with the workspace room log.
+  const key = `room:${GOAL_ROOM_ID}`;
+  const st = advisorChatState(key);
+  if (!st.loaded && !st.loading) {
+    void ensureAdvisorChat(key).then(() => {
+      const dlg = activeDetailDialog();
+      if (dlg && S.layer.kind === 'adv-goals') renderActiveLayer(dlg);
+    });
+  }
+  // The whole retained thread, oldest first: every kept message stays reachable inside the fold.
+  const recent = mergedThreadMessages({ ...(room || {}), id: GOAL_ROOM_ID, dm: false, messages: room?.messages || [] }, st);
+  const n = S.ws.autoGoals.filter(g => g.stage !== 'completed').length;
+  preserve(host, () => {
+    host.innerHTML = `
+      <header class="drawer-head"><div><p class="meta">${h(tr('advb.goals.kicker'))}</p><h2 id="layer-title">${h(tr('advb.goalsBtn'))}${n ? ` <span class="count">${n}</span>` : ''}</h2></div>${layerCloseBtn(host)}</header>
+      <div class="drawer-body adv-goals">
+        <p class="lede-sm">${h(roomDisplay(room || ROOMS[0]).purpose)}</p>
+        ${renderGoalsControlPanel()}
+        ${recent.length ? `<details class="fold" data-keep="adv-goal-log" ${S.open.has('adv-goal-log') ? 'open' : ''}>
+          <summary><span>${h(tr('advb.goals.activity'))}</span><span class="count">${recent.length}</span><span class="chev" aria-hidden="true">${icon('down', 18)}</span></summary>
+          <ol class="stream adv-goal-log">${recent.map(msgHtml).join('')}</ol></details>` : ''}
+      </div>`;
+  });
+}
+
+function renderAdvAsk(host) {
+  if (!S.chat.dm && (S.chat.room === GOAL_ROOM_ID || !roomById(S.chat.room))) {
+    S.chat.room = roomById('roundtable') ? 'roundtable' : (S.ws.rooms.find(r => r.id !== GOAL_ROOM_ID)?.id || GOAL_ROOM_ID);
+  }
+  const key = currentThreadKey();
+  const lang = L();
+  if (!host.querySelector('#advb-ask-target') || host.dataset.lang !== lang) {
+    host.dataset.lang = lang;
+    host.innerHTML = `
+      <header class="drawer-head"><div><p class="meta">${h(tr('advb.ask.kicker'))}</p><h2 id="layer-title">${h(tr('advb.askBtn'))}</h2></div>${layerCloseBtn(host)}</header>
+      <div class="adv-ask-body">
+        <p class="meta">${h(tr('advb.ask.lede'))}</p>
+        <div class="field adv-ask-to"><label for="advb-ask-target">${h(tr('advb.ask.to'))}</label>
+          <select id="advb-ask-target" data-change="adv-ask-target"></select></div>
         <section class="chat" id="chat" aria-label="${h(tr('adv.chatAria'))}"></section>
       </div>`;
   }
-  const activeGoals = S.ws.autoGoals.filter(g => g.status === 'running' || g.stage === 'prototype_gate').length;
-  const sub = tr('adv.sub', {
-    n: S.ws.advisors.length,
-    goals: activeGoals ? tr('adv.goalsPart', { n: activeGoals }) : '',
-    hermes: S.hermesProfiles.length ? tr('adv.hermesPart', { n: S.hermesProfiles.length }) : '',
-  });
-  $('#adv-head').innerHTML = viewHead('advisors', tr('adv.title'), sub, `
-    <button type="button" class="btn btn-quiet" data-action="open-org" aria-haspopup="dialog">${icon('advisors', 18)}<span>${h(tr('adv.orgBtn'))}</span></button>
-    <button type="button" class="btn btn-quiet" data-action="open-bot" aria-haspopup="dialog">${icon('sliders', 18)}<span>${h(tr('adv.botBtn'))}</span></button>`);
-  renderRooms();
+  const select = host.querySelector('#advb-ask-target');
+  select.innerHTML = `<optgroup label="${h(tr('advb.ask.rooms'))}">${S.ws.rooms.filter(r => r.id !== GOAL_ROOM_ID).map(r =>
+    `<option value="room:${h(r.id)}" ${key === `room:${r.id}` ? 'selected' : ''}>${h(roomDisplay(r).name)}</option>`).join('')}</optgroup>
+    <optgroup label="${h(tr('advb.ask.people'))}">${S.ws.advisors.map(a =>
+      `<option value="dm:${h(a.id)}" ${key === `dm:${a.id}` ? 'selected' : ''}>${h(a.handle)} ${h(advName(a))}</option>`).join('')}</optgroup>`;
+  select.disabled = [...S.advisorChats.values()].some(c => c.sending);
   renderChat();
 }
 
-function renderRooms() {
-  const host = $('#rooms');
-  if (!host) return;
-  preserve(host, () => {
-    host.innerHTML = `
-      <h2 class="side-title">${h(tr('adv.channels'))}</h2>
-      <ul class="side-items">${S.ws.rooms.map(r => {
-        const cur = !S.chat.dm && S.chat.room === r.id;
-        const badge = r.id === GOAL_ROOM_ID ? S.ws.autoGoals.filter(g => g.stage !== 'completed').length : (r.unread || 0);
-        const rd = roomDisplay(r);
-        return `<li><button type="button" class="side-item${cur ? ' is-selected' : ''}" data-action="room" data-id="${h(r.id)}" ${cur ? 'aria-current="true"' : ''}>
-          <span class="side-name">${h(rd.name)}</span>${badge ? `<span class="count">${h(badge)}</span>` : ''}</button></li>`;
-      }).join('')}</ul>
-      <h2 class="side-title">${h(tr('adv.listTitle', { n: S.ws.advisors.length }))}</h2>
-      <ul class="side-items">${S.ws.advisors.map(a => {
-        const cur = S.chat.dm === a.id;
-        const busy = S.ws.autoGoals.some(g => g.status === 'running' && g.subtasks.some(s => s.advisorId === a.id && s.status === 'working'))
-          || [...S.advisorChats.values()].some(c => c.sending && c.activeSpeaker?.advisorId === a.id);
-        return `<li><button type="button" class="side-item${cur ? ' is-selected' : ''}" data-action="dm" data-id="${h(a.id)}" ${cur ? 'aria-current="true"' : ''} title="${h(advSpec(a))}">
-          <span class="dot${busy ? ' dot-working' : ''}" aria-hidden="true"></span><span class="side-name">${h(advName(a))}</span></button></li>`;
-      }).join('')}</ul>
-      ${S.hermesProfiles.length ? `<h2 class="side-title">${h(tr('adv.hermesTitle'))}</h2><div class="profiles">${S.hermesProfiles.map(p => `<span class="badge">${h(p.name)}</span>`).join('')}</div>` : ''}`;
-  });
+function renderAdvEvidence(host) {
+  const ev = S.briefs.evidence;
+  const a = adviceById(ev?.id);
+  const stored = a?.evidence[ev?.index];
+  if (!stored) {
+    host.innerHTML = `<header class="drawer-head"><h2 id="layer-title">${h(tr('advb.ev.title'))}</h2>${layerCloseBtn(host)}</header>`;
+    return;
+  }
+  const e = ev.data || stored;
+  const kind = BRIEF_KINDS.includes(e.kind) ? e.kind : 'code';
+  const path = e.path || '';
+  const src = ev.data?.source;
+  let code = '', note = '';
+  const line = (n, text, hl) => `<span class="adv-src-l${hl ? ' is-hl' : ''}"><span class="adv-src-n" aria-hidden="true">${n}</span>${h(text) || ' '}${hl ? `<span class="vh">${h(tr('advb.ev.hl'))}</span>` : ''}</span>`;
+  if (ev.loading) note = tr('advb.ev.loading');
+  else if (src?.lines?.length) {
+    code = src.lines.map(l => line(l.n, l.text, l.hl)).join('');
+    note = tr('advb.ev.lines', { a: src.start, b: src.end, total: src.total });
+  } else {
+    const start = e.line || 1;
+    const hl = new Set(Array.isArray(e.hl) ? e.hl : []);
+    code = e.snippet ? String(e.snippet).split('\n').map((text, i) => line(start + i, text, hl.has(start + i))).join('') : '';
+    const why = ev.error ? 'generic' : { outside: 'outside', missing: 'missing', 'no-path': 'nopath' }[ev.data?.sourceError] || 'generic';
+    note = `${tr(`advb.ev.fallback.${why}`)}${ev.error ? ` (${ev.error})` : ''}${code ? '' : ` ${tr('advb.ev.noSnippet')}`}`;
+  }
+  const first = src?.start || e.line || 1;
+  host.innerHTML = `
+    <header class="drawer-head"><div><p class="meta">${h(tr(`advb.kind.${kind}`))} · ${h(e.label || '')}</p><h2 id="layer-title" class="adv-ev-title"><code>${h(path || tr('advb.ev.title'))}</code></h2></div>${layerCloseBtn(host)}</header>
+    <div class="adv-ev-body">
+      <p class="meta" role="status">${h(note)}</p>
+      ${code ? `<pre class="adv-src" tabindex="0" aria-label="${h(tr('advb.ev.fromLine', { path: path || tr('advb.ev.title'), n: first }))}"><code>${code}</code></pre>` : ''}
+      <p class="meta">${h(tr('advb.ev.of', { who: handleOf(a.advisorId), ticket: [a.ticketKey, a.ticketTitle].filter(Boolean).join(' ') || a.headline }))}</p>
+    </div>`;
 }
 
 function currentThread() {
@@ -2675,7 +3527,12 @@ function renderSkills() {
 /* ───────────── Detail Views (Task, Bot, Org, Settings) for Drawer / Sheet / Standalone Window ───────────── */
 function renderActiveLayer(host, kind = S.layer.kind, id = S.layer.id) {
   if (!host) return;
-  if (kind === 'task') renderTaskDetail(host, id);
+  host.dataset.kind = kind || '';
+  if (kind === 'adv-settings') renderAdvSettings(host);
+  else if (kind === 'adv-goals') renderAdvGoals(host);
+  else if (kind === 'adv-ask') renderAdvAsk(host);
+  else if (kind === 'adv-evidence') renderAdvEvidence(host);
+  else if (kind === 'task') renderTaskDetail(host, id);
   else if (kind === 'bot') renderBotDetail(host, id || S.chat.advisorId);
   else if (kind === 'org') renderOrgDetail(host);
   else if (kind === 'settings') renderSettingsContent(host);
@@ -3592,8 +4449,85 @@ const ACTIONS = {
   },
 
   /* Advisors & #목표 Full Auto */
-  room: el => { S.chat.room = el.dataset.id; S.chat.dm = null; const r = roomById(el.dataset.id); if (r) r.unread = 0; renderRooms(); renderChat(); },
-  dm: el => { S.chat.dm = el.dataset.id; S.chat.advisorId = el.dataset.id; renderRooms(); renderChat(); },
+  room: el => { S.chat.room = el.dataset.id; S.chat.dm = null; const r = roomById(el.dataset.id); if (r) r.unread = 0; renderOpenDetail(); },
+  dm: el => { S.chat.dm = el.dataset.id; S.chat.advisorId = el.dataset.id; renderOpenDetail(); },
+  'open-adv-settings': () => { openLayerDialog('drawer', 'adv-settings'); if (!S.briefs.loading) void loadBriefs(); },
+  'open-adv-goals': () => {
+    if (!WINDOW_KIND && S.tab !== 'advisors') setTab('advisors');
+    openLayerDialog('drawer', 'adv-goals');
+  },
+  'open-adv-ask': () => { openLayerDialog('sheet', 'adv-ask'); $('#chat-input')?.focus(); },
+  'advb-reload': () => { S.briefs.error = ''; renderAdvisors(); void loadBriefs(); },
+  'advb-auto': async () => {
+    const d = briefData();
+    if (!d) return;
+    const on = !d.config.enabled;
+    if (await configBriefs({ enabled: on })) toast(tr(on ? 'advb.toastAutoOn' : 'advb.toastAutoOff'));
+  },
+  'advb-schedule': el => { if (BRIEF_SCHEDULES.includes(el.dataset.id)) void configBriefs({ schedule: el.dataset.id }); },
+  'advb-mode': el => void configBriefs({ advisorMode: el.dataset.id === 'custom' ? 'custom' : 'all' }),
+  'advb-pick': el => {
+    const d = briefData();
+    if (!d) return;
+    const known = new Set(S.ws.advisors.map(a => a.id));
+    const now = d.config.selectedAdvisors.filter(id => known.has(id));
+    const next = now.includes(el.dataset.id) ? now.filter(id => id !== el.dataset.id) : [...now, el.dataset.id];
+    if (!next.length) { toast(tr('advb.set.keepOne')); return; }
+    void configBriefs({ selectedAdvisors: next });
+  },
+  'advb-source': el => {
+    const d = briefData();
+    if (!d || !BRIEF_SOURCES.includes(el.dataset.id)) return;
+    void configBriefs({ sources: { [el.dataset.id]: !d.config.sources[el.dataset.id] } });
+  },
+  'advb-project': el => {
+    const d = briefData();
+    if (!d) return;
+    const paths = d.projects.map(p => p.path);
+    const on = d.config.enabledProjects.length ? paths.filter(p => d.config.enabledProjects.includes(p) || d.config.enabledProjects.includes(d.projects.find(x => x.path === p)?.name)) : paths;
+    const next = on.includes(el.dataset.id) ? on.filter(p => p !== el.dataset.id) : [...on, el.dataset.id];
+    // An empty list means "every project", so the last project cannot be turned off here.
+    if (!next.length) { toast(tr('advb.src.keepOne')); return; }
+    void configBriefs({ enabledProjects: next.length === paths.length ? [] : next });
+  },
+  'advb-scan': () => void runBriefScan(),
+  'advb-scan-stop': () => { S.briefs.scanAbort?.abort(); },
+  'advb-select': el => {
+    selectAdvice(el.dataset.id);
+    if (isNarrowDesk()) $('#advb-reader')?.focus();
+  },
+  'advb-roster': el => {
+    const first = adviceOrder().find(id => adviceById(id)?.advisorId === el.dataset.id);
+    if (!first) return;
+    selectAdvice(first);
+    if (isNarrowDesk()) $('#advb-reader')?.focus();
+    else $(`#panel-advisors .adv-row[data-id="${CSS.escape(first)}"]`)?.scrollIntoView({ block: 'nearest' });
+  },
+  'advb-back': () => {
+    S.briefs.pane = 'list';
+    renderAdvisors();
+    const row = $(`#panel-advisors .adv-row[data-id="${CSS.escape(S.briefs.selected)}"]`);
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: 'center' });
+  },
+  'advb-todo': el => void addAdviceToTodo(el.dataset.id),
+  'advb-resolve': el => void moveAdviceAside(el.dataset.id, 'resolve'),
+  'advb-snooze': el => void moveAdviceAside(el.dataset.id, 'snooze'),
+  'advb-unsnooze': el => void updateAdvice(el.dataset.id, 'unsnooze'),
+  'advb-reopen': el => { S.briefs.selected = el.dataset.id; void updateAdvice(el.dataset.id, 'reopen'); },
+  'advb-follow': el => {
+    const st = followState(el.dataset.id);
+    if (st.sending) return;
+    st.open = !st.open;
+    renderAdvisors();
+    if (st.open) document.getElementById(`advb-fu-in-${el.dataset.id}`)?.focus();
+  },
+  'advb-follow-stop': el => { followState(el.dataset.id).abort?.abort(); },
+  'advb-follow-retry': el => {
+    const st = followState(el.dataset.id);
+    if (st.lastQ && !st.sending) void sendAdviceFollow(el.dataset.id, st.lastQ);
+  },
+  'advb-evidence': el => void openAdviceEvidence(el.dataset.id, Number(el.dataset.opt)),
   'chat-stop': el => {
     const st = advisorChatState(el.dataset.id || currentThreadKey());
     if (st.abort) { st.abort.abort(); st.abort = null; }
@@ -3618,7 +4552,7 @@ const ACTIONS = {
       toast(err.message);
     }
   },
-  'full-auto-toggle': () => { S.ws.fullAutoMode = !S.ws.fullAutoMode; persistWorkspace(true); renderChat(); toast(S.ws.fullAutoMode ? tr('toast.fullAutoOn') : tr('toast.fullAutoOff')); },
+  'full-auto-toggle': () => { S.ws.fullAutoMode = !S.ws.fullAutoMode; persistWorkspace(true); renderAll(); toast(S.ws.fullAutoMode ? tr('toast.fullAutoOn') : tr('toast.fullAutoOff')); },
   'goal-step': el => stepAutoGoal(el.dataset.id, true),
   'goal-pause': el => {
     const g = goalById(el.dataset.id);
@@ -4019,6 +4953,23 @@ document.addEventListener('keydown', e => {
       }
     }
   }
+  // Arrow keys move between advice rows only while focus is inside the advice list; elsewhere they scroll.
+  if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+    const row = e.target.closest?.('#panel-advisors .adv-list .adv-row');
+    if (row) {
+      const rows = $$('#panel-advisors .adv-list .adv-row');
+      const next = rows[rows.indexOf(row) + (e.key === 'ArrowDown' ? 1 : -1)];
+      e.preventDefault();
+      if (next) {
+        const id = next.dataset.id;
+        selectAdvice(id, { openPane: false });
+        const live = $(`#panel-advisors .adv-row[data-id="${CSS.escape(id)}"]`);
+        live?.focus({ preventScroll: true });
+        live?.scrollIntoView({ block: 'nearest' });
+      }
+      return;
+    }
+  }
   if (e.key === 'Enter') {
     const el = e.target.closest?.('[data-enter]');
     if (!el || e.isComposing || e.keyCode === 229) return;
@@ -4128,6 +5079,12 @@ document.addEventListener('submit', async e => {
       break;
     }
     case 'chat': sendChat($('#chat-input')?.value); break;
+    case 'adv-follow': {
+      const id = form.dataset.id;
+      const input = document.getElementById(`advb-fu-in-${id}`);
+      await sendAdviceFollow(id, input?.value);
+      break;
+    }
     case 'advisor-new': {
       const d = Object.fromEntries(new FormData(form));
       const id = String(d.id || '').trim().toLowerCase();
@@ -4167,12 +5124,22 @@ document.addEventListener('input', e => {
   if (e.target.dataset?.judgeConf) { updateJudgeConfLive(e.target); return; }
   S.lastTypingAt = Date.now();
   if (e.target.id === 'chat-input') updateMentionUi(e.target);
+  if (e.target.dataset?.followDraft) followState(e.target.dataset.followDraft).draft = e.target.value;
   if (e.target.id === 'decompose-input') { const err = $('#decompose-error'); if (err) err.hidden = true; }
   tellUnsent();
 });
 
 document.addEventListener('change', e => {
   const t = e.target;
+  if (t.dataset.change === 'adv-ask-target') {
+    const [kind, ...rest] = t.value.split(':');
+    const id = rest.join(':');
+    if (kind === 'dm' && advisorById(id)) { S.chat.dm = id; S.chat.advisorId = id; }
+    else if (kind === 'room' && roomById(id)) { S.chat.dm = null; S.chat.room = id; const r = roomById(id); r.unread = 0; }
+    renderChat();
+    updateMentionUi($('#chat-input') || t);
+    return;
+  }
   if (t.dataset.change === 'chat-engine') {
     const st = advisorChatState(t.dataset.thread || currentThreadKey());
     st.engineOverride = t.value || '';
@@ -4210,6 +5177,15 @@ document.addEventListener('toggle', e => {
 for (const dlg of $$('dialog')) {
   dlg.addEventListener('cancel', e => { e.preventDefault(); closeLayer(dlg); });
 }
+
+// Korean IME: a panel repaint during composition would split the syllable, so repaints wait for compositionend.
+document.addEventListener('compositionstart', () => { S.briefs.composing = true; });
+document.addEventListener('compositionend', () => {
+  S.briefs.composing = false;
+  if (!S.briefs.deferred) return;
+  S.briefs.deferred = false;
+  if (S.tab === 'advisors') renderAdvisors();
+});
 
 if (CHANNEL) {
   CHANNEL.addEventListener('message', e => {
@@ -4253,7 +5229,8 @@ function isWorkspaceBusy() {
   const chatInput = $('#chat-input')?.value?.trim();
   const addInput = S.board.composer ? $('#decompose-input')?.value?.trim() : '';
   const protoInput = prototypeView?.getUnsentText?.();
-  const streaming = [...S.advisorChats.values()].some(c => c.sending)
+  const briefBusy = S.briefs.scanning || S.carriedDrafts.followById.size > 0 || [...S.briefs.follow.values()].some(st => st.sending || st.draft.trim());
+  const streaming = [...S.advisorChats.values()].some(c => c.sending) || briefBusy
     || [...S.asks.values()].some(a => a.streaming)
     || Boolean(prototypeView?.isBusy?.());
   return Boolean(reply || askInput || chatInput || addInput || protoInput || streaming);
@@ -4279,6 +5256,12 @@ function carryWorkspace() {
     ...[...replyMap].map(([id, text]) => [id, { reply: text }]),
     ...[...askMap].map(([id, text]) => [`ask:${id}`, { reply: text }]),
   ];
+  // Follow-up questions to an advice ride in list.drafts too: the desktop shell keeps only typed words found there.
+  const follows = new Map(S.carriedDrafts.followById);
+  for (const [id, st] of S.briefs.follow) {
+    if (st.draft.trim()) follows.set(id, { draft: st.draft, open: Boolean(st.open) });
+  }
+  for (const [id, f] of follows) drafts.push([`follow:${id}`, { reply: f.draft, open: f.open }]);
   const proto = prototypeView?.getUnsentText?.() || S.carriedDrafts.proto || '';
   if (proto.trim()) drafts.push(['proto', { reply: proto }]);
   const add = (S.board.composer ? $('#decompose-input')?.value : '') || S.carriedDrafts.add || '';
@@ -4346,6 +5329,8 @@ function restoreCarry() {
     if (!text.trim()) continue;
     if (id === 'proto') {
       c.proto = text;
+    } else if (typeof id === 'string' && id.startsWith('follow:')) {
+      c.followById.set(id.slice(7), { draft: text, open: draft?.open !== false });
     } else if (typeof id === 'string' && id.startsWith('ask:')) {
       const target = id.slice(4);
       if (S.items.some(it => it.id === target && needsHuman(it))) {
@@ -4368,7 +5353,10 @@ function restoreCarry() {
     S.inbox.mode = focusInbox.mode;
     setTab('inbox');
   } else if (c.chat) {
+    // Direct questions live in the "Ask directly" sheet, so the carried chat draft reopens it.
     setTab('advisors');
+    openLayerDialog('sheet', 'adv-ask');
+    applyCarriedToDom();
   } else if (c.add) {
     S.board.composer = true;
     setTab('board');
@@ -4377,7 +5365,35 @@ function restoreCarry() {
   } else {
     applyCarriedToDom();
   }
+  // With no other draft to show, the page opens on the first carried follow-up question.
+  c.followFocus = c.followById.size > 0 && !focusInbox && !c.chat && !c.add && !c.proto;
+  applyCarriedFollows();
   tellUnsent();
+}
+
+// Carried follow-up drafts go back to their advice once the briefs are loaded; the first one is shown.
+function applyCarriedFollows() {
+  const carried = S.carriedDrafts.followById;
+  if (WINDOW_KIND || !carried.size || !S.briefs.data) return;
+  let first = '';
+  for (const [id, f] of carried) {
+    if (!adviceById(id)) continue;
+    const st = followState(id);
+    if (!st.draft.trim()) st.draft = f.draft;
+    st.open = st.open || f.open;
+    first ||= id;
+    carried.delete(id);
+  }
+  // Advice that no longer exists has nothing to hold the draft.
+  carried.clear();
+  if (!first) return;
+  if (S.carriedDrafts.followFocus) {
+    S.carriedDrafts.followFocus = false;
+    S.briefs.selected = first;
+    S.briefs.pane = 'reader';
+    setTab('advisors');
+  }
+  renderBriefViews();
 }
 
 function askQuitWorkspace() {
@@ -4415,6 +5431,16 @@ setInterval(() => {
   if (active) void stepAutoGoal(active.id, false);
 }, 6000);
 
+/* ───────────── Advisor brief refresh ─────────────
+   A scheduled tick runs in a detached process, so while a check is due or running the page re-reads the briefs
+   once a minute until the server reports the new scan. */
+setInterval(() => {
+  if (WINDOW_KIND || document.visibilityState !== 'visible' || !S.briefs.loaded || S.briefs.scanning) return;
+  const d = briefData();
+  const due = d?.config.enabled && d.nextRunAt && Date.parse(d.nextRunAt) <= Date.now();
+  if (d?.busy || due) void loadBriefs();
+}, BRIEF_POLL_MS);
+
 /* ───────────── Bootstrap ───────────── */
 async function boot() {
   if (window.todoApp?.state) {
@@ -4434,6 +5460,7 @@ async function boot() {
   hostFetchedAt = Date.now();
   if (WINDOW_KIND === 'settings') watchHost();
   connectEvents();
+  if (!WINDOW_KIND) void loadBriefs();
   try {
     const initial = await api('/api/items');
     applyPayload(initial);
