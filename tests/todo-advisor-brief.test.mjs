@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
@@ -44,6 +44,9 @@ else if (system.includes('(@ceo)')) {
     tldr: '재시도 경로가 검증되지 않았어요.', whyNow: 'run-' + (process.env.BRIEF_RUN || '1'),
     evidence: [{ kind: 'code', label: 'app.js', path: process.env.BRIEF_FILE, line: 20, hl: [20, 21], snippet: 'line 20' }],
     recommendations: ['재시도 테스트 추가', 'run-' + (process.env.BRIEF_RUN || '1')], beforeAfter: { before: '없음', after: '테스트 3개' } };
+  if (process.env.BRIEF_VARIANT === 'factory') {
+    advice.evidence = [{ kind: 'factory', path: 'todo-feed.json', snippet: input.split('\\n').find(line => line.startsWith('Ratchet regressions')) }];
+  }
   result = '검토 결과예요.\\n\`\`\`json\\n' + JSON.stringify(advice) + '\\n\`\`\`';
 } else if (system.includes('(@pm)')) result = JSON.stringify({ hasAdvice: false, silentNote: '지금은 조용히 있을게요.' });
 else result = '이건 JSON이 아니에요';
@@ -55,7 +58,7 @@ const ADVISORS = [
   { id: 'qa', name: 'QA', handle: '@qa', model: 'Claude Opus 5.5', effort: 'medium', specialty: '품질' },
 ];
 
-const savedEnv = Object.fromEntries(['PATH', 'CHAT_LOG', 'BRIEF_FILE', 'BRIEF_VARIANT', 'BRIEF_RUN', 'BRIEF_PROJECT', 'SDLC_TODO_AGENT', 'SDLC_TODO_WORKSPACE', 'SDLC_TODO_NO_AUTO_ADVISOR', 'CLAUDECODE'].map(k => [k, process.env[k]]));
+const savedEnv = Object.fromEntries(['PATH', 'CHAT_LOG', 'BRIEF_FILE', 'BRIEF_VARIANT', 'BRIEF_RUN', 'BRIEF_PROJECT', 'SDLC_TODO_AGENT', 'SDLC_TODO_WORKSPACE', 'SDLC_TODO_NO_AUTO_ADVISOR', 'SDLC_TODO_FEED', 'CLAUDECODE'].map(k => [k, process.env[k]]));
 test.afterEach(() => {
   for (const [k, v] of Object.entries(savedEnv)) {
     if (v === undefined) delete process.env[k];
@@ -87,6 +90,7 @@ function setupEnv(t) {
   delete process.env.BRIEF_RUN;
   delete process.env.SDLC_TODO_AGENT;
   delete process.env.SDLC_TODO_WORKSPACE;
+  delete process.env.SDLC_TODO_FEED;
   process.env.CLAUDECODE = '1';
   return {
     root, bin, project, file, listDir, source,
@@ -184,7 +188,8 @@ test('show, updateConfig and updateAdvice keep private atomic state beside todo.
   assert.throws(() => brief.updateConfig(env.file, { selectedAdvisors: ['../x'] }), err => err.status === 400);
   const next = brief.updateConfig(env.file, { enabled: true, schedule: 'every4h', sources: { tickets: false }, enabledProjects: ['example-repo'] });
   assert.equal(next.config.enabled, true);
-  assert.deepEqual(next.config.sources, { knowledge: true, tickets: false, projects: true });
+  assert.deepEqual(next.config.sources, { knowledge: true, tickets: false, projects: true, factory: true });
+  assert.throws(() => brief.updateConfig(env.file, { sources: { factory: 'yes' } }), /invalid sources.factory/);
   assert.ok(next.nextRunAt, 'enabled schedule has a next run');
   const dir = join(env.listDir, 'todo-advisors');
   assert.equal(existsSync(dir), true, 'todo-advisors dir sits beside todo.md');
@@ -326,6 +331,122 @@ test('runScan uses read-only CLIs, records silent and failed advisors, dedupes a
   assert.deepEqual(custom.lastScan.checked, ['pm', 'qa']);
 });
 
+test('factory telemetry uses the published feed, keeps signal and redacts private fields', posix, async t => {
+  const env = setupEnv(t);
+  const feed = join(env.listDir, 'todo-feed.json');
+  const briefFile = join(brief.advisorBriefDir(env.file), 'briefs.json');
+  mkdirSync(dirname(briefFile));
+  writeFileSync(briefFile, JSON.stringify({ version: 1, config: { sources: { knowledge: false, projects: false } } }));
+  assert.equal(brief.loadState(env.file).config.sources.factory, true, 'an older config uses the new default');
+  const missing = await brief.runScan(env.file, { advisors: [ADVISORS[1]] });
+  assert.equal(missing.lastScan.sourcesUsed.factory, false);
+  assert.doesNotMatch(env.calls().at(-1).input, /factory_telemetry/);
+
+  writeFileSync(feed, JSON.stringify({
+    version: 1,
+    generatedAt: '2026-12-08T12:00:00+09:00',
+    runs: [{ startedAt: '2026-12-08T09:00:00+09:00', costUsd: 1.25 }, { startedAt: '2026-12-08T10:00:00+09:00', costUsd: null }],
+    health: [
+      { title: 'Ratchets', rows: [
+        { label: 'Unclosed deliver slugs', value: '9 / 8', level: 'bad' },
+        { label: 'Failed runs', value: '1 / 4', level: 'ok' },
+      ] },
+      { title: 'Monitoring', rows: [
+        { label: 'Intake', value: 'Unavailable · ignored detail', level: 'bad' },
+        { label: '/outside/private-feed', level: 'bad' },
+      ] },
+      { title: 'Lessons', rows: [
+        { label: 'Verification failure', value: '9' }, { label: 'Open fixes', value: '2' },
+        { label: 'Worker failure', value: '1' },
+      ] },
+      { title: "Today's inference", rows: [
+        { label: 'Known cost', value: '$1.25' }, { label: 'Unknown-cost units', value: '2', level: 'warn' },
+        { label: 'Judge cost', value: '$0.01' },
+      ] },
+      { title: "Today's runs", rows: [{ label: 'Work units', value: '2' }] },
+    ],
+    judge: {
+      mode: 'shadow', accuracy: { rate: 0.75, decided: 4 }, stats: { escalated: 2, applied: 1 },
+      recent: [{ decision: 'escalate', kind: 'human-risk', key: 'PROJ-123', why: 'private@example.test' }],
+    },
+    fixes: [{ class: 'worker-failure', cause: 'stale-lock', count: 4 }, { class: 'ghp_demoSecretValue', count: 99 }],
+    jobs: { 'prod-scout': { status: 'fail', summary: 'not for the prompt' } },
+    discoveries: { mode: 'on', cap: { dailyUsed: 1, daily: 3 }, recent: [{ title: 'leave out private details' }] },
+  }));
+  writeFileSync(briefFile, JSON.stringify({ version: 1, config: { sources: { knowledge: false, projects: false, tickets: false } } }));
+  assert.equal(brief.loadState(env.file).config.sources.factory, false, 'preserves an explicit opt-out of every legacy source');
+  const optedOut = await brief.runScan(env.file, { advisors: [ADVISORS[0]] });
+  assert.equal(optedOut.lastScan.sourcesUsed.factory, false);
+  assert.doesNotMatch(env.calls().at(-1).input, /factory_telemetry/);
+
+  brief.updateConfig(env.file, { sources: { factory: true } });
+  process.env.BRIEF_VARIANT = 'factory';
+  const design = { ...ADVISORS[1], id: 'design', handle: '@design' };
+  const out = await brief.runScan(env.file, { advisors: [ADVISORS[0], design] });
+  assert.deepEqual(out.lastScan.sourcesUsed, { knowledge: 0, tickets: 0, projects: [], factory: true });
+  const calls = env.calls().slice(-2);
+  const digest = brief.readFactoryTelemetry(env.file);
+  assert.ok(calls.find(call => after(call.args, '--append-system-prompt').includes('(@ceo)')).input.includes(digest));
+  assert.doesNotMatch(calls.find(call => after(call.args, '--append-system-prompt').includes('(@design)')).input, /factory_telemetry/);
+  for (const signal of [
+    'Unclosed deliver slugs 9 / 8', 'Unclosed delivery slugs: 9', 'Judge mode: shadow', 'rate=0.75', 'escalated=2', 'escalations: 1 (human-risk)',
+    "Today's known cost: $1.25", "Today's judge cost: $0.01", 'Unknown-cost units: 2', 'Intake (bad)',
+    'work units (known / unknown cost): 1 / 1',
+    'Verification failure (9)', 'worker-failure / stale-lock (4)', 'Failing jobs: prod-scout', 'discoveries=1', 'dailyUsed=1',
+  ]) assert.ok(digest.includes(signal), signal);
+  assert.doesNotMatch(digest, /Failed runs|Worker failure|ignored detail|private|ghp_|PROJ-123|not for the prompt/);
+
+  assert.equal(out.advices.length, 1);
+  const [evidence] = out.advices[0].evidence;
+  assert.equal(evidence.kind, 'factory');
+  assert.equal(evidence.path, 'todo-feed.json');
+  assert.equal(evidence.resolvedPath, undefined);
+  assert.equal(brief.isGrounded({ evidence: [{ ...evidence, snippet: 'invented' }] }, { factory: digest }), false);
+  const detail = brief.readEvidence(env.file, { id: out.advices[0].id, index: 0 }).evidence;
+  assert.deepEqual(detail.source.lines, [{ n: evidence.line, text: evidence.snippet }]);
+
+  brief.updateConfig(env.file, { sources: { factory: false } });
+  const disabled = await brief.runScan(env.file, { advisors: [ADVISORS[1]] });
+  assert.equal(disabled.lastScan.sourcesUsed.factory, false);
+  assert.doesNotMatch(env.calls().at(-1).input, /factory_telemetry/);
+});
+
+test('factory telemetry caps whole UTF-8 lines and handles explicit, environment and invalid feeds', t => {
+  const env = setupEnv(t);
+  const feed = join(env.listDir, 'todo-feed.json'), override = join(env.root, 'override.json');
+  const fixture = {
+    ratchet: { regressions: [{ metric: '미해결 배포', current: 9, ceiling: 8 }] },
+    usage: { known: 7, unknown: 2, todayCostUsd: 1.5 },
+    unclosedSlugs: ['never-print-this-slug'],
+    monitoring: { sources: { upstream: { status: 'degraded' } } },
+  };
+  writeFileSync(feed, JSON.stringify(fixture));
+  const original = brief.readFactoryTelemetry(env.file);
+  assert.match(original, /미해결 배포 9 \/ 8/);
+  assert.match(original, /Usage units \(known \/ unknown\): 7 \/ 2/);
+  assert.match(original, /Unclosed delivery slugs: 1/);
+  assert.match(original, /upstream \(degraded\)/);
+  assert.doesNotMatch(original, /never-print/);
+  for (const maxBytes of [0, 30, 40, 48, 66, 90, 120, 4096]) {
+    const digest = brief.readFactoryTelemetry(env.file, { maxBytes });
+    assert.ok(Buffer.byteLength(digest) <= maxBytes);
+    if (!digest) continue;
+    assert.match(digest, /^<factory_telemetry>\n[\s\S]+\n<\/factory_telemetry>$/);
+    for (const line of digest.split('\n')) assert.ok(original.split('\n').includes(line), 'only whole lines survive');
+  }
+  process.env.SDLC_TODO_FEED = override;
+  assert.equal(brief.readFactoryTelemetry(env.file), original);
+  writeFileSync(override, 'invalid JSON');
+  assert.equal(brief.readFactoryTelemetry(env.file), original);
+  writeFileSync(override, JSON.stringify({ judge: { mode: 'on' } }));
+  assert.match(brief.readFactoryTelemetry(env.file), /Judge mode: on/);
+  assert.equal(brief.readFactoryTelemetry(env.file, { feedFile: feed }), original);
+  writeFileSync(override, ' '.repeat(1024 * 1024 + 1));
+  assert.equal(brief.readFactoryTelemetry(env.file), original);
+  writeFileSync(feed, '[]');
+  assert.equal(brief.readFactoryTelemetry(env.file), '');
+});
+
 test('runScan refuses a second concurrent scan with busy', posix, async t => {
   const env = setupEnv(t);
   const dir = brief.advisorBriefDir(env.file);
@@ -370,6 +491,54 @@ test('tick runs only when enabled and due, or when forced', posix, async t => {
   assert.equal(forced.lastScan.trigger, 'scheduled');
   brief.updateConfig(env.file, { schedule: 'every4h' });
   assert.equal((await brief.tick(env.file)).reason, 'not-due', 'a scan just ran');
+});
+
+test('tick --json runs from an external working directory with one JSON line and a scheduler exit status', posix, t => {
+  const env = setupEnv(t);
+  const script = fileURLToPath(new URL('../todo/advisor-brief.mjs', import.meta.url));
+  const run = (...flags) => {
+    const result = spawnSync(process.execPath, [script, 'tick', '--file', env.file, '--json', ...flags], {
+      cwd: env.root, encoding: 'utf8', timeout: 10000,
+      env: { HOME: env.root, PATH: [env.bin, '/usr/bin', '/bin'].join(delimiter), CHAT_LOG: process.env.CHAT_LOG, BRIEF_FILE: env.source },
+    });
+    assert.ifError(result.error);
+    assert.equal(result.stderr, '');
+    assert.match(result.stdout, /^\{[^\r\n]*\}\n$/);
+    const out = JSON.parse(result.stdout);
+    assert.ok(Number.isFinite(Date.parse(out.at)));
+    return { status: result.status, out };
+  };
+  const summary = ({ status, out: { ok, ran, skipped, reason, advisedCount, failedCount } }) =>
+    [status, ok, ran, skipped, reason, advisedCount, failedCount];
+
+  assert.deepEqual(summary(run()), [0, true, false, true, 'disabled', 0, 0]);
+  assert.equal(env.calls().length, 0);
+  brief.updateConfig(env.file, { enabled: true, schedule: 'every4h', advisorMode: 'custom', selectedAdvisors: ['ceo', 'qa'] });
+  const dir = brief.advisorBriefDir(env.file), lock = join(dir, 'scan.lock');
+  writeFileSync(lock, process.pid + ':live-scan');
+  assert.deepEqual(summary(run()), [0, true, false, true, 'busy', 0, 0]);
+  writeFileSync(lock, '99999999:dead-scan');
+
+  const due = run('--lang', 'en');
+  assert.deepEqual(summary(due), [0, true, true, false, '', 1, 1]);
+  assert.equal(due.out.lastScan.trigger, 'scheduled');
+  assert.equal(existsSync(lock), false);
+  assert.equal(existsSync(lock + '.reclaim'), false);
+  assert.match(after(env.calls().at(-1).args, '--append-system-prompt'), /English/);
+  assert.deepEqual(summary(run()), [0, true, false, true, 'not-due', 0, 0]);
+
+  brief.updateConfig(env.file, { enabled: false, selectedAdvisors: ['pm'] });
+  assert.deepEqual(summary(run('--force', '--lang', 'ko')), [0, true, true, false, '', 0, 0]);
+  assert.match(after(env.calls().at(-1).args, '--append-system-prompt'), /Korean/);
+
+  writeScript(env.bin, 'claude', 'process.exit(2)');
+  assert.deepEqual(summary(run('--force')), [1, false, true, false, 'error', 0, 1]);
+  const configFile = join(dir, 'briefs.json');
+  writeFileSync(configFile, 'broken JSON');
+  const bad = run();
+  assert.deepEqual(summary(bad), [1, false, false, false, 'error', 0, 0]);
+  assert.equal(bad.out.error.code, 'invalid');
+  assert.equal(readFileSync(configFile, 'utf8'), 'broken JSON');
 });
 
 function req(url, { method = 'GET', headers = {}, body } = {}) {

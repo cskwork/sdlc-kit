@@ -17,6 +17,7 @@ pub mod json;
 mod prototype;
 mod run;
 mod sync;
+mod wiki;
 mod workspace;
 
 use self::core::{Fail, Item, Model, Status};
@@ -183,6 +184,8 @@ struct Server {
     workspace_updated: AtomicU64,
     /// Bumped when todo-advisors/briefs.json changes, so open pages fetch advisor briefs again.
     advisor_briefs_updated: AtomicU64,
+    /// Bumped when the project wiki changes (a write here or todo-wiki/state.json on disk), so open pages fetch it again.
+    wiki_updated: AtomicU64,
     syncing: Mutex<Option<Sync>>,
     search_path: OnceLock<String>,
     /// This server's nonce: it knows its own runs, whatever process id they carry.
@@ -329,12 +332,12 @@ pub fn start(options: Options) -> Result<Handle, String> {
     let feed = Mutex::new(read_feed(&options.feed));
     // Where each file stands before anything can change it under the watcher.
     let watched = [options.file.clone(), core::working_path(&options.file), options.feed.clone(),
-        workspace::workspace_path(&options.file), advisor_briefs_path(&options.file)].map(|f| (stat(&f), f));
+        workspace::workspace_path(&options.file), advisor_briefs_path(&options.file), wiki::wiki_state_path(&options.file)].map(|f| (stat(&f), f));
     let run_server = js::hex(&js::random::<4>()?);
     let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let server = Arc::new(Server { options, port, token, list, publishing: Mutex::default(), clients: Mutex::default(), feed,
-        workspace_updated: AtomicU64::new(0), advisor_briefs_updated: AtomicU64::new(0), syncing: Mutex::default(), search_path: OnceLock::new(), run_server,
+        workspace_updated: AtomicU64::new(0), advisor_briefs_updated: AtomicU64::new(0), wiki_updated: AtomicU64::new(0), syncing: Mutex::default(), search_path: OnceLock::new(), run_server,
         resync: Mutex::default(), closing: AtomicBool::new(false), incomplete: AtomicBool::new(false), connections: AtomicUsize::new(0), strangers: Mutex::default() });
     server.mark_dead_runs().map_err(|e| e.message)?;
     let handle = Handle { server };
@@ -344,7 +347,7 @@ pub fn start(options: Options) -> Result<Handle, String> {
     }
 }
 /// Starts the threads and shares the session; on an error the caller closes the server, which ends those that started.
-fn begin(server: &Arc<Server>, listener: TcpListener, watched: [(Stat, String); 5]) -> Result<(), String> {
+fn begin(server: &Arc<Server>, listener: TcpListener, watched: [(Stat, String); 6]) -> Result<(), String> {
     let (accepting, watching) = (server.clone(), server.clone());
     spawn("todo-accept", move || accepting.accept(listener))?;
     spawn("todo-watch", move || watching.watch(watched))?;
@@ -404,14 +407,15 @@ fn stat(file: &str) -> Stat {
 }
 
 impl Server {
-    /// Polls the list, the working markers, the feed, the workspace and the advisor briefs four times a second.
-    fn watch(self: Arc<Server>, mut files: [(Stat, String); 5]) {
+    /// Polls the list, the working markers, the feed, the workspace, the advisor briefs and the wiki state four times a second.
+    fn watch(self: Arc<Server>, mut files: [(Stat, String); 6]) {
         // The first look works the expiry out, and repeats it until it can.
         let mut view = View { expiry: None, retry: Some((Instant::now(), RETRY_FIRST)), flush_at: Instant::now() + KEEPALIVE };
         let mut advisor = AdvisorTick { next: Instant::now() + ADVISOR_EVERY, child: None };
+        let mut wiki_tick = wiki::WikiTick::new();
         while !self.closing.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(250));
-            let round = std::panic::AssertUnwindSafe(|| { self.look(&mut files, &mut view); self.sync_again(); self.advisor_tick(&mut advisor); });
+            let round = std::panic::AssertUnwindSafe(|| { self.look(&mut files, &mut view); self.sync_again(); self.advisor_tick(&mut advisor); self.wiki_tick(&mut wiki_tick); });
             // The next round goes on from the state this one left.
             if std::panic::catch_unwind(round).is_err() { eprintln!("to-do watcher: a round failed"); }
         }
@@ -448,8 +452,8 @@ impl Server {
         });
         if started.is_err() && due.left > 1 { locked(&self.resync).get_or_insert(again); }
     }
-    fn look(&self, files: &mut [(Stat, String); 5], view: &mut View) {
-        let mut changed = [false; 5];
+    fn look(&self, files: &mut [(Stat, String); 6], view: &mut View) {
+        let mut changed = [false; 6];
         for (i, (known, file)) in files.iter_mut().enumerate() {
             let now = stat(file);
             changed[i] = now != *known;
@@ -458,6 +462,7 @@ impl Server {
         if changed[2] { *locked(&self.feed) = read_feed(&files[2].1); }
         if changed[3] { self.workspace_updated.fetch_add(1, Ordering::SeqCst); }
         if changed[4] { self.advisor_briefs_updated.fetch_add(1, Ordering::SeqCst); }
+        if changed[5] { self.wiki_updated.fetch_add(1, Ordering::SeqCst); }
         let news = changed.contains(&true) || view.expiry.is_some_and(|at| js::now_ms() >= at);
         // A frame or answer that had to leave something out asks for the whole list later.
         if self.incomplete.swap(false, Ordering::SeqCst) && view.retry.is_none() { view.retry = Some((Instant::now() + RETRY_FIRST, RETRY_FIRST)); }
@@ -555,6 +560,8 @@ impl Server {
         out.push_str(&self.workspace_updated.load(Ordering::SeqCst).to_string());
         out.push_str(",\"advisorBriefsUpdatedAt\":");
         out.push_str(&self.advisor_briefs_updated.load(Ordering::SeqCst).to_string());
+        out.push_str(",\"wikiUpdatedAt\":");
+        out.push_str(&self.wiki_updated.load(Ordering::SeqCst).to_string());
         extra(&mut out);
         out.push('}');
         Ok(out)
@@ -646,6 +653,7 @@ impl Server {
             Ok(Reply::Json(text)) => answer(&mut stream, 200, JSON, text.as_bytes()),
             Ok(Reply::File(kind, bytes)) => answer(&mut stream, 200, kind, &bytes),
             Ok(Reply::Error(status, text)) => answer(&mut stream, status, JSON, error_json(&text).as_bytes()),
+            Ok(Reply::Status(status, text)) => answer(&mut stream, status, JSON, text.as_bytes()),
             Ok(Reply::Done) => {}
             Err(error) if error.status == 403 => answer(&mut stream, 403, "text/plain; charset=utf-8", b"Forbidden\n"),
             Err(error) => answer(&mut stream, if error.status == 0 { 400 } else { error.status }, JSON, error_json(&error.message).as_bytes()),
@@ -672,7 +680,7 @@ impl Server {
             let origin = request.only("origin").and_then(|o| o.strip_prefix("http://"));
             let json = request.all("content-type").first().is_some_and(|kind| js::trim(kind.split(';').next().unwrap_or("")).eq_ignore_ascii_case("application/json"));
             if !origin.is_some_and(|o| hosts.iter().any(|h| h == o)) || !json { return forbidden(); }
-            if matches!(path.as_str(), "/api/workspace" | "/api/prototypes" | "/api/advisor-briefs") && origin != host { return forbidden(); }
+            if matches!(path.as_str(), "/api/workspace" | "/api/prototypes" | "/api/advisor-briefs" | "/api/wiki") && origin != host { return forbidden(); }
             return self.change(request, stream, &path);
         }
         if let Some((name, kind)) = asset(&path) {
@@ -686,7 +694,9 @@ impl Server {
                 None => Ok(Reply::Error(400, "invalid nonce".into())),
             },
             "/api/feed" => {
-                let feed = locked(&self.feed).clone();
+                // Refresh rereads the sidecar now, so a new, missing or broken file shows at once (not the watcher's cache).
+                // The cache stays watcher-owned: a slow GET must never write an older snapshot over a newer one.
+                let feed = read_feed(&self.options.feed);
                 let mut out = format!("{{\"feed\":{},\"error\":", feed.json);
                 json::quote(feed.error, &mut out);
                 out.push('}');
@@ -698,6 +708,7 @@ impl Server {
             "/api/ask" => self.ask_once("show", request.param("id").as_deref()),
             "/api/advisor-chat" => self.advisor_chat_once("show", request.param("thread").as_deref()),
             "/api/advisor-briefs" => self.advisor_brief_once("show", None),
+            "/api/wiki" => self.wiki_once("show", None, request.param("project").as_deref()).map(|(reply, _)| reply),
             "/api/evidence" => self.evidence(request.param("id"), request.param("src")),
             "/events" => self.events(request, stream),
             _ => Ok(Reply::Error(404, "not found".into())),
@@ -748,7 +759,8 @@ impl Drop for Guest {
 }
 
 const JSON: &str = "application/json; charset=utf-8";
-enum Reply { Json(String), File(&'static str, Vec<u8>), Error(u16, String), Done }
+/// `Status`: a JSON object answered with that status as it is (a wiki 409 keeps its currentSha).
+enum Reply { Json(String), File(&'static str, Vec<u8>), Error(u16, String), Status(u16, String), Done }
 fn error_json(message: &str) -> String { object(vec![("error", Json::str(message))]).stringify() }
 
 /// The files the page may load; nothing else is served.
@@ -768,6 +780,8 @@ fn asset(path: &str) -> Option<(&'static str, &'static str)> {
         "/workspace/prototypes.js" => ("workspace/prototypes.js", JS),
         "/workspace/prototypes.css" => ("workspace/prototypes.css", "text/css; charset=utf-8"),
         "/workspace/prototype-preview.html" => ("workspace/prototype-preview.html", "text/html; charset=utf-8"),
+        "/workspace/wiki.js" => ("workspace/wiki.js", JS),
+        "/workspace/wiki.css" => ("workspace/wiki.css", "text/css; charset=utf-8"),
         "/workspace/markdown.js" => ("page/markdown.js", JS),
         "/app.js" => ("page/app.js", JS),
         "/app.css" => ("page/app.css", "text/css; charset=utf-8"),
@@ -840,6 +854,7 @@ impl Server {
             "/api/advisor-chat" => return self.advisor_chat(&body, request, stream),
             "/api/advisor-briefs" => return self.advisor_brief(&body, request, stream),
             "/api/prototypes" => return self.prototype_request(&body).map(Reply::Json),
+            "/api/wiki" => return self.wiki(&body, request, stream),
             "/api/exec" => {
                 let result = self.run_item(id, version, body.get("path").and_then(Json::text).as_deref())?;
                 return Ok(self.stored(|out| { out.push_str(",\"exec\":"); result.write(out); }));
@@ -1099,6 +1114,23 @@ mod tests {
         handle.close();
         std::fs::remove_dir_all(dir).unwrap();
     }
+    #[test]
+    fn a_feed_refresh_reads_the_file_without_rolling_back_the_watcher_cache() {
+        let (dir, handle) = served("feed-refresh");
+        std::fs::write(dir.join("feed.json"), "{\"generatedAt\":\"old\"}").unwrap();
+        let settled = Instant::now();
+        while !locked(&handle.server.feed).json.contains("old") && settled.elapsed() < Duration::from_secs(5) { std::thread::sleep(Duration::from_millis(50)); }
+        // The watcher already holds a newer snapshot than the file a slow GET reads.
+        *locked(&handle.server.feed) = Feed { json: "{\"generatedAt\":\"new\"}".into(), error: "" };
+        let mut stream = ask(&handle, "GET", "/api/feed", "\r\n");
+        let mut text = String::new();
+        let _ = stream.read_to_string(&mut text);
+        assert!(text.contains("\"generatedAt\":\"old\""), "{text}");
+        assert_eq!(locked(&handle.server.feed).json, "{\"generatedAt\":\"new\"}");
+        handle.close();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// A program that took the port of a server that is gone answers 200 to anything: it is not that server, and it
     /// never sees the token.
     #[test]

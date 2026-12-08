@@ -92,7 +92,22 @@ test('rust: the same requests give the same answers and leave the same files as 
   const dir = scratch(t);
   const start = { node: options => startWeb(options), rust: options => startRustWeb(options) }, sides = {};
   // One stub kit for both: no real project, no git; its path is part of error words and so of versions.
-  writeFileSync(join(dir, 'sdlc.sh'), `case "$2" in gone) printf '{"features":[]}\\n';; bad) echo nope;; fail) printf 'one\\ntwo\\n' >&2; exit 3;; quiet) exit 4;; empty) echo '{}';; *) printf '{"store":"/none","features":[{"slug":"%s","phase":"plan","state":"NEEDS-HUMAN","action":"approve plan --human"}]}\\n' "$2";; esac\n`);
+  const prototype = 'prototype-12345678-1234-4123-8123-123456789abc';
+  const calls = join(dir, 'sdlc.sh.calls');
+  const ready = slug => ({ slug, phase: 'plan', state: 'NEEDS-HUMAN', action: 'approve plan --human' });
+  writeFileSync(join(dir, 'sdlc.sh'), `printf '%s\\n' "$2" >> "$0.calls"
+case "$2" in
+  --json) printf '%s\\n' '${JSON.stringify({ features: [ready('ok'), ready('constructor')] })}' ;;
+  archived) printf '%s\\n' '{"features":[{"slug":"archived","phase":"done","state":"DONE","action":"shipped earlier"}]}' ;;
+  prototype-*) printf 'sdlc: feature not found: %s\\n' "$2" >&2; exit 2 ;;
+  gone) printf '{"features":[]}\\n' ;;
+  bad) echo nope ;;
+  fail) printf 'one\\ntwo\\n' >&2; exit 3 ;;
+  quiet) exit 4 ;;
+  empty) echo '{}' ;;
+  *) printf '{"features":[{"slug":"%s","phase":"plan","state":"NEEDS-HUMAN","action":"approve plan --human"}]}\\n' "$2" ;;
+esac
+`);
   writeFileSync(join(dir, 'plain'), 'echo no interpreter line', { mode: 0o755 });
   for (const name of ['node', 'rust']) {
     const root = join(dir, name);
@@ -108,7 +123,8 @@ test('rust: the same requests give the same answers and leave the same files as 
     for (const side of Object.values(sides)) assert.deepEqual(readdirSync(side.root).filter(name => /\.lock|\.tmp$/.test(name)), [], `${label}: nothing left behind`);
   };
   const seed = list(random(77));
-  const source = `# To-do\n\n## Open\n\n${['gone', 'bad', 'fail', 'quiet', 'empty', 'ok'].map(slug => `- [ ] Item ${slug}\n  - project: /tmp\n  - sdlc: ${slug} · build\n`).join('\n')}\n` +
+  const source = `# To-do\n\n## Open\n\n${['gone', 'bad', 'fail', 'quiet', 'empty', 'ok', 'constructor', 'archived', prototype]
+    .map(slug => `- [ ] Item ${slug}\n  - project: ${slug === 'constructor' ? `${dir}/.` : dir}\n  - sdlc: ${slug} · ${slug === prototype ? 'intent' : 'build'}\n`).join('\n')}\n` +
     `- [ ] No folder\n  - project: /no/such/folder\n  - sdlc: nofolder · build\n\n- [ ] A file\n  - project: ${join(dir, 'sdlc.sh')}\n  - sdlc: afile · build\n\n- [ ] Relative\n  - project: ./x\n  - sdlc: rel · build\n\n` +
     Array.from({ length: 33 }, (_, i) => `- [x] ~~Old ${i}~~\n  - 2026-01-01 00:00 agent: suggest — a\n  - 2026-01-01 00:01 agent: suggest — b\n`).join('\n') + seed.replace(/## (Open|Done)/g, '');
   const now = new Date().toISOString();
@@ -123,8 +139,15 @@ test('rust: the same requests give the same answers and leave the same files as 
   if (left < 45) await new Promise(done => setTimeout(done, left * 1000 + 200));
   for (const name of Object.keys(sides)) {
     const side = sides[name];
+    writeFileSync(calls, '');
     side.server = await start[name]({ file: side.file, kit: dir, feed: join(side.root, 'feed.json'), searchPath: '/usr/bin:/bin', onUrl() {} });
     t.after(() => side.server.close());
+    const invoked = readFileSync(calls, 'utf8').trim().split('\n');
+    assert.equal(invoked.filter(arg => arg === '--json').length, 1, `${name} batches the shared project`);
+    for (const slug of ['ok', 'constructor']) assert.ok(!invoked.includes(slug), `${name} gets ${slug} from the batch`);
+    const items = core.load(side.file).items;
+    assert.ok(items.find(item => item.sdlc?.slug === 'archived').done);
+    assert.equal(items.find(item => item.sdlc?.slug === prototype).sdlc.state, '');
   }
   compare('first sync');
   const both = async (pathname, make) => {

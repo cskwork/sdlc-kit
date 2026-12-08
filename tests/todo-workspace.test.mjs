@@ -15,10 +15,12 @@ import {
   humanizeFactoryFixText, cleanDecisionTitle,
   normalizeHostTelemetry, normalizeParallelLanes, formatLanesCommand, evaluateLanesLoad,
   classifyEvidenceImage, collectEvidenceItems, stripAtAGlanceEvidenceLine, EVIDENCE_MAX,
+  assessFeedFreshness, humanizeJobSummary, buildJobObservability, jobMatchesFilter, JOB_FILTERS,
+  jobScheduleSpec, slotsForDate, computeNextRun,
 } from '../todo/workspace/decision-view.mjs';
 import {
   LANES_RANGE, DEFAULT_JUDGE_POLICY, JUDGE_CONFIDENCE_RANGE, defaultState, DEFAULT_PREFS, PREF_CHOICES, SCHEDULES, MANUAL_RUNNABLE_JOBS,
-  ADVISORS, COMMON_SKILLS,
+  ADVISORS, COMMON_SKILLS, createAutoGoalRecord, advanceGoalStep,
 } from '../todo/workspace/defaults.js';
 import { DICT_KEYS, EN_SCHEDULES, t as wsT } from '../todo/workspace/i18n.js';
 import { discoverQuotas, readWorkspaceState, writeWorkspaceState } from '../todo/workspace-store.mjs';
@@ -153,7 +155,13 @@ test('workspace rejects invalid writes and broadcasts the saved state version ov
     assert.deepEqual((await (await ctx.request('/api/workspace')).json()).state, state);
     assert.deepEqual(JSON.parse(readFileSync(ctx.workspace, 'utf8')), state);
     if (process.platform !== 'win32') assert.equal(statSync(ctx.workspace).mode & 0o777, 0o600);
-    const { value: updated } = await stream.next();
+    // The stream also broadcasts item refreshes with the same workspace version.
+    let updated;
+    do {
+      const frame = await stream.next();
+      assert.equal(frame.done, false, 'the workspace update must arrive before the stream closes');
+      updated = frame.value;
+    } while (updated.workspaceUpdatedAt === initial.workspaceUpdatedAt);
     assert.ok(updated.workspaceUpdatedAt > initial.workspaceUpdatedAt);
     assert.ok((await (await ctx.request('/api/items')).json()).workspaceUpdatedAt >= updated.workspaceUpdatedAt);
   } finally { await stream.return(); }
@@ -788,23 +796,39 @@ test('feed jobs normalize defensively and the manual run command is one safe lin
   assert.equal(isJobRunnable('retro', { runnable: true }), true);
 });
 
-test('schedules ship prod-scout, manual-first, with a tooltip description in both languages', () => {
+test('factory schedule defaults use a feed placeholder and preserve job metadata', () => {
   const ids = SCHEDULES.map(j => j.id);
   assert.ok(ids.indexOf('prod-scout') >= 0 && ids.indexOf('prod-scout') <= 1, 'prod-scout is first or right after worker-tick');
   const scout = SCHEDULES.find(j => j.id === 'prod-scout');
   assert.equal(scout.name, '운영 자가 버그 탐지');
-  assert.equal(scout.cadence, '매일 10:00 · 15:00 (또는 수동)');
   assert.equal(scout.ownerAdvisorId, 'qa');
   assert.equal(scout.enabled, false);
   assert.equal(EN_SCHEDULES['prod-scout'].name, 'Production self-bug scout');
-  assert.equal(EN_SCHEDULES['prod-scout'].cadence, 'Daily 10:00 · 15:00 (or manual)');
   for (const j of SCHEDULES) {
+    assert.equal(j.cadenceSource, 'feed');
+    assert.equal(j.cadence, '피드 연동 대기');
     assert.ok(typeof j.desc === 'string' && j.desc.trim().length >= 20, `${j.id} ko desc`);
-    assert.ok(EN_SCHEDULES[j.id] && EN_SCHEDULES[j.id].desc.trim().length >= 20, `${j.id} en desc`);
   }
-  assert.deepEqual(Object.keys(EN_SCHEDULES).sort(), [...ids].sort());
+  for (const [id, translated] of Object.entries(EN_SCHEDULES)) {
+    assert.ok(ids.includes(id));
+    assert.ok(translated.desc.trim().length >= 20, `${id} en desc`);
+  }
+  for (const id of ['advisor-brief', 'todo-worker']) assert.ok(ids.includes(id), id);
   for (const id of MANUAL_RUNNABLE_JOBS) assert.ok(ids.includes(id), id);
   assert.ok(defaultState().schedules.some(j => j.id === 'prod-scout'));
+});
+
+test('new workspace goals advance in preview mode while real and legacy goals wait for the CLI', () => {
+  const goal = createAutoGoalRecord({ title: 'Goal' });
+  assert.equal(goal.executionMode, 'simulate');
+  assert.equal(advanceGoalStep(goal).changed, true);
+  assert.equal(goal.subtasks[0].status, 'done');
+  assert.equal(goal.subtasks[0].simulated, true);
+  const real = createAutoGoalRecord({ title: 'Real goal', executionMode: 'real' });
+  assert.equal(advanceGoalStep(real).changed, false);
+  assert.equal(real.subtasks[0].status, 'working');
+  delete real.executionMode;
+  assert.equal(advanceGoalStep(real).changed, false);
 });
 
 test('kanban groups by status by default, the switch leads the bar, and the new copy is translated', () => {
@@ -1394,4 +1418,724 @@ test('advisor-brief keeps the page default roster and common skills 1:1 and load
   assert.doesNotMatch(run.stderr, /MODULE_TYPELESS_PACKAGE_JSON/);
   assert.equal(run.stderr, '', 'no warnings at all');
   assert.equal(JSON.parse(run.stdout).config.schedule, 'weekday');
+});
+
+/* ───────────── Scheduled jobs observability (Automation → Scheduled jobs) ───────────── */
+const p2 = n => String(n).padStart(2, '0');
+/** Local wall-clock stamp in December 2026 (no zone, so Date.parse reads it as local time). */
+const decAt = (day, h, m = 0) => `2026-12-${p2(day)}T${p2(h)}:${p2(m)}:00`;
+const decDate = (day, h, m = 0) => new Date(2026, 11, day, h, m);
+
+test('feed freshness: missing, fresh up to 15 minutes, stale after, stale without a usable stamp', () => {
+  const now = Date.parse(decAt(8, 11));
+  assert.deepEqual(assessFeedFreshness(null, now), { state: 'missing', generatedAt: '', ageSec: null });
+  assert.deepEqual(assessFeedFreshness({ generatedAt: decAt(8, 10, 55) }, now), { state: 'fresh', generatedAt: decAt(8, 10, 55), ageSec: 300 });
+  assert.equal(assessFeedFreshness({ generatedAt: decAt(8, 10, 45) }, now).state, 'fresh', 'exactly 15 minutes is still fresh');
+  assert.equal(assessFeedFreshness({ generatedAt: decAt(8, 10, 40) }, now).state, 'stale');
+  assert.equal(assessFeedFreshness({ updatedAt: decAt(8, 10, 59) }, now).ageSec, 60, 'updatedAt is the fallback stamp');
+  assert.deepEqual(assessFeedFreshness({}, now), { state: 'stale', generatedAt: '', ageSec: null });
+  assert.equal(assessFeedFreshness({ generatedAt: decAt(8, 11, 5) }, now).ageSec, 0, 'a clock skew never gives a negative age');
+});
+
+test('job summaries read as plain language in Korean and English and keep every fact', () => {
+  const raw = 'result=judge-rejected mode=shadow cap={"daily": 1, "dailyUsed": 0, "weekly": 3, "weeklyUsed": 0}';
+  assert.equal(humanizeJobSummary(raw, 'prod-scout', 'ko'), '판정 반려 · 기록만 모드 · 일일 0/1 · 주간 0/3');
+  assert.equal(humanizeJobSummary(raw, 'prod-scout', 'en'), 'Judge rejected · shadow mode · daily 0/1 · weekly 0/3');
+  assert.equal(humanizeJobSummary("result=filed mode=live cap={'daily': 2, 'dailyUsed': 1}", 'prod-scout', 'ko'), '티켓 등록 · 실제 등록 모드 · 일일 1/2', 'Python dict caps too');
+  assert.equal(humanizeJobSummary('foo=bar result=none', 'x', 'en'), 'foo bar · No findings', 'unknown keys pass through');
+  assert.equal(humanizeJobSummary('result=brand-new', 'x', 'ko'), 'brand-new', 'unknown values pass through');
+  assert.equal(humanizeJobSummary('Job completed.', 'memory', 'ko'), '작업 완료');
+  assert.equal(humanizeJobSummary('Job completed', 'memory', 'en'), 'Job completed');
+  assert.equal(humanizeJobSummary('Job was interrupted.', 'memory', 'ko'), '실행 중 중단됨');
+  assert.equal(humanizeJobSummary('Job was interrupted.', 'memory', 'en'), 'Job was interrupted');
+  assert.equal(humanizeJobSummary('  scanning   logs\nsecond line', 'x', 'ko'), 'scanning logs', 'plain text: first line, spaces collapsed');
+  assert.equal(humanizeJobSummary('', 'x'), '');
+  assert.equal(humanizeJobSummary(null, 'x'), '');
+  assert.equal(humanizeJobSummary('result=ok', 'x', 'fr'), '정상', 'unknown language falls back to Korean');
+});
+
+test('job schedules: weekday, weekend and Friday rollovers find the next real slot', () => {
+  const tue = decDate(8, 11);
+  assert.equal(tue.getDay(), 2, '2026-12-08 is a Tuesday');
+  const scan = jobScheduleSpec('morning-scan');
+  assert.deepEqual(slotsForDate(scan, decDate(12, 0)), [], 'no weekday job on Saturday');
+  assert.deepEqual(slotsForDate(jobScheduleSpec('worker-tick'), decDate(13, 0)), [], 'no worker tick on Sunday');
+  assert.equal(slotsForDate(jobScheduleSpec('worker-tick'), tue).length, 22, 'worker tick every 30 minutes 08:00–18:30');
+  assert.deepEqual(slotsForDate(jobScheduleSpec('retro'), tue), [], 'retro only on Friday');
+  assert.equal(jobScheduleSpec('unknown-job'), null);
+  assert.deepEqual(jobScheduleSpec('advisor-brief', 'every4h'), { days: [0, 1, 2, 3, 4, 5, 6], times: [], everyMin: 240 }, 'every4h is anchored to the last scan, never fixed clock slots');
+  assert.deepEqual(jobScheduleSpec('advisor-brief', 'bogus').times, [540, 840], 'unknown brief schedule means weekday');
+
+  const at = (spec, now, enabled = true) => {
+    const n = computeNextRun(spec, now, enabled);
+    return n.at ? [n.at.getDate(), n.labelHHMM, n.isToday, n.inMin] : null;
+  };
+  assert.deepEqual(at(scan, decDate(11, 9)), [14, '08:00', false, 2 * 24 * 60 + 23 * 60], 'Friday after the scan → Monday 08:00');
+  assert.deepEqual(at(jobScheduleSpec('worker-tick'), decDate(11, 19))?.slice(0, 3), [14, '08:00', false], 'Friday evening tick → Monday');
+  assert.deepEqual(at(scan, decDate(12, 10))?.slice(0, 3), [14, '08:00', false], 'Saturday → Monday');
+  assert.deepEqual(at(jobScheduleSpec('prod-scout'), decDate(12, 16))?.slice(0, 3), [13, '10:00', false], 'every-day job runs on Sunday');
+  assert.deepEqual(at(jobScheduleSpec('retro'), decDate(11, 16, 59)), [11, '17:00', true, 1], 'Friday retro later today');
+  assert.deepEqual(at(jobScheduleSpec('retro'), decDate(11, 17))?.slice(0, 3), [18, '17:00', false], 'a slot at now is not next; next Friday');
+  assert.deepEqual(at(jobScheduleSpec('worker-tick'), decDate(8, 11, 10))?.slice(1), ['11:30', true, 20]);
+  assert.equal(at(scan, tue, false), null, 'disabled jobs have no next run');
+  assert.equal(at(jobScheduleSpec('advisor-brief', 'manual'), tue), null, 'manual briefings never run on a timer');
+  assert.equal(at(null, tue), null);
+});
+
+function observabilityFixture(overrides = {}) {
+  return {
+    schedules: [
+      { id: 'worker-tick', ownerAdvisorId: 'cto', enabled: true },
+      { id: 'prod-scout', ownerAdvisorId: 'qa', enabled: false },
+      { id: 'morning-scan', ownerAdvisorId: 'pm', enabled: true },
+      { id: 'ratchet', ownerAdvisorId: 'cto', enabled: true },
+      { id: 'quota', ownerAdvisorId: 'cfo', enabled: true },
+      { id: 'retro', ownerAdvisorId: 'ceo', enabled: true },
+      { id: 'Bad Id', enabled: true },
+    ],
+    feed: {
+      generatedAt: decAt(8, 10, 55),
+      status: { state: 'running', lanes: { activeKeys: ['PROJ-1', 'PROJ-2', 'PROJ-1'] }, nextRunAt: decAt(8, 11, 30) },
+      jobs: {
+        'prod-scout': {
+          status: 'ok', startedAt: decAt(8, 10), finishedAt: decAt(8, 10, 2),
+          summary: 'result=judge-rejected mode=shadow cap={"daily": 1, "dailyUsed": 0, "weekly": 3, "weeklyUsed": 0}',
+        },
+      },
+      runs: [{ label: 'worker PROJ-1', key: 'PROJ-1', startedAt: decAt(8, 10, 30), endedAt: decAt(8, 10, 34), outcome: 'ok' }],
+      health: [{ title: '래칫', rows: [{ label: 'lint warnings', value: '12 > 10', level: 'bad' }, { label: 'tsc errors', value: '0', level: 'ok' }] }],
+    },
+    quotas: [{ provider: 'claude', status: 'ok', windowWeeklyPct: 41.6, window5hPct: 12 }],
+    briefs: {
+      enabled: true, schedule: 'weekday', scanning: false, lastScanAt: decAt(8, 9, 1), lastError: '',
+      advised: 2, silent: 3, failed: 0, activeAdvice: 1, nextRunAt: decAt(8, 14),
+    },
+    now: decDate(8, 11),
+    lang: 'ko',
+    ...overrides,
+  };
+}
+
+test('job observability: real states, honest marks and counts from live inputs only', () => {
+  const { jobs, counts } = buildJobObservability(observabilityFixture());
+  const by = Object.fromEntries(jobs.map(j => [j.id, j]));
+  assert.deepEqual(jobs.map(j => j.id), ['worker-tick', 'prod-scout', 'morning-scan', 'ratchet', 'quota', 'retro', 'advisor-brief'], 'invalid ids dropped, board timer appended');
+
+  const w = by['worker-tick'];
+  assert.equal(w.status, 'idle', 'feed.status.state running is active factory work, not the tick itself');
+  assert.equal(w.factoryActive, true);
+  assert.equal(w.runner, 'factory');
+  assert.deepEqual(w.activeKeys, ['PROJ-1', 'PROJ-2'], 'active keys are de-duplicated');
+  assert.equal(w.liveStep, 'PROJ-1 외 1건 실행 중');
+  assert.equal(w.summary, 'PROJ-1 외 1건 실행 중', 'active factory work is shown as context');
+  assert.equal(w.next.labelHHMM, '11:30');
+  assert.equal(w.next.inMin, 30);
+  assert.equal(w.scheduleSource, 'status', 'the factory status reports the next tick');
+  assert.equal(w.scheduleConfirmed, false, 'an external cron schedule is not known slot by slot');
+  assert.deepEqual(w.missedSlots, [], 'no missed verdict without a confirmed schedule');
+  assert.equal(w.runCount, 0, 'feed.runs work units are not tick runs');
+  assert.equal(w.activityCount, 1);
+  assert.equal(w.activityRuns[0].source, 'feed.runs');
+  assert.deepEqual(w.todayMarks.map(m => [m.min, m.kind]), [[630, 'act'], [690, 'next']], 'one reported next tick, no invented recurring slots, no fake running tick');
+
+  const s = by['prod-scout'];
+  assert.equal(s.status, 'ok', 'the workspace switch is a preference: the factory job verdict decides');
+  assert.equal(s.scheduleSource, 'preference');
+  assert.equal(s.nextKnown, false, 'the real next run is not reported');
+  assert.equal(s.summary, '판정 반려 · 기록만 모드 · 일일 0/1 · 주간 0/3');
+  assert.match(s.rawSummary, /^result=judge-rejected/, 'the raw text is kept for the drawer');
+  assert.equal(s.durationSec, 120);
+  assert.equal(s.next.at, null, 'no invented next run from the reference cadence');
+  assert.deepEqual(s.todayMarks.map(m => [m.min, m.kind]), [[600, 'ok']]);
+  assert.equal(s.recentRuns[0].source, 'feed.jobs.prod-scout');
+
+  const m = by['morning-scan'];
+  assert.equal(m.status, 'idle', 'an external cron job with no records is idle, never "missed" from a hardcoded cadence');
+  assert.deepEqual(m.missedSlots, []);
+  assert.equal(m.cause, '');
+  assert.equal(m.runCount, 0);
+  assert.deepEqual(m.todayMarks, [], 'no fake 08:00 slot');
+
+  const r = by.ratchet;
+  assert.equal(r.status, 'fail');
+  assert.equal(r.failReason, '래칫 지표 1/2개 기준선 초과');
+  assert.equal(r.summary, r.failReason);
+  assert.equal(r.cause, 'lint warnings 12 > 10');
+  assert.ok(r.rawSources.some(x => x.label === 'feed.health · 래칫'));
+
+  const q = by.quota;
+  assert.equal(q.status, 'ok');
+  assert.equal(q.runner, 'board');
+  assert.equal(q.summary, 'claude · 주간 42% · 5시간 12%');
+  assert.deepEqual(q.missedSlots, [], 'the quota cache has no read times, so its slots are never judged missed');
+  assert.equal(q.runCount, 0);
+
+  const retro = by.retro;
+  assert.equal(retro.status, 'unwired');
+  assert.equal(retro.wired, false);
+  assert.equal(retro.next.at, null);
+  assert.deepEqual(retro.todayMarks, [], 'Tuesday: no retro slot and no invented runs');
+
+  const b = by['advisor-brief'];
+  assert.equal(b.status, 'ok');
+  assert.equal(b.boardTimer, true);
+  assert.equal(b.runner, 'board');
+  assert.equal(b.ownerAdvisorId, 'ceo');
+  assert.equal(b.summary, '조언 2건 · 이상 없음 3명 · 읽을 조언 1건');
+  assert.deepEqual(b.missedSlots, [], 'the 09:01 scan covers the 09:00 slot');
+  assert.equal(b.next.labelHHMM, '14:00');
+  assert.equal(b.scheduleSource, 'board');
+  assert.equal(b.scheduleConfirmed, true);
+  assert.deepEqual(b.todayMarks.map(x => [x.min, x.kind]), [[541, 'ok'], [840, 'next']]);
+
+  for (const j of jobs) {
+    assert.ok(j.todayMarks.every(x => x.min >= 0 && x.min < 1440), `${j.id} marks stay inside the day`);
+    assert.ok(j.recentRuns.every(x => Number.isFinite(x.atMs)), `${j.id} runs carry real timestamps`);
+  }
+  assert.deepEqual(counts, { all: 7, running: 0, issue: 1, ok: 3, unwired: 1, manual: 0, idle: 2 });
+});
+
+test('job observability: quota auth errors, brief states and English copy', () => {
+  const auth = buildJobObservability(observabilityFixture({
+    quotas: [{ provider: 'claude', status: 'auth_error' }, { provider: 'codex', status: 'ok', windowWeeklyPct: 10, window5hPct: null }],
+  })).jobs.find(j => j.id === 'quota');
+  assert.equal(auth.status, 'fail');
+  assert.equal(auth.failReason, 'claude 인증 오류 · 한도를 읽지 못했어요');
+  assert.match(auth.rawSources[0].label, /^quotas$/);
+
+  const noBriefs = buildJobObservability(observabilityFixture({ briefs: null })).jobs.find(j => j.id === 'advisor-brief');
+  assert.equal(noBriefs.status, 'idle', 'not loaded yet: no verdict');
+  assert.equal(noBriefs.enabled, false);
+  const manual = buildJobObservability(observabilityFixture({ briefs: { enabled: true, schedule: 'manual' } })).jobs.find(j => j.id === 'advisor-brief');
+  assert.equal(manual.status, 'manual');
+  assert.equal(manual.next.at, null);
+  assert.equal(manual.enabled, false, 'the switch shows off for a manual schedule');
+  assert.equal(manual.switchDisabled, true, 'and is disabled: it would only flip config.enabled');
+  assert.equal(buildJobObservability(observabilityFixture()).jobs.find(j => j.id === 'advisor-brief').switchDisabled, false);
+  const failed = buildJobObservability(observabilityFixture({
+    briefs: { enabled: true, schedule: 'weekday', lastScanAt: decAt(8, 9), advised: 0, silent: 0, failed: 4 },
+  })).jobs.find(j => j.id === 'advisor-brief');
+  assert.equal(failed.status, 'fail');
+  assert.equal(failed.failReason, '자문 4명 점검 실패');
+  const scanning = buildJobObservability(observabilityFixture({ briefs: { enabled: true, scanning: true } })).jobs.find(j => j.id === 'advisor-brief');
+  assert.equal(scanning.status, 'running');
+
+  const inFlight = buildJobObservability(observabilityFixture({ jobRuns: new Set(['ratchet']) })).jobs.find(j => j.id === 'ratchet');
+  assert.equal(inFlight.status, 'running', 'a manual run in flight wins over an old failure');
+
+  const ratchetOkToday = buildJobObservability(observabilityFixture({
+    feed: { ...observabilityFixture().feed, jobs: { ratchet: { status: 'ok', startedAt: decAt(8, 10), finishedAt: decAt(8, 10, 1) } } },
+  })).jobs.find(j => j.id === 'ratchet');
+  assert.equal(ratchetOkToday.status, 'fail', 'a same-day pass never hides an unstamped bad ratchet row (it may be a later regression)');
+
+  const noFeed = buildJobObservability(observabilityFixture({ feed: null }));
+  const scan = noFeed.jobs.find(j => j.id === 'morning-scan');
+  assert.equal(scan.status, 'unwired', 'without a feed nothing runs factory jobs');
+  assert.deepEqual(scan.missedSlots, [], 'and nothing is called missed');
+
+  const en = buildJobObservability(observabilityFixture({ lang: 'en' })).jobs;
+  const enBy = Object.fromEntries(en.map(j => [j.id, j]));
+  assert.equal(enBy['worker-tick'].liveStep, 'PROJ-1 and 1 more running');
+  assert.equal(enBy['prod-scout'].summary, 'Judge rejected · shadow mode · daily 0/1 · weekly 0/3');
+  assert.equal(enBy.ratchet.failReason, '1/2 ratchet metrics over baseline');
+  assert.equal(enBy.quota.summary, 'claude · weekly 42% · 5h 12%');
+  assert.equal(enBy['advisor-brief'].summary, '2 advice · 3 all clear · 1 advice to read');
+
+  assert.deepEqual(buildJobObservability(), { jobs: buildJobObservability().jobs, counts: buildJobObservability().counts });
+  assert.equal(buildJobObservability().jobs.length, 1, 'no input: only the board timer, idle');
+  assert.equal(buildJobObservability().jobs[0].status, 'idle');
+});
+
+/** One job against a bare feed at 2026-12-08 (Tuesday) `now`; schedules default to that single job. */
+const obsJob = (id, { feed = null, briefs = null, now = decDate(8, 11), enabled = true } = {}) =>
+  buildJobObservability({ schedules: [{ id, ownerAdvisorId: 'cto', enabled }], feed, briefs, now, lang: 'ko' }).jobs.find(j => j.id === id);
+
+test('job observability: only a confirmed scheduler source produces missed slots and recurring future marks', () => {
+  // External cron with no published schedule: real runs only, honest unknown next run, never "missed".
+  const idle = obsJob('morning-scan', { feed: { generatedAt: decAt(8, 10, 55), jobs: { 'morning-scan': { status: 'idle' } } } });
+  assert.equal(idle.status, 'idle');
+  assert.equal(idle.scheduleSource, 'preference');
+  assert.equal(idle.nextKnown, false);
+  assert.deepEqual(idle.todayMarks, []);
+  const off = obsJob('morning-scan', { feed: { generatedAt: decAt(8, 10, 55), jobs: { 'morning-scan': { status: 'idle' } } }, enabled: false });
+  assert.equal(off.status, 'idle', 'the workspace switch does not claim to control the system cron');
+
+  const noNext = obsJob('worker-tick', { feed: { generatedAt: decAt(8, 10, 55), status: { state: 'idle', nextRunAt: null } } });
+  assert.equal(noNext.nextKnown, false, 'a null nextRunAt is reported as unknown');
+  assert.equal(noNext.next.at, null);
+  assert.deepEqual(noNext.todayMarks, [], 'no ticks invented from the 30-minute reference cadence');
+
+  const feedNext = obsJob('memory', { feed: { generatedAt: decAt(8, 10, 55), jobs: { memory: { status: 'ok', finishedAt: decAt(8, 2, 10), nextRunAt: decAt(8, 14) } } } });
+  assert.equal(feedNext.scheduleSource, 'feed');
+  assert.equal(feedNext.scheduleConfirmed, false, 'nextRunAt alone confirms the next run, not past slots');
+  assert.deepEqual(feedNext.todayMarks.map(m => [m.min, m.kind]), [[130, 'ok'], [840, 'next']]);
+
+  // A schedule the factory publishes is authoritative.
+  const published = obsJob('morning-scan', { feed: { generatedAt: decAt(8, 10, 55), jobs: { 'morning-scan': { status: 'idle', slots: ['08:00', '12:00'], history: [] } } } });
+  assert.equal(published.scheduleSource, 'feed');
+  assert.equal(published.scheduleConfirmed, true);
+  assert.equal(published.status, 'missed');
+  assert.deepEqual(published.missedSlots, [480]);
+  assert.equal(published.cause, '08:00 예약 뒤 15분이 지났는데 실행 기록이 없어요.');
+  assert.deepEqual(published.todayMarks.map(m => [m.min, m.kind]), [[480, 'missed'], [720, 'next']]);
+  assert.equal(published.next.labelHHMM, '12:00');
+  const weekly = obsJob('retro', { feed: { generatedAt: decAt(8, 10, 55), jobs: { retro: { status: 'idle', schedule: { days: [2], times: ['09:00'] }, history: [] } } } });
+  assert.deepEqual(weekly.missedSlots, [540], 'schedule { days, times } works too');
+  const paused = obsJob('retro', { feed: { generatedAt: decAt(8, 10, 55), jobs: { retro: { status: 'idle', schedule: { enabled: false, times: ['09:00'] } } } } });
+  assert.equal(paused.status, 'manual', 'only a scheduler-reported pause is "manual only"');
+  assert.deepEqual(paused.missedSlots, []);
+});
+
+test('job observability: each run satisfies at most one slot inside a bounded window', () => {
+  const feed = (slots, startedAt) => ({ generatedAt: decAt(8, 10, 55), jobs: { 'morning-scan': { status: 'ok', slots, startedAt, finishedAt: startedAt, history: [] } } });
+  const late = obsJob('morning-scan', { feed: feed(['08:00', '10:30'], decAt(8, 10, 30)) });
+  assert.deepEqual(late.missedSlots, [480], 'a 10:30 run does not clear the 08:00 miss');
+  const lateOnly = obsJob('morning-scan', { feed: feed(['08:00'], decAt(8, 10, 30)) });
+  assert.deepEqual(lateOnly.missedSlots, [480], 'a run long after the grace window is not that slot');
+  const shared = obsJob('morning-scan', { feed: feed(['08:00', '08:05'], decAt(8, 8, 2)) });
+  assert.deepEqual(shared.missedSlots, [485], 'one run is consumed by one slot');
+  const early = obsJob('morning-scan', { feed: feed(['08:00'], decAt(8, 7, 51)) });
+  assert.deepEqual(early.missedSlots, [], 'a run up to 10 minutes early counts');
+  const graceEdge = obsJob('morning-scan', { feed: feed(['08:00'], decAt(8, 8, 15)) });
+  assert.deepEqual(graceEdge.missedSlots, [], 'a run at the end of the grace window counts');
+});
+
+test('job observability: a slot is missed only when the feed covers its whole grace window', () => {
+  const at = (generatedAt, now) => obsJob('morning-scan', { now, feed: { generatedAt, jobs: { 'morning-scan': { status: 'idle', slots: ['08:00'], history: [] } } } });
+  assert.deepEqual(at(decAt(8, 7, 55), decDate(8, 8, 30)).missedSlots, [], 'feed stopped before the slot: outcome unknown');
+  assert.equal(at(decAt(8, 7, 55), decDate(8, 8, 30)).status, 'idle');
+  assert.deepEqual(at(decAt(8, 8, 10), decDate(8, 8, 30)).missedSlots, [], 'feed ends inside the grace window: still unknown');
+  assert.deepEqual(at(decAt(8, 8, 15), decDate(8, 8, 30)).missedSlots, [480], 'coverage through slot + 15 min');
+  assert.deepEqual(at(decAt(8, 8, 15), decDate(8, 8, 14)).missedSlots, [], 'never before the grace window ends');
+  assert.deepEqual(at('', decDate(8, 8, 30)).missedSlots, [], 'no usable feed stamp: no verdict');
+});
+
+test('job observability: advisor every4h anchors to the last scan, fixed schedules keep advisor-brief.mjs slots', () => {
+  const every4h = (now, extra = {}) => obsJob('advisor-brief', { now, briefs: { enabled: true, schedule: 'every4h', lastScanAt: decAt(8, 9), ...extra } });
+  const before = every4h(decDate(8, 12, 30), { nextRunAt: decAt(8, 13) });
+  assert.deepEqual(before.missedSlots, [], 'no fixed 12:00 slot after a 09:00 scan');
+  assert.equal(before.next.labelHHMM, '13:00');
+  assert.deepEqual(before.todayMarks.map(m => [m.min, m.kind]), [[540, 'ok'], [780, 'next'], [1020, 'next'], [1260, 'next']]);
+  assert.equal(every4h(decDate(8, 12, 30)).next.labelHHMM, '13:00', 'lastScanAt + 4h without a server nextRunAt');
+  const due = every4h(decDate(8, 13, 20), { nextRunAt: decAt(8, 13, 20), scheduleActiveSince: decAt(8, 0) });
+  assert.equal(due.status, 'missed', 'the anchored slot passed its grace window with no scan');
+  assert.deepEqual(due.missedSlots, [780]);
+  assert.ok(!due.todayMarks.some(m => m.kind === 'next'), 'no future marks invented after a miss');
+  assert.deepEqual(every4h(decDate(8, 13, 10)).missedSlots, [], 'inside the grace window');
+
+  const morning = obsJob('advisor-brief', { now: decDate(8, 8), briefs: { enabled: true, schedule: 'morning', lastScanAt: decAt(7, 8, 30) } });
+  assert.equal(morning.next.labelHHMM, '08:30');
+  const preferServer = obsJob('advisor-brief', { now: decDate(8, 8), briefs: { enabled: true, schedule: 'weekday', nextRunAt: decAt(8, 9, 5) } });
+  assert.equal(preferServer.next.labelHHMM, '09:05', 'the server nextRunAt wins');
+  assert.deepEqual(preferServer.todayMarks.map(m => [m.min, m.kind]), [[540, 'next'], [545, 'next'], [840, 'next']]);
+});
+
+test('job observability: work units and the guard tick stamp never become a worker-tick verdict', () => {
+  const base = {
+    generatedAt: decAt(8, 10, 55), status: { state: 'idle', nextRunAt: null },
+    runs: [{ label: 'worker PROJ-1', key: 'PROJ-1', startedAt: decAt(8, 10, 30), endedAt: decAt(8, 10, 34), outcome: 'ok' }],
+    health: [{ title: 'Last tick', rows: [{ label: 'Time', value: '12-08 10:50' }] }],
+  };
+  const quiet = obsJob('worker-tick', { feed: base });
+  assert.equal(quiet.status, 'idle', '"Last tick" alone is not an ok run');
+  assert.equal(quiet.runCount, 0);
+  assert.equal(quiet.lastTickAt, '2026-12-08T10:50:00');
+  assert.equal(quiet.summary, '마지막 점검 10:50');
+  assert.deepEqual(quiet.todayMarks.map(m => [m.min, m.kind]), [[630, 'act']], 'work units are context marks');
+  const guard = { level: 'bad', text: 'Guard check failed', since: decAt(8, 10, 50) };
+  const failed = obsJob('worker-tick', { feed: { ...base, alerts: [guard] } });
+  assert.equal(failed.status, 'fail');
+  assert.equal(failed.failReason, '가드 점검 실패: Guard check failed');
+  assert.ok(failed.rawSources.some(s => s.label === 'feed.alerts'));
+  const recovered = obsJob('worker-tick', { feed: { ...base, alerts: [guard], jobs: { 'worker-tick': { status: 'ok', startedAt: decAt(8, 10, 52), finishedAt: decAt(8, 10, 53) } } } });
+  assert.equal(recovered.status, 'ok', 'a newer ok worker-tick job proves recovery');
+  const stale = obsJob('worker-tick', { feed: { ...base, alerts: [guard], jobs: { 'worker-tick': { status: 'ok', startedAt: decAt(8, 10, 40), finishedAt: decAt(8, 10, 41) } } } });
+  assert.equal(stale.status, 'fail', 'an older ok run does not hide the guard failure');
+  assert.equal(obsJob('worker-tick', { feed: { ...base, alerts: [{ level: 'warn', text: 'Guard slow' }] } }).status, 'idle', 'only bad guard alerts fail');
+});
+
+test('job observability: discovery events never count as scout runs', () => {
+  const feed = {
+    generatedAt: decAt(8, 10, 55),
+    jobs: { 'prod-scout': { status: 'fail', startedAt: decAt(8, 10), finishedAt: decAt(8, 10, 1), summary: 'result=error' } },
+    runs: [{ label: 'prod-scout', startedAt: decAt(8, 10, 30), outcome: 'ok' }],
+    discoveries: { mode: 'shadow', lastScanAt: decAt(8, 10, 45), recent: [{ id: 'd1', at: decAt(8, 10, 40), title: 'Slow page' }] },
+  };
+  const s = obsJob('prod-scout', { feed });
+  assert.equal(s.status, 'fail', 'a later candidate event does not hide the failed scout job');
+  assert.equal(s.runCount, 1);
+  assert.deepEqual(s.recentRuns.map(r => r.source), ['feed.jobs.prod-scout']);
+  assert.ok(s.rawSources.some(x => x.label === 'feed.discoveries'), 'discoveries stay as drawer context');
+});
+
+test('job observability: a ratchet regression stays visible unless its row is provably older than the pass', () => {
+  const feed = (sectionAt, finishedAt) => ({
+    generatedAt: decAt(8, 10, 55),
+    jobs: { ratchet: { status: 'ok', startedAt: finishedAt, finishedAt } },
+    health: [{ title: 'Ratchet', ...(sectionAt ? { at: sectionAt } : {}), rows: [{ label: 'lint warnings', value: '12 > 10', level: 'bad' }] }],
+  });
+  assert.equal(obsJob('ratchet', { feed: feed('', decAt(8, 9)) }).status, 'fail', 'no stamp: the bad row wins');
+  assert.equal(obsJob('ratchet', { feed: feed(decAt(8, 10), decAt(8, 9)) }).status, 'fail', 'a later automatic check regressed');
+  assert.equal(obsJob('ratchet', { feed: feed(decAt(8, 8), decAt(8, 9)) }).status, 'ok', 'the pass is newer than the stamped bad row');
+});
+
+test('job status filter buckets match the counts', () => {
+  assert.deepEqual(JOB_FILTERS, ['all', 'running', 'issue', 'ok', 'idle', 'unwired', 'manual']);
+  assert.ok(jobMatchesFilter('fail', 'issue'));
+  assert.ok(jobMatchesFilter('missed', 'issue'));
+  assert.ok(!jobMatchesFilter('ok', 'issue'));
+  assert.ok(jobMatchesFilter('ok', 'ok'));
+  assert.ok(!jobMatchesFilter('ok', 'running'));
+  assert.ok(jobMatchesFilter('manual', 'all'));
+  assert.ok(jobMatchesFilter('manual', 'bogus'), 'an unknown filter shows everything');
+  const { jobs, counts } = buildJobObservability(observabilityFixture());
+  for (const f of JOB_FILTERS) assert.equal(jobs.filter(j => jobMatchesFilter(j.status, f)).length, counts[f], f);
+});
+
+test('scheduled jobs board: every obs.* key has English/Korean parity and the markup stays CSP-clean', () => {
+  const en = new Set(DICT_KEYS.en);
+  const ko = new Set(DICT_KEYS.ko);
+  const obsEn = [...en].filter(k => k.startsWith('obs.'));
+  assert.deepEqual(obsEn.filter(k => !ko.has(k)), []);
+  assert.deepEqual([...ko].filter(k => k.startsWith('obs.') && !en.has(k)), []);
+  const dynamic = [
+    ...['running', 'fail', 'missed', 'ok', 'idle', 'unwired', 'manual'].flatMap(s => [`obs.st.${s}`, `obs.verdict.${s}`]),
+    ...JOB_FILTERS.map(f => `obs.filter.${f}`),
+    ...['ok', 'fail', 'missed', 'running', 'next', 'off', 'unwired', 'unknown', 'act'].map(k => `obs.mk.${k}`),
+    ...['factory', 'board', 'none'].map(r => `obs.runner.${r}`),
+    'obs.feedFresh', 'obs.feedStale',
+  ];
+  const app = readFileSync(new URL('../todo/workspace/app.js', import.meta.url), 'utf8');
+  const literal = [...app.matchAll(/\btr\(\s*'(obs\.[\w.-]+)'/g)].map(m => m[1]);
+  for (const key of new Set([...dynamic, ...literal])) {
+    assert.ok(en.has(key) && ko.has(key), key);
+    if (key !== 'obs.tlRange') assert.notEqual(wsT('ko', key), wsT('en', key), `${key} is translated`);
+  }
+  assert.equal(wsT('ko', 'obs.now', { at: '11:00' }), '지금 11:00');
+  assert.equal(wsT('ko', 'obs.st.missed'), '누락');
+  assert.equal(wsT('en', 'obs.filter.issue'), 'Needs attention');
+
+  for (const action of ['obs-filter', 'job-history', 'feed-refresh', 'job-toggle', 'job-run']) {
+    assert.match(app, new RegExp(`'${action}': `), `${action} is handled`);
+  }
+  assert.match(app, /else if \(kind === 'job'\) renderJobDetail\(host, id\);/);
+  assert.match(app, /role="group" aria-label="\$\{h\(tr\('obs\.filterAria'\)\)\}"/);
+  assert.match(app, /aria-pressed="\$\{S\.jobFilter === f\}"/);
+  assert.match(app, /\}, OBS_TICK_MS\);/, 'a 30-second live clock');
+  assert.match(app, /setInterval\(\(\) => \{\s*if \(WINDOW_KIND \|\| document\.visibilityState !== 'visible'\) return;\s*tickObsClock\(\);\s*\}, OBS_TICK_MS\);/,
+    'the clock tick updates clock nodes in place instead of re-rendering the panel and drawer');
+  const tick = app.slice(app.indexOf('function tickObsClock()'), app.indexOf('}, OBS_TICK_MS);'));
+  assert.match(tick, /if \(today !== obsClockDay\) \{/, 'only a new local day re-renders');
+  assert.equal((tick.match(/renderAutomation\(\)|renderActiveLayer\(/g) || []).length, 2, 'both re-renders sit in the day-rollover branch');
+  for (const node of ['data-obs-clock="now"', 'data-obs-clock="age"', 'data-obs-next=']) assert.ok(app.includes(node), node);
+  assert.match(app, /<summary id="obs-\$\{kind\}-sum-\$\{h\(sid\)\}">/, 'run-history summaries keep a stable id for focus');
+  assert.match(app, /<summary id="obs-raw-\$\{h\(rec\.id\)\}-0">/);
+  // Run now on quota refreshes the quota cache only; it must never replace S.ws (unsaved switch edits).
+  const quota = app.slice(app.indexOf('async function refreshQuotasOnly()'), app.indexOf('function applyPayload('));
+  assert.match(quota, /S\.quotas = Array\.isArray\(data\?\.quotas\) \? data\.quotas : \[\];/);
+  assert.doesNotMatch(quota, /S\.ws\b|mergeWorkspace|loadWorkspace/);
+  assert.match(app, /try \{ await refreshQuotasOnly\(\); \}/);
+  // Refresh rereads GET /api/feed and reports a read error or a missing file honestly.
+  const refresh = app.slice(app.indexOf("'feed-refresh': async"), app.indexOf("'job-run': async"));
+  assert.match(refresh, /await api\('\/api\/feed'\)/);
+  assert.doesNotMatch(refresh, /\/api\/items/);
+  assert.match(refresh, /S\.feedError \? tr\('obs\.feedRefreshFail'[^)]*\) : !S\.feed \? tr\('obs\.feedNone'\) : tr\('obs\.feedRefreshed'\)/);
+  // The advisor switch is disabled with a reason while Advisors choose the manual schedule; disabled switches do nothing.
+  assert.match(app, /\$\{rec\.switchDisabled \? ' disabled aria-disabled="true"' : ''\}/);
+  assert.match(app, /'job-toggle': el => \{[^}]*if \(el\.disabled \|\| el\.getAttribute\('aria-disabled'\) === 'true'\) return;/);
+  assert.equal(wsT('ko', 'obs.switchManualHint'), '조언자 설정에서 수동으로 지정됨');
+  assert.equal(wsT('en', 'obs.nextUnknown'), 'Next run not reported');
+  assert.equal(wsT('ko', 'obs.nextUnknown'), '다음 예정 시각 미확인');
+  assert.doesNotMatch(app, /\sstyle=/, 'positions go in through CSSOM, not style attributes');
+
+  const css = readFileSync(new URL('../todo/workspace/styles.css', import.meta.url), 'utf8');
+  const start = css.indexOf('/* ───────────── 예약 실행 관측');
+  const block = css.slice(start, css.indexOf('.disc-strip', start));
+  assert.ok(start > 0 && block.length > 1000, 'observability block exists');
+  assert.doesNotMatch(block, /#[0-9a-f]{3,8}\b/i, 'tokens only, no hex colours');
+  assert.doesNotMatch(block, /border-(left|right|inline-start|inline-end)\s*:/, 'no side accent stripes');
+  assert.doesNotMatch(block, /font-size:\s*(0\.(?:[0-7]\d*|8[0-6]\d*)rem|1[0-3]px)/, 'no text under 14px');
+  assert.match(block, /\.tl-row\.is-dim \{ opacity: 0\.35; \}/);
+  assert.match(block, /\.job-card-foot \{[^}]*margin-block-start: auto;/);
+  assert.match(block, /\.tl-now-line \{/);
+  assert.match(block, /@media \(prefers-reduced-motion: no-preference\) \{\s*\.job-run-fold \{ interpolate-size/);
+  assert.match(css, /\.list\.jobs-list\s*\{\s*overflow:\s*visible;/);
+  assert.match(css, /dialog:modal \{ overscroll-behavior: contain; \}/);
+  assert.match(css, /dialog::backdrop \{ overscroll-behavior: contain; \}/);
+  assert.match(css, /dialog::backdrop \{ overflow: hidden; \}/);
+  assert.doesNotMatch(block, /\d\.\dpx/, 'rings are whole pixels');
+});
+
+test('job observability v3.21 r2: latest-only advisor history never invents misses before its last scan', () => {
+  const brief = briefs => buildJobObservability(observabilityFixture({ briefs, now: decDate(8, 16) })).jobs.find(j => j.id === 'advisor-brief');
+  const afternoon = brief({ enabled: true, schedule: 'weekday', lastScanAt: decAt(8, 14, 1), advised: 1, silent: 0, failed: 0, nextRunAt: decAt(9, 9) });
+  assert.deepEqual(afternoon.missedSlots, [], 'the 14:00 scan replaced the 09:00 record: 09:00 stays unverified, not missed');
+  assert.equal(afternoon.status, 'ok');
+  const stale = buildJobObservability(observabilityFixture({
+    briefs: { enabled: true, schedule: 'weekday', lastScanAt: decAt(7, 14), advised: 1, silent: 0, failed: 0, nextRunAt: decAt(8, 14), scheduleActiveSince: decAt(1, 0) },
+    now: decDate(8, 10),
+  })).jobs.find(j => j.id === 'advisor-brief');
+  assert.deepEqual(stale.missedSlots, [540], 'a slot after the latest recorded run can still be missed');
+});
+
+test('job observability v3.21 r2: active factory work is context, never the worker-tick verdict', () => {
+  const base = observabilityFixture().feed;
+  const guard = { ...base, alerts: [{ level: 'bad', text: 'Guard check failed', since: decAt(8, 10) }] };
+  const w = buildJobObservability(observabilityFixture({ feed: guard })).jobs.find(j => j.id === 'worker-tick');
+  assert.equal(w.status, 'fail', 'state=running never hides "Guard check failed"');
+  assert.equal(w.factoryActive, true);
+  assert.match(w.summary, /^가드 점검 실패: Guard check failed/);
+  assert.ok(!w.todayMarks.some(m => m.kind === 'running'), 'no fake running tick on the timeline');
+  const tickRunning = buildJobObservability(observabilityFixture({
+    feed: { ...base, jobs: { 'worker-tick': { status: 'running', startedAt: decAt(8, 10, 58) } } },
+  })).jobs.find(j => j.id === 'worker-tick');
+  assert.equal(tickRunning.status, 'running', 'feed.jobs worker-tick running is the tick itself');
+  const inFlight = buildJobObservability(observabilityFixture({ jobRuns: new Set(['worker-tick']) })).jobs.find(j => j.id === 'worker-tick');
+  assert.equal(inFlight.status, 'running');
+});
+
+test('job observability v3.21 r2: ratchet needs positive measured evidence before ok', () => {
+  const ratchet = (rows, jobs = {}) => buildJobObservability(observabilityFixture({
+    feed: { ...observabilityFixture().feed, jobs, health: [{ title: 'Ratchet', rows }] },
+  })).jobs.find(j => j.id === 'ratchet');
+  const uninit = ratchet([{ label: 'Uninitialized', value: 'no baseline yet' }]);
+  assert.equal(uninit.status, 'idle', 'Uninitialized measured nothing');
+  assert.notEqual(uninit.summary, '래칫 지표 1개 모두 기준선 안');
+  const ko = ratchet([{ label: '미초기화', value: '' }]);
+  assert.equal(ko.status, 'idle');
+  const failed = ratchet([{ label: 'lint warnings', value: 'Measurement failed', level: 'warn' }]);
+  assert.equal(failed.status, 'fail', 'a warn row is never "all metrics within baseline"');
+  assert.match(failed.cause, /Measurement failed/);
+  const failText = ratchet([{ label: 'Measurement failed', value: 'exit 2' }]);
+  assert.equal(failText.status, 'fail');
+  const measured = ratchet([{ label: 'tsc errors', value: '0', level: 'ok' }]);
+  assert.equal(measured.status, 'ok', 'a metric named "errors" with an ok level is a measurement');
+  assert.equal(measured.summary, '래칫 지표 1개 모두 기준선 안');
+  const explicit = ratchet([{ label: 'Uninitialized', value: '' }], { ratchet: { status: 'ok', startedAt: decAt(8, 7, 40), finishedAt: decAt(8, 7, 41) } });
+  assert.equal(explicit.status, 'idle', 'factory-ratchet check exits 0 on an unmeasured report: its ok never vouches for Uninitialized rows');
+});
+
+test('job observability v3.21 r2: the advisor timer keeps its due-now state', () => {
+  const brief = b => buildJobObservability(observabilityFixture({ briefs: { lastScanAt: decAt(8, 9, 1), advised: 1, silent: 0, failed: 0, ...b } })).jobs.find(j => j.id === 'advisor-brief');
+  const due = brief({ enabled: true, schedule: 'weekday', nextRunAt: decAt(8, 10, 59) });
+  assert.equal(due.dueNow, true, 'a reported next run already past means "due now", not "no next run"');
+  assert.equal(brief({ enabled: true, schedule: 'weekday', nextRunAt: decAt(8, 14) }).dueNow, false);
+  assert.equal(brief({ enabled: true, schedule: 'weekday', scanning: true, nextRunAt: decAt(8, 10, 59) }).dueNow, false, 'a running scan is not due');
+  assert.equal(brief({ enabled: true, schedule: 'manual', nextRunAt: decAt(8, 10, 59) }).dueNow, false);
+  assert.equal(brief({ enabled: false, schedule: 'weekday', nextRunAt: decAt(8, 10, 59) }).dueNow, false);
+  assert.equal(wsT('ko', 'obs.dueNow'), '곧 실행 예정');
+  assert.equal(wsT('en', 'obs.dueNow'), 'Due now');
+});
+
+test('job observability v3.21 r2: a run just before midnight satisfies a 00:00 slot; next marks carry their time', () => {
+  const feed = {
+    generatedAt: decAt(8, 0, 59),
+    jobs: { memory: { status: 'ok', startedAt: decAt(7, 23, 55), finishedAt: decAt(7, 23, 56), schedule: { times: ['00:00', '02:10'] } } },
+  };
+  const mem = buildJobObservability(observabilityFixture({
+    schedules: [{ id: 'memory', ownerAdvisorId: 'cto', enabled: true }], feed, now: decDate(8, 1),
+  })).jobs.find(j => j.id === 'memory');
+  assert.deepEqual(mem.missedSlots, [], 'the 23:55 run is inside the 10-minute early window of 00:00');
+  assert.ok(!mem.todayMarks.some(m => m.kind === 'ok'), "yesterday's run is not drawn on today's lane");
+  const next = mem.todayMarks.find(m => m.kind === 'next');
+  assert.equal(next.atMs, new Date(2026, 11, 8, 2, 10).getTime(), 'the 02:10 marker carries its epoch time for the live clock');
+});
+
+test('scheduled jobs board v3.21 r2: switch labels, live clock, focus return, pending state and advisor CLI', () => {
+  const app = readFileSync(new URL('../todo/workspace/app.js', import.meta.url), 'utf8');
+  const web = readFileSync(new URL('../todo/web.mjs', import.meta.url), 'utf8');
+  const sw = app.slice(app.indexOf('function obsSwitchHtml'), app.indexOf('function obsTitleHtml'));
+  assert.match(sw, /const pref = !rec\.boardTimer;/, 'every factory switch is a preference, whatever the feed publishes');
+  assert.match(app, /if \(rec\.dueNow\) return tr\('obs\.dueNow'\);/);
+  assert.match(app, /m\.kind === 'next' && Number\.isFinite\(m\.atMs\) \? ` data-at-ms="\$\{m\.atMs\}"`/);
+  assert.match(app, /markElapsedSlots\(host, now\.getTime\(\)\);/);
+  assert.match(app, /el\.classList\.add\('is-elapsed'\);/);
+  assert.match(app, /S\.jobOpener = \{ key: el\.dataset\.testid \|\| `obs-lane-\$\{id\}`, id \};/);
+  assert.match(app, /\[data-testid="obs-lane-\$\{CSS\.escape\(opener\.id\)\}"\]`\) \|\| \$\('#atab-jobs'\)/);
+  const run = app.slice(app.indexOf("'job-run': async"), app.indexOf("'skill-view':"));
+  assert.match(run, /S\.jobRuns\.delete\(j\.id\);\s*renderAutomation\(\);\s*if \(S\.layer\.kind === 'job' && S\.layer\.id === j\.id\) renderOpenDetail\(\);/);
+  assert.match(run, /if \(!briefData\(\)\.engines\.length\) \{ toast\(tr\('obs\.briefNoCli'\)\); return; \}/);
+  assert.match(app, /const noCli = rec\.id === 'advisor-brief' && Boolean\(S\.briefs\.data\) && !\(S\.briefs\.data\.engines \|\| \[\]\)\.length;/);
+  assert.match(wsT('en', 'obs.briefNoCli'), /claude.*codex/);
+  // GET /api/feed rereads the file without writing over the watcher-owned snapshot.
+  const feedRoute = web.slice(web.indexOf("url.pathname === '/api/feed'"), web.indexOf("url.pathname === '/api/workspace'"));
+  assert.match(feedRoute, /json\(200, readFeed\(feed\)\)/);
+  assert.doesNotMatch(feedRoute, /feedState\s*=/);
+  const css = readFileSync(new URL('../todo/workspace/styles.css', import.meta.url), 'utf8');
+  assert.match(css, /\.mk-next\.is-elapsed \{/);
+});
+
+test('job observability v3.21 r3: ratchet is healthy only on verified level "ok" rows', () => {
+  const okJob = { ratchet: { status: 'ok', startedAt: decAt(8, 7, 40), finishedAt: decAt(8, 7, 41) } };
+  const ratchet = (rows, jobs = okJob) => obsJob('ratchet', {
+    feed: { generatedAt: decAt(8, 10, 55), jobs, ...(rows ? { health: [{ title: 'Ratchet', rows }] } : {}) },
+  });
+  const unknown = ratchet([{ label: 'lint warnings', value: 'Unknown', level: null }, { label: 'tsc errors', value: 'Unknown', level: null }]);
+  assert.equal(unknown.status, 'idle', 'unmeasured rows are never healthy, even when the ratchet job exited ok');
+  assert.notEqual(unknown.summary, '래칫 지표 2개 모두 기준선 안');
+  assert.equal(ratchet([{ label: 'Uninitialized', value: 'Uninitialized', level: null }]).status, 'idle');
+  const mixed = ratchet([{ label: 'lint warnings', value: '3', level: 'ok' }, { label: 'tsc errors', value: 'Unknown', level: null }]);
+  assert.equal(mixed.status, 'idle', 'one unknown metric keeps the verdict open');
+  const all = ratchet([{ label: 'lint warnings', value: '3', level: 'ok' }, { label: 'tsc errors', value: '0', level: 'ok' }]);
+  assert.equal(all.status, 'ok');
+  assert.equal(all.summary, '래칫 지표 2개 모두 기준선 안');
+  assert.equal(ratchet([{ label: 'lint warnings', value: '3', level: 'ok' }, { label: 'tsc errors', value: 'Measurement failed', level: 'warn' }]).status, 'fail');
+  assert.equal(ratchet([{ label: 'lint warnings', value: '12 > 10', level: 'bad' }]).status, 'fail');
+  assert.equal(ratchet(null).status, 'ok', 'no metric rows at all: the job status is the only evidence');
+  assert.equal(ratchet(null, {}).status, 'idle');
+});
+
+test('job observability v3.21 r3: the advisor timer never backfills misses from the current schedule', () => {
+  const brief = (extra, now = decDate(8, 15, 30)) => obsJob('advisor-brief', { now, briefs: { enabled: true, schedule: 'weekday', advised: 0, silent: 0, failed: 0, ...extra } });
+  const fresh = brief({ nextRunAt: decAt(8, 15, 20) });
+  assert.deepEqual(fresh.missedSlots, [], 'just enabled with no prior scan: 09:00 and 14:00 stay unconfirmed');
+  assert.notEqual(fresh.status, 'missed');
+  assert.equal(fresh.dueNow, true, 'a past server nextRunAt still reads "due now"');
+  assert.deepEqual(brief({ scheduleActiveSince: decAt(8, 15) }).missedSlots, [], 'activated after both slots');
+  assert.deepEqual(brief({ scheduleActiveSince: decAt(8, 10) }).missedSlots, [840], 'only slots after activation');
+  assert.deepEqual(brief({ config: { updatedAt: decAt(8, 8) } }).missedSlots, [540, 840], 'config.updatedAt proves activation too');
+  const stale = brief({ lastScanAt: decAt(5, 14), scheduleActiveSince: decAt(8, 12) });
+  assert.deepEqual(stale.missedSlots, [840], 'a scan predating a schedule change never backfills earlier slots');
+});
+
+test('job observability v3.21 r3: a run in flight keeps its potential slot unconfirmed', () => {
+  const brief = extra => obsJob('advisor-brief', { now: decDate(8, 9, 30), briefs: { enabled: true, schedule: 'weekday', scheduleActiveSince: decAt(1, 0), ...extra } });
+  assert.deepEqual(brief({}).missedSlots, [540], 'control: no scan and no run in flight');
+  const scanning = brief({ scanning: true });
+  assert.equal(scanning.status, 'running');
+  assert.deepEqual(scanning.missedSlots, [], 'the active scan may be the 09:00 run');
+  assert.ok(!scanning.todayMarks.some(m => m.kind === 'missed'));
+  assert.deepEqual(brief({ scanning: true, scanStartedAt: decAt(8, 9, 2) }).missedSlots, [], 'matched by its start time');
+
+  const feed = { generatedAt: decAt(8, 10, 55), jobs: { 'morning-scan': { status: 'idle', slots: ['08:00'], history: [] } } };
+  assert.deepEqual(obsJob('morning-scan', { feed }).missedSlots, [480], 'control');
+  const inFlight = buildJobObservability({ schedules: [{ id: 'morning-scan', ownerAdvisorId: 'cto', enabled: true }], feed, jobRuns: new Set(['morning-scan']), now: decDate(8, 11) })
+    .jobs.find(j => j.id === 'morning-scan');
+  assert.equal(inFlight.status, 'running');
+  assert.deepEqual(inFlight.missedSlots, [], 'a manual run with no start time: nothing judged until it settles');
+  const running = obsJob('morning-scan', { feed: { ...feed, jobs: { 'morning-scan': { status: 'running', slots: ['08:00', '10:30'], history: [], startedAt: decAt(8, 10, 31) } } } });
+  assert.deepEqual(running.missedSlots, [480], 'a running run with a start time satisfies only its own slot');
+});
+
+test('job observability v3.21 r3: a feed slot is missed only with run-history coverage', () => {
+  const job = extra => obsJob('morning-scan', { feed: { generatedAt: decAt(8, 10, 55), jobs: { 'morning-scan': { status: 'ok', slots: ['08:00', '10:30'], startedAt: decAt(8, 10, 1), finishedAt: decAt(8, 10, 2), ...extra } } } });
+  const latestOnly = job({});
+  assert.deepEqual(latestOnly.missedSlots, [], 'one latest run per job proves nothing about earlier slots');
+  assert.equal(latestOnly.status, 'ok');
+  const bounded = job({ history: [{ status: 'ok', startedAt: decAt(8, 9), finishedAt: decAt(8, 9, 1) }] });
+  assert.deepEqual(bounded.missedSlots, [630], 'a bounded history vouches only from its oldest entry: 08:00 unjudged, 10:30 missed');
+  assert.equal(bounded.runCount, 2, 'history entries are real runs too');
+  assert.ok(bounded.recentRuns.some(r => r.source === 'feed.jobs.morning-scan.history'));
+  assert.deepEqual(job({ history: [{ status: 'ok', startedAt: decAt(8, 9) }], historySince: decAt(8, 0) }).missedSlots, [480, 630], 'historySince extends coverage');
+  assert.deepEqual(job({ historySince: decAt(8, 9) }).missedSlots, [630], 'historySince alone covers slots from that time');
+  assert.deepEqual(job({ recentRuns: [] }).missedSlots, [480, 630], 'recentRuns counts as history');
+});
+
+test('job observability v3.21 r3: quota stays unknown until a limit is read', () => {
+  const quota = quotas => buildJobObservability({ schedules: [{ id: 'quota', ownerAdvisorId: 'cto', enabled: true }], quotas, now: decDate(8, 11) }).jobs.find(j => j.id === 'quota');
+  const unread = quota([{ provider: 'claude', status: '', window5hPct: null, windowWeeklyPct: null }]);
+  assert.equal(unread.status, 'idle', 'a configured provider with no readings is not healthy');
+  assert.equal(quota([{ provider: 'claude', status: '', window5hPct: 12, windowWeeklyPct: null }]).status, 'ok');
+  assert.equal(quota([{ provider: 'claude', status: 'ok', window5hPct: null, windowWeeklyPct: null }]).status, 'ok');
+  assert.equal(quota([{ provider: 'claude', status: 'auth_error' }, { provider: 'codex', status: '', windowWeeklyPct: 3 }]).status, 'fail');
+});
+
+test('job observability v3.21 r3: one run satisfies one slot across midnight', () => {
+  const mem = (times, extra = {}) => obsJob('memory', {
+    now: decDate(8, 1),
+    feed: { generatedAt: decAt(8, 0, 59), jobs: { memory: { status: 'ok', startedAt: decAt(7, 23, 55), finishedAt: decAt(7, 23, 56), schedule: { times }, history: [], ...extra } } },
+  });
+  const both = mem(['23:50', '00:00']);
+  assert.deepEqual(both.missedSlots, [0], "the 23:55 run satisfies yesterday's 23:50 slot, so today's 00:00 is missed");
+  assert.deepEqual(mem(['00:00']).missedSlots, [], 'without a 23:50 slot the run belongs to 00:00');
+  assert.deepEqual(mem(['22:00']).missedSlots, [], "yesterday's misses never appear on today's lane");
+});
+
+test('scheduled jobs board v3.21 r3: live feed wins over a slow refresh, drawer follows runs, ids follow run identity', () => {
+  const app = readFileSync(new URL('../todo/workspace/app.js', import.meta.url), 'utf8');
+  const payload = app.slice(app.indexOf('function applyPayload('), app.indexOf('const prevWsAt'));
+  assert.match(payload, /if \('feed' in data\) \{[^}]*liveFeedSeq\+\+;[^}]*S\.feedError = typeof data\.feedError === 'string' \? data\.feedError : '';/,
+    'a live snapshot bumps the sequence and clears a stale manual-refresh error');
+  assert.match(app, /^let liveFeedSeq = 0;$/m);
+  const refresh = app.slice(app.indexOf("'feed-refresh': async"), app.indexOf("'job-run': async"));
+  assert.ok(refresh.indexOf('const seqBefore = liveFeedSeq;') >= 0 && refresh.indexOf('const seqBefore = liveFeedSeq;') < refresh.indexOf("await api('/api/feed')"));
+  assert.match(refresh, /const older = Number\.isFinite\(got\) && Number\.isFinite\(have\) && got < have;/);
+  assert.match(refresh, /if \(liveFeedSeq === seqBefore && !older\) \{\s*S\.feed = data\?\.feed \?\? null;\s*S\.feedError = data\?\.error \|\| '';\s*\}/);
+
+  const run = app.slice(app.indexOf("'job-run': async"), app.indexOf("'skill-view':"));
+  assert.match(run, /S\.jobRuns\.add\('quota'\);\s*renderAutomation\(\);\s*if \(S\.layer\.kind === 'job' && S\.layer\.id === 'quota'\) renderOpenDetail\(\);/);
+  assert.match(run, /S\.jobRuns\.add\(j\.id\);\s*renderAutomation\(\);\s*if \(S\.layer\.kind === 'job' && S\.layer\.id === j\.id\) renderOpenDetail\(\);/);
+  assert.match(run, /finally \{ S\.jobRuns\.delete\('quota'\); renderAutomation\(\); renderOpenDetail\(\); \}/);
+
+  const row = app.slice(app.indexOf('function obsRunRowHtml('), app.indexOf('const humanizeRunSummary'));
+  assert.match(row, /const keepKey = `obs-\$\{kind\}:\$\{sid\}`;/);
+  assert.match(row, /<summary id="obs-\$\{kind\}-sum-\$\{h\(sid\)\}">/);
+  assert.doesNotMatch(row, /\$\{i\}/, 'no list position in ids');
+  const src = app.slice(app.indexOf('function runStableId('), app.indexOf('function obsRunRowHtml('));
+  const runStableId = new Function(`${src}; return runStableId;`)();
+  const a = { at: decAt(8, 9), endAt: '', label: 'scan', key: '', outcome: 'ok', source: 'feed.runs' };
+  const b = { ...a, at: decAt(8, 10) };
+  assert.equal(runStableId('memory', a), runStableId('memory', { ...a }), 'same facts, same id wherever it sits');
+  assert.notEqual(runStableId('memory', a), runStableId('memory', b));
+  assert.match(runStableId('memory', a), /^[\w-]+$/);
+  const seen = new Map();
+  const ids = [a, b, { ...a }].map(r => runStableId('memory', r, seen));
+  assert.deepEqual(ids, [runStableId('memory', a), runStableId('memory', b), `${runStableId('memory', a)}-1`], 'suffix only for identical duplicates');
+
+  const tick = app.slice(app.indexOf('function tickObsClock()'), app.indexOf('}, OBS_TICK_MS);'));
+  assert.match(tick, /lane\.setAttribute\('aria-label', obsLaneLabel\(rec, obsDisplay\(rec\)\.name\)\);/, 'lane labels follow the clock');
+  assert.ok(tick.indexOf('setAttribute') > tick.indexOf('if (today !== obsClockDay)'), 'in place, not in the rollover repaint');
+});
+
+test('wiki menu: registered in menu ids, icon, labels, and both i18n dictionaries', async () => {
+  const { MENU_IDS, MENU_ICON, MENU_LABEL, PINNED_MENUS } = await import('../todo/workspace/defaults.js');
+  const { icon } = await import('../todo/workspace/icons.js');
+  assert.deepEqual(MENU_IDS, ['inbox', 'board', 'wiki', 'advisors', 'prototypes', 'automation', 'skills']);
+  assert.equal(MENU_ICON.wiki, 'wiki');
+  assert.equal(MENU_LABEL.wiki, '위키');
+  assert.ok(!PINNED_MENUS.includes('wiki'), 'wiki can be hidden like other optional menus');
+  assert.match(icon('wiki'), /<path d="M2 4h6a4 4 0 0 1 4 4v13/);
+  assert.doesNotMatch(icon('wiki'), /style=/);
+  assert.ok(DICT_KEYS.en.includes('menu.wiki') && DICT_KEYS.ko.includes('menu.wiki'));
+  assert.equal(wsT('en', 'menu.wiki'), 'Wiki');
+  assert.equal(wsT('ko', 'menu.wiki'), '위키');
+  assert.deepEqual([...DICT_KEYS.en].sort(), [...DICT_KEYS.ko].sort(), 'EN and KO keys stay in parity');
+  assert.ok(DEFAULT_PREFS.menuOrder.includes('wiki'), 'default menu order shows the wiki');
+});
+
+test('wiki menu: shell markup and app wiring', () => {
+  const read = rel => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
+  const html = read('../todo/workspace/index.html');
+  const app = read('../todo/workspace/app.js');
+  assert.match(html, /<link rel="stylesheet" href="\/workspace\/prototypes\.css">\s*<link rel="stylesheet" href="\/workspace\/wiki\.css">/);
+  assert.match(html, /<section class="panel" id="panel-wiki" role="tabpanel" aria-labelledby="h-wiki" data-view="wiki" hidden><\/section>/);
+  assert.match(app, /import \{ createWikiView \} from '\.\/wiki\.js';/);
+  assert.match(app, /wikiUpdatedAt: null/);
+  assert.match(app, /const wikiMoved = prevWikiAt !== null && S\.wikiUpdatedAt !== prevWikiAt;/);
+  assert.match(app, /if \(wikiMoved && S\.tab === 'wiki' && wikiView && !wikiView\.hasUnsaved\(\) && !wikiView\.isBusy\(\)\) void wikiView\.refresh\(\{ silent: true \}\);/);
+  assert.match(app, /wikiView \|\|= createWikiView\(\$\('#panel-wiki'\), \{/);
+  assert.match(app, /authToken: \(\) => AUTH_TOKEN/);
+  assert.match(app, /Boolean\(wikiView\?\.hasUnsaved\(\) \|\| wikiView\?\.isBusy\(\)\)/);
+});
+
+test('wiki helpers: safe links, traversal guard, escaped HTML, token and slug format', async () => {
+  const { renderMarkdown } = await import('../todo/page/markdown.js');
+  const { renderWikiMarkdown, resolveWikiPath, fmtTokens, kebab } = await import('../todo/workspace/wiki.js');
+  const h = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  assert.equal(resolveWikiPath('docs/a.md', '../b.md'), 'b.md');
+  assert.equal(resolveWikiPath('docs/a.md', './c.md#top'), 'docs/c.md');
+  assert.equal(resolveWikiPath('a.md', '../x.md'), '', '../ past the wiki root is blocked');
+  const html = renderWikiMarkdown(
+    'See [B](../b.md#x), [Up](../../x.md), [J](javascript:alert(1)) <script>alert(1)</script>',
+    'docs/a.md', renderMarkdown, h);
+  assert.match(html, /<button type="button" class="wiki-link" data-wiki-link="b\.md">B<\/button>/);
+  assert.match(html, /<span class="wiki-link-out">Up<\/span>/);
+  assert.doesNotMatch(html, /javascript:/i);
+  assert.doesNotMatch(html, /<script/i);
+  assert.match(html, /&lt;script&gt;/);
+  assert.equal(fmtTokens(950), '950');
+  assert.equal(fmtTokens(1234), '1.2k');
+  assert.equal(fmtTokens(12345), '12k');
+  assert.equal(fmtTokens(-5), '0');
+  assert.equal(kebab('Hello  World! Ünï'), 'hello-world-uni');
 });
