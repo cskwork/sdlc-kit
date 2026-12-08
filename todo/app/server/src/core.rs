@@ -759,7 +759,8 @@ pub fn mutate<T>(list: &List, change: &mut dyn FnMut(&mut Model) -> Result<T, Fa
 }
 
 // ---------- operations ----------
-pub fn add(list: &List, text: &str) -> Result<(), Fail> {
+/// Adds an item before the done ones; the answer is the id it got.
+pub fn add(list: &List, text: &str) -> Result<String, Fail> {
     let parsed = parse_text(text)?;
     let project = if is_relative_project(&parsed.project) { js::resolve(&parsed.project) } else { parsed.project };
     mutate(list, &mut |model| {
@@ -768,9 +769,10 @@ pub fn add(list: &List, text: &str) -> Result<(), Fail> {
         item.project = project.clone();
         item.link = parsed.link.clone();
         event(&mut item, "human", "added");
+        let at = model.first_done();
         model.insert_before_done(item);
         identify(model);
-        Ok(())
+        Ok(model.items[at].id.clone())
     })
 }
 /// Changes the item shown at `version`; anything else about it is a conflict. `change` gets its place in the list.

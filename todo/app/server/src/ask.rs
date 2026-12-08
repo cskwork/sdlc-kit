@@ -64,8 +64,45 @@ impl Server {
         if let Some(Json::Num(status)) = value.get("status") { return Fail::at(*status as u16, value.get("error").and_then(Json::text).unwrap_or_default()); }
         Ok(Reply::Json(value.stringify()))
     }
-    fn stream_ndjson(&self, script: &str, line: &str, request: &http::Request, stream: &mut &TcpStream) -> Result<Reply, Fail> {
-        let mut command = self.script_command(script, "run");
+    /// One advisor-brief.mjs call ("show", "config", "update", "evidence", "to-todo"), its JSON request on stdin.
+    pub(crate) fn advisor_brief_once(&self, what: &str, stdin_json: Option<&str>) -> Result<Reply, Fail> {
+        let mut command = self.script_command("advisor-brief.mjs", what);
+        let input = Some(stdin_json.map_or_else(Vec::new, |line| format!("{line}\n").into_bytes()));
+        let got = run::capture_limit(&mut command, input, Some(Duration::from_secs(20)), 4 * 1024 * 1024).map_err(|e| Fail::new(format!("advisor-brief: {e}")))?;
+        let out = String::from_utf8_lossy(&got.out).into_owned();
+        let Some(value) = json::parse(&out).filter(|v| matches!(v, Json::Obj(_)) && got.over.is_none()) else { return Fail::at(400, format!("advisor-brief: {}", js::trim(&String::from_utf8_lossy(&got.err)))) };
+        if let Some(Json::Num(status)) = value.get("status") { return Fail::at(*status as u16, value.get("error").and_then(Json::text).unwrap_or_default()); }
+        Ok(Reply::Json(value.stringify()))
+    }
+    /// Proactive advisor briefs: one-shot state changes, or a streamed scan / follow-up.
+    pub(crate) fn advisor_brief(&self, body: &Json, request: &http::Request, stream: &mut &TcpStream) -> Result<Reply, Fail> {
+        match body.get("op").and_then(Json::text).as_deref() {
+            Some(op @ ("config" | "update" | "evidence")) => {
+                let reply = self.advisor_brief_once(op, Some(&body.stringify()))?;
+                if op != "evidence" { self.advisor_briefs_changed(); }
+                Ok(reply)
+            }
+            // One idempotent call adds the task (once) and links it; the broadcast carries the new item and briefs.
+            Some("toTodo") => {
+                let reply = self.advisor_brief_once("to-todo", Some(&body.stringify()))?;
+                self.advisor_briefs_changed();
+                Ok(reply)
+            }
+            Some(op @ ("scan" | "follow")) => {
+                let reply = self.stream_ndjson("advisor-brief.mjs", op, &body.stringify(), request, stream);
+                self.advisor_briefs_changed();
+                reply
+            }
+            _ => Fail::at(400, "invalid operation"),
+        }
+    }
+    /// Briefs were written: other pages see a new `advisorBriefsUpdatedAt` and fetch them again.
+    fn advisor_briefs_changed(&self) {
+        self.advisor_briefs_updated.fetch_add(1, Ordering::SeqCst);
+        if !self.broadcast(true) { self.incomplete.store(true, Ordering::SeqCst); }
+    }
+    fn stream_ndjson(&self, script: &str, command: &str, line: &str, request: &http::Request, stream: &mut &TcpStream) -> Result<Reply, Fail> {
+        let mut command = self.script_command(script, command);
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         let failed = |e: std::io::Error| Fail::new(format!("ask: {e}"));
         let mut asking = Asking { child: command.spawn().map_err(failed)? };
@@ -117,7 +154,7 @@ impl Server {
         let lang = text("lang").filter(|l| LANGUAGES.contains(&l.as_str())).unwrap_or_else(|| self.options.lang.clone());
         let detail = if text("detail").as_deref() == Some("dev") { "dev" } else { "plain" };
         let line = object(vec![("id", Json::str(&id.unwrap_or_default())), ("engine", Json::str(&engine)), ("text", Json::str(&question)), ("lang", Json::str(&lang)), ("detail", Json::str(detail))]).stringify();
-        self.stream_ndjson("ask.mjs", &line, request, stream)
+        self.stream_ndjson("ask.mjs", "run", &line, request, stream)
     }
     /// Streams one advisor-chat turn; closing the response stops the child CLI.
     pub(crate) fn advisor_chat(&self, body: &Json, request: &http::Request, stream: &mut &TcpStream) -> Result<Reply, Fail> {
@@ -148,7 +185,7 @@ impl Server {
         if let Some(members) = body.get("members") { fields.push(("members", members.clone())); }
         if let Some(summary) = body.get("boardSummary") { fields.push(("boardSummary", summary.clone())); }
         let line = object(fields).stringify();
-        self.stream_ndjson("advisor-chat.mjs", &line, request, stream)
+        self.stream_ndjson("advisor-chat.mjs", "run", &line, request, stream)
     }
     /// A picture the item's own brief names on its Evidence line.
     pub(crate) fn evidence(&self, id: Option<String>, target: Option<String>) -> Result<Reply, Fail> {

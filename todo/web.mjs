@@ -13,6 +13,7 @@ import { TEXT_MAX } from './ask.mjs';
 import { discoverHermesProfiles, discoverQuotas, isWorkspaceState, readWorkspaceState, workspacePath, writeWorkspaceState } from './workspace-store.mjs';
 import { prototypeRequest } from './prototype-bridge.mjs';
 import { launchPrototype } from './prototype-worker.mjs';
+import { advisorBriefDir, isScheduleDue, scanBusy } from './advisor-brief.mjs';
 
 const execute = promisify(execFile);
 const bytesPerGib = 1024 ** 3;
@@ -384,13 +385,16 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
   let feedState = readFeed(feed);
   const wsFile = workspacePath(file);
   let workspaceUpdatedAt = 0;
+  // Bumped when todo-advisors/briefs.json changes, so open pages fetch advisor briefs again.
+  const briefsFile = path.join(advisorBriefDir(file), 'briefs.json');
+  let advisorBriefsUpdatedAt = 0;
   const payload = () => {
     const model = core.load(file);
     // The version hashes the item as loaded; the working marker is not part of it.
     return { items: core.withWorking(model.items, file).map((item, i) => ({ ...item, ...(item.exec ? { execPath: canExec ? resolveCommand(item.exec.argv[0], commandPath) : '', ...(canExec ? {} : { execUnsupported: true }) } : {}), version: core.itemVersion(model.items[i], model), turn: statusOf(item) })), file, lang,
       feed: feedState.feed, ...(feedState.error ? { feedError: feedState.error } : {}),
       // `serve` (this server) is fixed by restarting it; the app's own server by reinstalling the app.
-      kit: { running: runningKitVersion, disk: readKitVersion(kit), server: 'serve' }, workspaceUpdatedAt };
+      kit: { running: runningKitVersion, disk: readKitVersion(kit), server: 'serve' }, workspaceUpdatedAt, advisorBriefsUpdatedAt };
   };
   const sendEvent = (res, value, event = '') => res.write(`${event ? `event: ${event}\n` : ''}data: ${JSON.stringify(value)}\n\n`);
   const broadcast = () => {
@@ -398,6 +402,7 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
     catch (error) { for (const res of clients) sendEvent(res, { error: error.message }, 'error'); }
   };
   const workspaceChanged = () => { workspaceUpdatedAt++; broadcast(); };
+  const advisorBriefsChanged = () => { advisorBriefsUpdatedAt++; broadcast(); };
   if (!deferInitialSync) await core.sync(file, { kit });
   // Reads share one sync: each runs sdlc.sh status per item, so a burst of artifact requests
   // (one per open card) would otherwise queue many multi-second syncs and time the app out.
@@ -411,7 +416,7 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
   const childEnv = { ...process.env, PATH: commandPath };
   // A question about a card is one ask.mjs process, as in the app's server (todo/app/server/src/ask.rs).
   const askEnv = canExec ? childEnv : process.env;
-  const askScript = path.join(here, 'ask.mjs'), advisorChatScript = path.join(here, 'advisor-chat.mjs'), askings = new Set();
+  const askScript = path.join(here, 'ask.mjs'), advisorChatScript = path.join(here, 'advisor-chat.mjs'), advisorBriefScript = path.join(here, 'advisor-brief.mjs'), askings = new Set();
   async function askOnce(what, id) {
     const { stdout } = await execute(process.execPath, [askScript, what, '--file', file, '--id', text(id, 'id')], { env: askEnv, timeout: 20000, maxBuffer: 1024 * 1024 });
     const value = JSON.parse(stdout);
@@ -424,8 +429,30 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
     if (value.status) fail(value.status, value.error);
     return value;
   }
-  function streamScript(script, payloadObj, res) {
-    const child = spawn(process.execPath, [script, 'run', '--file', file], { env: askEnv, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+  // One advisor-brief.mjs call with its JSON request on stdin: show, config, update, evidence or to-todo.
+  function advisorBriefOnce(what, input = null) {
+    return new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [advisorBriefScript, what, '--file', file], { env: askEnv, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+      const out = [], err = [];
+      let size = 0, over = false;
+      const timer = setTimeout(() => { over = true; child.kill('SIGKILL'); }, 20000);
+      child.stdout.on('data', chunk => { size += chunk.length; if (size > 4 * 1024 * 1024) { over = true; child.kill('SIGKILL'); } else out.push(chunk); });
+      child.stderr.on('data', chunk => { if (err.length < 64) err.push(chunk); });
+      child.stdin.on('error', () => { /* it ended first */ });
+      child.stdin.end(input === null ? '' : `${JSON.stringify(input)}\n`);
+      child.once('error', error => { clearTimeout(timer); reject(Object.assign(new Error(`advisor-brief: ${error.message}`), { status: 400 })); });
+      child.once('close', () => {
+        clearTimeout(timer);
+        let value;
+        try { value = over ? null : JSON.parse(Buffer.concat(out).toString('utf8')); } catch { value = null; }
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return reject(Object.assign(new Error(`advisor-brief: ${Buffer.concat(err).toString('utf8').trim()}`), { status: 400 }));
+        if (value.status) return reject(Object.assign(new Error(value.error), { status: value.status }));
+        resolve(value);
+      });
+    });
+  }
+  function streamScript(script, payloadObj, res, command = 'run') {
+    const child = spawn(process.execPath, [script, command, '--file', file], { env: askEnv, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
     askings.add(child);
     child.stdin.on('error', () => { /* it ended first */ });
     // Its input stays open: the end of it is how the question is stopped.
@@ -599,7 +626,7 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
       if ((url.pathname === '/api' || url.pathname.startsWith('/api/')) && !authorized(req.headers['x-todo-token'])) fail(403, 'Forbidden');
       if (url.pathname === '/events' && !authorized(url.searchParams.get('t'))) fail(403, 'Forbidden');
       if (req.method !== 'GET' && (!origins.includes(req.headers.origin) ||
-        (['/api/workspace', '/api/prototypes'].includes(url.pathname) && req.headers.origin !== `http://${req.headers.host}`) ||
+        (['/api/workspace', '/api/prototypes', '/api/advisor-briefs'].includes(url.pathname) && req.headers.origin !== `http://${req.headers.host}`) ||
           typeof req.headers['content-type'] !== 'string' || req.headers['content-type'].split(';')[0].trim().toLowerCase() !== 'application/json')) fail(403, 'Forbidden');
       if (req.method === 'GET') {
         if (assets.has(url.pathname)) {
@@ -638,6 +665,8 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
           json(200, await askOnce('show', url.searchParams.get('id')));
         } else if (url.pathname === '/api/advisor-chat') {
           json(200, await advisorChatOnce('show', url.searchParams.get('thread')));
+        } else if (url.pathname === '/api/advisor-briefs') {
+          json(200, await advisorBriefOnce('show'));
         } else if (url.pathname === '/api/evidence') {
           const { type, bytes } = evidence(itemFor(file, url.searchParams.get('id')), url.searchParams.get('src'));
           res.writeHead(200, { 'Content-Type': type });
@@ -678,13 +707,32 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
         else advisorChat(body, res);
         return;
       }
+      if (url.pathname === '/api/advisor-briefs') {
+        if (body.op === 'config' || body.op === 'update' || body.op === 'evidence') {
+          const value = await advisorBriefOnce(body.op, body);
+          if (body.op !== 'evidence') advisorBriefsChanged();
+          json(200, value);
+        } else if (body.op === 'toTodo') {
+          // One idempotent call adds the task (once) and links it; the broadcast carries the new item and briefs.
+          const value = await advisorBriefOnce('to-todo', body);
+          advisorBriefsChanged();
+          json(200, value);
+        } else if (body.op === 'scan' || body.op === 'follow') {
+          streamScript(advisorBriefScript, body, res, body.op);
+          res.once('close', advisorBriefsChanged);
+        }
+        else fail(400, 'invalid operation');
+        return;
+      }
       if (url.pathname === '/api/exec') {
         const result = await runItem(body.id, body.version ?? null, body.path);
         json(200, { ...payload(), exec: result });
         return;
       }
       if (url.pathname === '/api/items') {
-        await core.add(file, text(body.text, 'text'), { by: 'human' });
+        const created = await core.add(file, text(body.text, 'text'), { by: 'human' });
+        json(200, { ...payload(), createdId: created.id });
+        return;
       } else if (url.pathname === '/api/item') {
         const id = body.id, version = body.version ?? null;
         switch (body.op) {
@@ -745,16 +793,33 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
   // Polling stat survives a feed that does not exist yet and one replaced by rename.
   const stopFeed = core.watch(feed, () => { feedState = readFeed(feed); broadcast(); });
   const stopWorkspace = core.watch(wsFile, workspaceChanged);
+  const stopBriefs = core.watch(briefsFile, advisorBriefsChanged);
   const keepalive = setInterval(() => {
     for (const res of clients) res.write(': keepalive\n\n');
     if (pendingFinish.size) void flushFinishes();
   }, 15000);
   keepalive.unref();
+  // Scheduled advisor scans: a cheap in-process check each minute; only a due, enabled, idle schedule starts a tick.
+  let advisorTick = null;
+  const advisorTimer = process.env.SDLC_TODO_NO_AUTO_ADVISOR === '1' ? null : setInterval(() => {
+    if (advisorTick || closing) return;
+    let state;
+    try { state = JSON.parse(fs.readFileSync(briefsFile, 'utf8')); } catch { return; }
+    if (state?.config?.enabled !== true || !isScheduleDue(state.config, state.lastScan) || scanBusy(file)) return;
+    try {
+      advisorTick = spawn(process.execPath, [advisorBriefScript, 'tick', '--file', file], { env: askEnv, stdio: 'ignore', detached: process.platform !== 'win32', windowsHide: true });
+      advisorTick.once('error', () => { advisorTick = null; });
+      advisorTick.once('exit', () => { advisorTick = null; });
+      advisorTick.unref();
+    } catch (error) { advisorTick = null; console.error(`to-do advisor tick: ${error.message}`); }
+  }, 60000);
+  advisorTimer?.unref();
   let closing;
   const close = () => {
     if (!closing) {
-      stopWatch(); stopWorking(); stopFeed(); stopWorkspace();
+      stopWatch(); stopWorking(); stopFeed(); stopWorkspace(); stopBriefs();
       clearInterval(keepalive);
+      if (advisorTimer) clearInterval(advisorTimer);
       if (session && readSession(session)?.token === token) fs.rmSync(session, { force: true });
       for (const res of clients) res.end();
       clients.clear();

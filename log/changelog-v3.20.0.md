@@ -1,0 +1,10 @@
+# v3.20.0
+
+Simplified, proactive Advisors workspace (Split Desk Reader), scheduled read-only briefings grounded in knowledge bases, open tickets, and active coding projects, dual-server `/api/advisor-briefs` parity (Node + Rust), and tucked-away `#목표` full-auto drawer.
+
+## Changes
+
+- **Proactive Advisors Split Desk Reader**: replaces the chat-room-first Advisors view with a calm two-pane master-detail workspace — a sticky left queue grouped by priority (`지금 확인` / `개선 제안` / `나중에 보기`) with live advisor status indicators and quiet collapsed no-issue/resolved disclosures, paired with a full-width editorial reading surface showing TL;DR, background, inline evidence cards, numbered recommendations, and optional before/after comparisons.
+- **Scheduled read-only advisor briefings (`todo/advisor-brief.mjs`)**: adds a dedicated `todo-advisors/briefs.json` sidecar beside `todo.md` with atomic persistence, lock protection, schedule cadences (`weekday`, `every4h`, `morning`, `manual`), advisor roster selection (all or custom), and source toggles (knowledge base `.sdlc/memory` / `docs/adr/` / `GLOSSARY.md`, open tickets in `todo.md`, and active coding projects). Advisors run strictly read-only and emit structured advice only when grounded findings exist, recording silent checks separately.
+- **Dual-server `/api/advisor-briefs` parity & background scheduler**: wires `GET`/`POST /api/advisor-briefs` (`show`, `config`, `update`, `evidence`, streaming NDJSON `scan` and `follow`) with exact-origin enforcement and a 60-second lightweight auto-tick check in both `todo/web.mjs` and the embedded Rust server (`todo/app/server/src/ask.rs`, `lib.rs`).
+- **One-click actions & tucked-away secondary tools**: adds real `Add to to-do` (`POST /api/items`), resolve/reopen, snooze/unsnooze, read-only source-line evidence viewer, and inline IME-safe streaming follow-up questions; moves `#목표 · 풀 자동` (`Goals`) and `Direct question` (`/api/advisor-chat`) into on-demand drawers/sheets while keeping organization chart and bot skill settings reachable from scan settings.
