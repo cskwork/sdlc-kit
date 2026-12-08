@@ -1069,7 +1069,7 @@ function renderTerminalCard(item, { stepped = false, primary = true } = {}) {
   const shownCmd = preferRun ? item.run : (execCmd?.text || item.run || '');
   const isTerminalExec = hasExec && argv[0] === 'open' && argv.includes('Terminal');
   const execOpenLabel = isTerminalExec ? tr('cmd.execOpenTerminal') : tr('cmd.execOpen');
-  const step1Label = ((preferRun && canOpenTerminal) || isTerminalExec) ? tr('inbox.step1') : tr('inbox.step1Cmd');
+  const step1Label = (preferRun || isTerminalExec) ? tr('inbox.step1') : tr('inbox.step1Cmd');
   const primaryCls = primary ? ' btn-primary btn-lg' : '';
   const detailsKey = `cmd:${item.id}`;
 
@@ -1079,13 +1079,13 @@ function renderTerminalCard(item, { stepped = false, primary = true } = {}) {
     ${escapedWarn ? `<p class="field-error">${h(tr('cmd.execEscapedWarn'))}</p>` : ''}
     <div class="controls">
       ${preferRun ? `
-        ${canOpenTerminal ? `<button type="button" class="btn${primaryCls}" data-testid="btn-open-terminal" data-action="open-terminal" data-id="${h(item.id)}" data-cmd="${h(item.run)}" title="${h(tr('cmd.openTerminalHelp'))}">${icon('terminal', 18)}<span>${h(tr('cmd.openTerminal'))}</span></button>` : ''}
+        <button type="button" class="btn${primaryCls}" data-testid="btn-open-terminal" data-action="open-terminal" data-id="${h(item.id)}" data-cmd="${h(item.run)}" title="${h(tr('cmd.openTerminalHelp'))}">${icon('terminal', 18)}<span>${h(tr('cmd.openTerminal'))}</span></button>
         ${hasExec ? `<button type="button" class="btn" data-testid="btn-exec-open" data-action="exec-open" data-id="${h(item.id)}" ${canRunExec ? '' : 'aria-disabled="true"'}><span>${h(tr('cmd.runInApp'))}</span></button>` : ''}
       ` : `
         <button type="button" class="btn${primaryCls}" data-testid="btn-exec-open" data-action="exec-open" data-id="${h(item.id)}" ${canRunExec ? '' : 'aria-disabled="true"'}>${icon('terminal', 18)}<span>${h(execOpenLabel)}</span></button>
         ${hasRun && canOpenTerminal ? `<button type="button" class="btn" data-testid="btn-open-terminal" data-action="open-terminal" data-id="${h(item.id)}" data-cmd="${h(item.run)}"><span>${h(tr('cmd.openTerminal'))}</span></button>` : ''}
       `}
-      ${shownCmd ? `<button type="button" class="btn${preferRun && !canOpenTerminal ? primaryCls : ' btn-quiet'}" data-testid="btn-copy-cmd" data-action="copy-cmd" data-cmd="${h(shownCmd)}">${icon('copy', 16)}<span>${h(tr('cmd.copyCmd'))}</span></button>` : ''}
+      ${shownCmd ? `<button type="button" class="btn btn-quiet" data-testid="btn-copy-cmd" data-action="copy-cmd" data-cmd="${h(shownCmd)}">${icon('copy', 16)}<span>${h(tr('cmd.copyCmd'))}</span></button>` : ''}
     </div>
     ${preferRun && canOpenTerminal ? `<p class="meta">${h(tr('cmd.openTerminalHelp'))}</p>` : ''}
     <details class="fold cmd-details" data-keep="${h(detailsKey)}" ${escapedWarn || S.open.has(detailsKey) ? 'open' : ''}>

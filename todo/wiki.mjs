@@ -279,20 +279,39 @@ function knownProject(file, raw, state = loadState(file)) {
   if (!entry) bad('project is not on the board or registered', 404);
   return projectInfo(entry);
 }
-// The real memory folder; must stay inside the project root and never open the home folder or a disk top.
-function memoryReal(info, { create = false } = {}) {
+const isSymlink = target => { try { return fs.lstatSync(target).isSymbolicLink(); } catch { return false; } };
+const hasStoreConfig = dir => {
+  try { const st = fs.lstatSync(path.join(dir, 'config.md')); return !st.isSymbolicLink() && st.isFile(); } catch { return false; }
+};
+const hasHiddenSegment = dir => dir.split(path.sep).some(part => part.startsWith('.') && !part.startsWith('.sdlc'));
+// Allowed real root for info.memoryDir: projectReal normally, or the real target of a symlinked <project>/.sdlc
+// store when memory: stays logically under .sdlc and the target is a verified non-hidden sdlc store (has config.md).
+function memoryBase(info) {
   const projectReal = realOf(info.path);
-  if (!projectReal || !inside(projectReal, info.memoryDir)) bad('memory folder must stay inside the project folder', 403);
+  if (!projectReal || !inside(info.path, info.memoryDir)) return '';
+  const sdlcDir = path.join(info.path, '.sdlc');
+  if (inside(sdlcDir, info.memoryDir) && isSymlink(sdlcDir)) {
+    const storeReal = realOf(sdlcDir);
+    if (!storeReal || !isDir(storeReal) || tooWide(storeReal)) return '';
+    if (inside(projectReal, storeReal)) return projectReal;
+    return !hasHiddenSegment(storeReal) && hasStoreConfig(storeReal) ? storeReal : '';
+  }
+  return projectReal;
+}
+// The real memory folder; must stay inside the project root (or symlinked .sdlc store) and never open the home folder or a disk top.
+function memoryReal(info, { create = false } = {}) {
+  const base = memoryBase(info);
+  if (!base) bad('memory folder must stay inside the project folder', 403);
   if (create && !isDir(info.memoryDir)) {
     let probe = info.memoryDir;
     while (!fs.existsSync(probe) && path.dirname(probe) !== probe) probe = path.dirname(probe);
     const probeReal = realOf(probe);
-    if (!probeReal || !inside(projectReal, probeReal) || tooWide(probeReal)) bad('memory folder must stay inside the project folder', 403);
+    if (!probeReal || !inside(base, probeReal) || tooWide(probeReal)) bad('memory folder must stay inside the project folder', 403);
     fs.mkdirSync(info.memoryDir, { recursive: true, mode: 0o755 });
   }
   const real = realOf(info.memoryDir);
   if (!real || !isDir(real)) bad('no memory folder yet: scaffold the wiki first', 404);
-  if (!inside(projectReal, real) || tooWide(real)) bad('memory folder must stay inside the project folder', 403);
+  if (!inside(base, real) || tooWide(real)) bad('memory folder must stay inside the project folder', 403);
   return real;
 }
 
@@ -445,11 +464,11 @@ const templateList = mem => BUILTIN_TEMPLATES.map(({ sections, ...t }) => ({ ...
 
 // Everything the page shows about one project: its pages, Core, graph, lint (an ICM walk test) and dream state.
 function wikiModel(info, now = new Date()) {
-  const projectReal = realOf(info.path);
+  const base = memoryBase(info);
   const mem = realOf(info.memoryDir);
   const s = info.settings;
   const budgets = { coreLines: CORE_LINES_MAX, coreKb: s.coreKb, topKb: s.topKb, totalKb: s.totalKb, pageKb: s.pageKb, loadTokens: LOAD_TOKENS };
-  if (!projectReal || !mem || !isDir(mem) || !inside(projectReal, mem) || tooWide(mem)) return { info, mem: '', budgets, pages: [], hasWiki: false };
+  if (!base || !mem || !isDir(mem) || !inside(base, mem) || tooWide(mem)) return { info, mem: '', budgets, pages: [], hasWiki: false };
   const pages = [];
   for (const rel of memoryFiles(mem)) { try { pages.push(loadPage(mem, rel)); } catch { /* vanished */ } }
   let index = null;
