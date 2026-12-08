@@ -12,8 +12,10 @@ Usage: sdlc.sh init [--memory path] | new slug [--from parent] | status [slug] [
        sdlc.sh review slug pass|fail [--uncommitted] [--repos "path ..."] note
        sdlc.sh score slug | stats [--json] [--since YYYY-MM-DD]
        sdlc.sh ship slug stage sha [repo] --checked command --output line
-       sdlc.sh close slug shipped [--at stage]|dropped reason | memory index | dream [--check|--done] | help | --version
+       sdlc.sh close slug shipped [--at stage | --no-change] reason | close slug dropped reason
+       sdlc.sh memory index | dream [--check|--done|--force] | help | --version
        Artifact-only work folders show as not started until initialized with new.
+       For --no-change, record the investigation or answer and the Memory decision in evidence.md.
 USAGE
 }
 sha() {
@@ -273,7 +275,6 @@ derive() {
   fi
   case "$STATE" in NEEDS-HUMAN) exitcode=10;; BLOCKED) exitcode=20;; DONE) exitcode=30;; esac
 }
-json() { printf '%s' "$1" | awk 'BEGIN{printf "\"";for(j=1;j<32;j++)control[sprintf("%c",j)]=j}{if(NR>1)printf "\\n";for(i=1;i<=length($0);i++){c=substr($0,i,1);if(c=="\\"||c=="\"")printf "\\%s",c;else if(c in control)printf "\\u%04x",control[c];else printf "%s",c}}END{printf "\""}'; }
 show_score() {
   printf 'SCORE %s\nFAIL %s\nBLOCKED %s\nROUTE %s — %s\n' "$display_score" "${fail_display:-none}" "${blocked_display:-none}" "$dest" "$reason"
 }
@@ -471,12 +472,13 @@ case "$command" in
     for arg in "$@"; do case "$arg" in --json) [ "$asjson" -eq 0 ] || die 'duplicate --json' 2; asjson=1;; *) [ -z "$selected" ] || die 'status [slug] [--json]' 2; selected=$arg; valid_slug "$selected";; esac; done
     if [ "$asjson" -eq 1 ]; then printf '{"store":'; json "$STORE"; printf ',"human_gates":'; json "$gates"; printf ',"features":['
     else printf 'Store: %s · human_gates: %s · kit: %s\n' "$STORE" "$gates" "$(cat "$KIT/VERSION")"; fi
-    paths=(); if [ -n "$selected" ]; then feature "$selected"; paths[0]=$F; else for path in "$STORE"/work/*; do
-      [ -d "$path" ] || continue; if is_slug "$(basename "$path")"; then paths[${#paths[@]}]=$path; else err "skipped $(basename "$path"): not a valid slug"; fi
+    names=(); if [ -n "$selected" ]; then feature "$selected"; names[0]=$selected; else for path in "$STORE"/work/*; do
+      [ -d "$path" ] || continue; name=${path##*/}; if is_slug "$name"; then names[${#names[@]}]=$name; else err "skipped $name: not a valid slug"; fi
     done; fi
     links=$(follow_links); sep=; [ "$asjson" -eq 0 ] || NOW=$(date +%s)
-    for path in "${paths[@]}"; do
-      feature "$(basename "$path")"; derive
+    for name in "${names[@]}"; do
+      [ -n "$selected" ] || feature "$name"
+      derive
       if [ "$asjson" -eq 0 ]; then stage_now; printf '%s %s %s%s %s score=%s' "$slug" "$phase" "$STATE" "$stagenote" "$action" "${score:--}"; status_links; printf '\n'
       else
         printf '%s{"slug":' "$sep"; json "$slug"; printf ',"phase":'; json "$phase"; printf ',"state":'; json "$STATE"; printf ',"action":'; json "$action"; printf ',"score":'; json "$score"; printf ',"route":'; json "$dest"
@@ -579,16 +581,6 @@ case "$command" in
     esac
     for id in "${ids[@]}"; do case " $scored " in *" $id "*) :;; *) scored="${scored}${scored:+ }$id";; esac; done
     repoids=$(repo_ids); event; route="$dest $eid $scoring_entry $seq $reason"; score="$passed/$total $pct must $must_pass/$must_total"; save_state; log_event score "$dest" "$display_score${fail_display:+ · fail $fail_display}${blocked_display:+ · blocked $blocked_display} · $reason"; show_score;;
-  close)
-    closeat=; if [ "$#" -eq 5 ] && [ "$3" = --at ] && [ "$2" = shipped ]; then closeat=$4; set -- "$1" "$2" "$5"; fi; [ "$#" -eq 3 ] || die 'close <slug> shipped [--at stage]|dropped reason' 2; feature "$1"; mutable
-    note=$(one_line "$3"); [ -n "$note" ] || die 'close reason required' 2
-    [ ! -e "$STORE/archive/$slug" ] || die "archive already exists: $slug"
-    case "$2" in dropped) :;;
-      shipped)
-        shipping_checks; stage_close; memory_decision;;
-      *) die 'close result must be shipped or dropped' 2;;
-    esac
-    prune_logs; event; closed="$2 $ts $note"; save_state; log_event close "$2" "$note"; mkdir -p "$STORE/archive"; mv "$F" "$STORE/archive/$slug"
-    printf 'Archived %s (%s).\n' "$slug" "$2"; archived "$STORE/archive/$slug";;
+  close) close_command "$@";;
   *) die "unknown command: $command" 2;;
 esac

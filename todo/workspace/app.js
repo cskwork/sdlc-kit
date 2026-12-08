@@ -16,12 +16,14 @@ import {
 } from './i18n.js';
 import { icon } from './icons.js';
 import { createPrototypeView, isProjectPath } from './prototypes.js';
+import { createWikiView } from './wiki.js';
 import { parseDoc, viewerHtml, exportMarkdown, replyLine } from './plannotator.js';
 import {
   buildDecisionModel, sortRunsNewestFirst, kitStaleInfo, criticalAlerts, findLiveJudgeItem,
   normalizeFeedJudge, normalizeFeedDiscoveries, judgeVerdictsForKey, filterJudgeVerdicts, JUDGE_FILTERS,
   normalizeJudgePolicy, formatJudgePolicyCommand, judgePoliciesMatch,
   sortTasksByPriority, sortDoneNewestFirst, normalizeFeedJobs, formatRunJobCommand, isJobRunnable,
+  assessFeedFreshness, buildJobObservability, humanizeJobSummary, jobMatchesFilter, JOB_FILTERS,
   cleanDecisionTitle, FACTORY_FIX_TAG_RX,
   LANES_RANGE, normalizeHostTelemetry, normalizeParallelLanes, formatLanesCommand, evaluateLanesLoad,
   collectEvidenceItems, stripAtAGlanceEvidenceLine,
@@ -182,6 +184,7 @@ const S = {
   feedError: '',
   workspaceUpdatedAt: null,
   advisorBriefsUpdatedAt: null, // server revision of todo-advisors/briefs.json; a change means another writer touched it
+  wikiUpdatedAt: null, // server revision of the project wiki; a change refreshes an open, clean wiki view
   wsReadOnlyError: '',
   pendingExec: null, // frozen { id, version, path } while #run-dialog is open
   evidenceBlobs: new Map(), // "itemId::src" -> blob URL
@@ -203,6 +206,9 @@ const S = {
   chat: { room: GOAL_ROOM_ID, dm: null, advisorId: WINDOW_KIND === 'bot' && WINDOW_ID ? WINDOW_ID : 'ceo' },
   autoView: 'jobs',
   jobRuns: new Set(), // job ids whose manual run request is in flight
+  jobOpener: null, // { key, id }: data-testid of the control that opened the job history layer, for focus return
+  jobFilter: 'all', // Automation → Scheduled jobs status filter (JOB_FILTERS)
+  feedRefreshing: false,
   judgeFilter: 'all',
   judgeDraft: null, // unsaved Settings edits to S.ws.judgePolicy; null when Settings shows the saved policy
   host: null, // normalized CPU/memory telemetry from GET /api/workspace `host`; null on older servers
@@ -322,6 +328,8 @@ let saveTimer = null;
 let wsSavePending = 0;
 let wsSaveChain = Promise.resolve();
 let lastLocalWsAt = 0;
+/** Counts live feed snapshots, so a manual GET /api/feed that returns after one never rolls the feed back. */
+let liveFeedSeq = 0;
 function persistWorkspace(immediate = false) {
   cacheDisplayPrefs();
   if (S.wsReadOnlyError) {
@@ -447,12 +455,28 @@ async function loadWorkspace(silent = false) {
   }
 }
 
+/** Re-read only the quota cache (and host telemetry): S.ws stays as it is, so unsaved workspace edits survive. */
+async function refreshQuotasOnly() {
+  try {
+    const data = await api('/api/workspace');
+    S.quotas = Array.isArray(data?.quotas) ? data.quotas : [];
+    if (data && 'host' in data) S.host = normalizeHostTelemetry(data.host);
+  } catch (err) {
+    toast(tr('toast.wsLoadFail', { err: err.message }));
+  }
+  renderAutomation();
+}
+
 function applyPayload(data) {
   if (!data || typeof data !== 'object') return;
   if (Array.isArray(data.items)) S.items = data.items;
   if (data.kit && typeof data.kit === 'object') S.kit = data.kit;
-  if ('feed' in data) S.feed = data.feed;
-  if ('feedError' in data) S.feedError = data.feedError || '';
+  if ('feed' in data) {
+    // A live snapshot is newer than any GET /api/feed still in flight, and it clears a stale manual-refresh error.
+    liveFeedSeq++;
+    S.feed = data.feed;
+    S.feedError = typeof data.feedError === 'string' ? data.feedError : '';
+  } else if ('feedError' in data) S.feedError = data.feedError || '';
   if (typeof data.canExec === 'boolean') S.canExec = data.canExec;
   const prevWsAt = S.workspaceUpdatedAt;
   if (data.workspaceUpdatedAt != null) S.workspaceUpdatedAt = data.workspaceUpdatedAt;
@@ -464,6 +488,11 @@ function applyPayload(data) {
   // Briefs changed on disk (another tab, a scheduled tick), or the workspace did: settings, advice and the nav badge follow.
   const briefsMoved = prevBriefsAt !== null && S.advisorBriefsUpdatedAt !== prevBriefsAt;
   if (briefsMoved || (prevWsAt !== null && S.workspaceUpdatedAt !== prevWsAt)) void loadBriefs();
+  const prevWikiAt = S.wikiUpdatedAt;
+  if (data.wikiUpdatedAt != null) S.wikiUpdatedAt = data.wikiUpdatedAt;
+  // An agent rewrote wiki pages: reload the active view, never while the user has unsaved edits or an active request.
+  const wikiMoved = prevWikiAt !== null && S.wikiUpdatedAt !== prevWikiAt;
+  if (wikiMoved && S.tab === 'wiki' && wikiView && !wikiView.hasUnsaved() && !wikiView.isBusy()) void wikiView.refresh({ silent: true });
   // Keep selected decision valid and drop carried drafts for resolved items
   reconcileInboxSelection();
   renderAll();
@@ -903,6 +932,7 @@ function setTab(id) {
   if (changed) {
     if (main) main.scrollTop = S.tabScroll[id] ?? 0;
     if (id === 'prototypes') void prototypeView?.refresh();
+    if (id === 'wiki' && !wikiView?.hasUnsaved()) void wikiView?.refresh({ silent: true });
     if (id === 'advisors' && S.briefs.loaded && Date.now() - S.briefs.fetchedAt > 30000) void loadBriefs();
   }
 }
@@ -1878,8 +1908,10 @@ function renderBriefViews() {
   if (WINDOW_KIND) return;
   renderNav();
   if (S.tab === 'advisors') renderAdvisors();
+  // The advisor-brief timer is a scheduled job too: its card, lane and drawer follow the briefs state.
+  if (S.tab === 'automation' && S.autoView === 'jobs') renderAutomation();
   const dlg = activeDetailDialog();
-  if (dlg && (S.layer.kind === 'adv-settings' || S.layer.kind === 'adv-evidence')) renderActiveLayer(dlg);
+  if (dlg && (S.layer.kind === 'adv-settings' || S.layer.kind === 'adv-evidence' || S.layer.kind === 'job')) renderActiveLayer(dlg);
 }
 
 async function loadBriefs() {
@@ -2940,9 +2972,11 @@ function renderAutomation() {
   if (feedJudge) views.push(['judge', tr('auto.tab.judge'), `${feedJudge.stats.decided}/${feedJudge.stats.total}`]);
   if (disc) views.push(['discoveries', tr('auto.tab.discoveries'), `${disc.pending}/${disc.recent.length}`]);
   if (!views.some(([id]) => id === S.autoView)) S.autoView = 'jobs';
+  // The board's advisor-brief timer is one of the scheduled jobs: read its real state even before Advisors opens.
+  if (!WINDOW_KIND && !S.briefs.loaded && !S.briefs.loading) void loadBriefs();
   preserve(panel, () => {
     panel.innerHTML = `
-      ${viewHead('automation', tr('auto.title'), S.feed?.source ? tr('auto.subFeed', { source: S.feed.source }) : tr('auto.subEmpty'))}
+      ${viewHead('automation', tr('auto.title'), S.feed?.source ? tr('auto.subFeed', { source: S.feed.source }) : tr('auto.subEmpty'), feedFreshnessHtml())}
       <div class="strip">
         <p class="strip-text"><span class="dot${status?.state === 'running' ? ' dot-working' : ''}" aria-hidden="true"></span>
           ${h(status?.text || tr('auto.idle'))}${status?.nextRunAt ? ` · ${h(tr('auto.nextRun'))} <span class="mono">${h(String(status.nextRunAt).slice(11, 16))}</span>` : ''}</p>
@@ -2960,6 +2994,7 @@ function renderAutomation() {
       </div>
       <div id="auto-panel" role="tabpanel" aria-labelledby="atab-${S.autoView}">${renderAutoSubpanel({ feedJudge, disc, liveJudge })}</div>`;
   });
+  applyTimelinePositions(panel);
 }
 
 /* ───────────── Judge transparency & self-discovered issues (feed.judge / feed.discoveries) ───────────── */
@@ -3428,32 +3463,319 @@ function jobRunButtonHtml(j, feedJob, cls = 'btn btn-quiet', label = tr('auto.no
   return `<button type="button" class="${cls}" data-testid="job-run-${h(j.id)}" data-action="job-run" data-id="${h(j.id)}"${busy ? ' disabled aria-busy="true"' : ''}>${h(busy ? tr('auto.running') : label)}</button>`;
 }
 
-function jobRowHtml(j, feedJob) {
-  const adv = advisorById(j.ownerAdvisorId);
-  const sd = schedDisplay(j);
-  const live = jobLiveState(feedJob);
-  const tipId = `job-tip-${j.id}`;
-  const title = sd.desc
-    ? `<span class="job-title-wrap"><button type="button" class="job-title-btn" aria-describedby="${h(tipId)}" title="${h(sd.desc)}">${h(sd.name)} <span class="job-info-mark" aria-hidden="true">?</span></button><span class="job-tip" id="${h(tipId)}" role="tooltip">${h(sd.desc)}</span></span>`
-    : `<span>${h(sd.name)}</span>`;
-  return `<li class="li job" data-testid="job-${h(j.id)}">
-    <span class="li-main">${title}
-      <span class="meta">${h(sd.cadence)} · ${h(handleOf(j.ownerAdvisorId))} · ${h(modelTag(adv?.model, adv?.effort))}${j.lastRequestedAt ? ` · ${h(tr('auto.lastReq', { at: j.lastRequestedAt }))}` : ''}</span>
-      ${live ? `<span class="meta job-live"><span class="status ${live.cls}">${h(live.text)}</span>${feedJob.summary ? `<span class="job-summary">${h(feedJob.summary)}</span>` : ''}</span>` : ''}
-    </span>
-    <span class="status${j.enabled ? ' tone-live' : ''}">${h(j.enabled ? tr('auto.modeScheduled') : tr('auto.modeManual'))}</span>
-    <button type="button" class="switch-row switch-only" role="switch" aria-checked="${Boolean(j.enabled)}" data-action="job-toggle" data-id="${h(j.id)}"><span class="vh">${h(sd.name)}</span><span class="switch" aria-hidden="true"></span></button>
-    ${jobRunButtonHtml(j, feedJob)}
+/* ───────────── Scheduled jobs: today's timeline & status board (all from live feed / quotas / briefs) ───────────── */
+const OBS_STATE_ICON = { running: 'rotate', fail: 'x', missed: 'clock', ok: 'check', manual: 'pause', idle: 'clock', unwired: 'alert' };
+const OBS_AXIS_HOURS = [0, 6, 12, 18, 24];
+const OBS_NEAR_NOW_PCT = 7;
+const OBS_TICK_MS = 30000;
+
+/** The advisor-brief state in the shape buildJobObservability reads; null until /api/advisor-briefs has answered. */
+function briefsObsInput() {
+  const d = S.briefs.data;
+  if (!d) return S.briefs.loaded ? { enabled: false, schedule: 'weekday', lastError: S.briefs.error || '' } : null;
+  return {
+    enabled: d.config.enabled, schedule: d.config.schedule, scanning: S.briefs.scanning || d.busy,
+    scanStartedAt: d.scanStartedAt || '', scheduleActiveSince: d.config.scheduleActiveSince || d.config.updatedAt || '',
+    lastScanAt: d.lastScan.at, lastError: d.error || S.briefs.error || '',
+    advised: d.lastScan.advised.length, silent: d.lastScan.silent.length, failed: d.lastScan.failed.length,
+    activeAdvice: liveAdvices().length, nextRunAt: d.nextRunAt,
+  };
+}
+
+function jobObservability() {
+  return buildJobObservability({
+    schedules: S.ws.schedules, feed: S.feed, quotas: S.quotas, briefs: briefsObsInput(),
+    liveJudge: findLiveJudgeItem(S.items), jobRuns: S.jobRuns, now: new Date(), lang: L(),
+  });
+}
+
+/** Name, cadence and tooltip for a job record, including the board's own advisor-brief timer. */
+function obsDisplay(rec) {
+  if (rec.id === 'advisor-brief') {
+    const sched = S.briefs.data?.config.schedule || 'weekday';
+    return { name: tr('obs.briefName'), cadence: tr(`advb.sched.${sched}`), desc: tr('obs.briefDesc') };
+  }
+  const j = S.ws.schedules.find(x => x.id === rec.id);
+  return j ? schedDisplay(j) : { name: rec.id, cadence: '', desc: '' };
+}
+
+const fmtAge = sec => (sec < 60 ? tr('obs.ageNow') : sec < 3600 ? tr('obs.ageMin', { n: Math.floor(sec / 60) }) : tr('obs.ageHour', { n: Math.floor(sec / 3600) }));
+const fmtDurSec = sec => {
+  if (sec === null || sec === undefined) return '';
+  if (sec < 60) return tr('obs.durSec', { n: sec });
+  if (sec < 3600) return tr('obs.durMin', { m: Math.floor(sec / 60), s: sec % 60 });
+  return tr('obs.durHour', { h: Math.floor(sec / 3600), m: Math.floor((sec % 3600) / 60) });
+};
+const fmtIn = min => (min < 60 ? tr('obs.inMin', { n: min }) : tr('obs.inHour', { h: Math.floor(min / 60), m: min % 60 }));
+const localStamp = iso => {
+  const d = new Date(iso);
+  if (!iso || Number.isNaN(d.getTime())) return '';
+  const p = n => String(n).padStart(2, '0');
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+
+const feedPillInner = f => `${icon(f.state === 'fresh' ? 'check' : 'alert', 16)}<span>${h(f.state === 'missing' ? tr('obs.feedMissing')
+  : f.ageSec === null ? tr('obs.feedUnknown')
+  : tr(f.state === 'fresh' ? 'obs.feedFresh' : 'obs.feedStale', { age: fmtAge(f.ageSec) }))}</span>`;
+
+function feedFreshnessHtml() {
+  const f = assessFeedFreshness(S.feed);
+  return `<span class="feed-pill is-${f.state}" data-testid="feed-pill" data-obs-clock="age"${f.generatedAt ? ` title="${h(f.generatedAt)}"` : ''}>${feedPillInner(f)}</span>
+    <button type="button" class="btn${f.state === 'fresh' ? ' btn-quiet' : ''} feed-refresh" data-testid="feed-refresh" data-action="feed-refresh"${S.feedRefreshing ? ' aria-busy="true" aria-disabled="true"' : ''}>${icon('rotate', 18)}<span>${h(tr('obs.feedRefresh'))}</span></button>`;
+}
+
+function obsBadgeHtml(status) {
+  return `<span class="sbadge st-${status}">${icon(OBS_STATE_ICON[status] || 'clock', 16)}<span>${h(tr(`obs.st.${status}`))}</span></span>`;
+}
+
+function obsRunnerHtml(runner) {
+  return `<span class="runner-chip rn-${runner}">${icon(runner === 'factory' ? 'cpu' : runner === 'board' ? 'clock' : 'alert', 16)}<span>${h(tr(`obs.runner.${runner}`))}</span></span>`;
+}
+
+function obsNextText(rec) {
+  const n = rec.next;
+  if (rec.dueNow) return tr('obs.dueNow');
+  if (!n.at) return tr(rec.nextKnown ? 'obs.noNext' : 'obs.nextUnknown');
+  if (!n.isToday) return tr('obs.nextDay', { at: localStamp(rec.nextRunAt) });
+  return tr('obs.nextIn', { at: n.labelHHMM, in: fmtIn(n.inMin) });
+}
+
+function obsFilterHtml(counts) {
+  return `<div class="obs-filter" role="group" aria-label="${h(tr('obs.filterAria'))}" data-testid="obs-filter">${JOB_FILTERS
+    .filter(f => f !== 'idle' || counts.idle > 0)
+    .map(f => `<button type="button" class="chip obs-chip" data-testid="obs-filter-${f}" data-action="obs-filter" data-id="${f}" aria-pressed="${S.jobFilter === f}"><span>${h(tr(`obs.filter.${f}`))}</span><span class="count">${counts[f]}</span></button>`).join('')}</div>`;
+}
+
+function obsLaneLabel(rec, name) {
+  const n = kind => rec.todayMarks.filter(m => m.kind === kind).reduce((s, m) => s + (m.count || 1), 0);
+  const today = ['ok', 'fail', 'missed', 'running'].filter(k => n(k)).map(k => tr('obs.countOf', { label: tr(`obs.mk.${k}`), n: n(k) }));
+  return [
+    `${name}, ${tr(`obs.st.${rec.status}`)}`,
+    today.length ? tr('obs.laneToday', { parts: today.join(', ') }) : tr('obs.laneNone'),
+    obsNextText(rec),
+    tr('obs.laneOpen'),
+  ].join('. ');
+}
+
+function obsTimelineHtml(jobs) {
+  const now = new Date();
+  const p = v => String(v).padStart(2, '0');
+  const nowLabel = `${p(now.getHours())}:${p(now.getMinutes())}`;
+  const date = `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+  const legend = ['ok', 'fail', 'missed', 'running', 'next', 'act'];
+  return `<section class="tl" id="obs-tl" data-testid="obs-timeline" aria-labelledby="obs-tl-h">
+    <div class="tl-head">
+      <h2 class="sub-title" id="obs-tl-h">${h(tr('obs.tlTitle'))} <span class="meta mono">${h(tr('obs.tlRange', { date }))}</span></h2>
+      <ul class="tl-legend" aria-label="${h(tr('obs.legendAria'))}">${legend.map(k => `<li><i class="mk mk-${k}" aria-hidden="true"></i><span>${h(tr(`obs.mk.${k}`))}</span></li>`).join('')}</ul>
+    </div>
+    <div class="tl-grid">
+      <div class="tl-axis" aria-hidden="true"><span class="tl-axis-pad"></span><span class="tl-scale"><span class="tl-rail">
+        ${OBS_AXIS_HOURS.map(hr => `<span class="tl-hr" data-x="${(hr / 24) * 100}">${p(hr)}:00</span>`).join('')}
+        <span class="tl-now-label mono" data-obs-clock="now">${h(tr('obs.now', { at: nowLabel }))}</span>
+      </span></span></div>
+      <ul class="tl-lanes">${jobs.map(rec => {
+        const name = obsDisplay(rec).name;
+        const dim = !jobMatchesFilter(rec.status, S.jobFilter);
+        return `<li class="tl-row${dim ? ' is-dim' : ''}">
+          <button type="button" class="tl-lane tl-${rec.status}" data-testid="obs-lane-${h(rec.id)}" data-action="job-history" data-id="${h(rec.id)}" aria-haspopup="dialog" aria-label="${h(obsLaneLabel(rec, name))}">
+            <span class="tl-lane-label" aria-hidden="true">${icon(OBS_STATE_ICON[rec.status] || 'clock', 16)}<span>${h(name)}</span></span>
+            <span class="tl-track" aria-hidden="true"><span class="tl-rail">${rec.todayMarks.map(m => `<i class="mk mk-${m.kind}" data-x="${((m.min / 1440) * 100).toFixed(3)}"${m.kind === 'next' && Number.isFinite(m.atMs) ? ` data-at-ms="${m.atMs}"` : ''} title="${h(m.tip)}"></i>`).join('')}</span></span>
+          </button></li>`;
+      }).join('')}</ul>
+      <span class="tl-now-line" aria-hidden="true"></span>
+    </div>
+    <p class="meta tl-hint">${h(tr('obs.tlHint'))}</p>
+  </section>`;
+}
+
+/** Outcome marks for the last few real runs; one honest line when there are none (no decorative sparkline). */
+function obsRecentHtml(rec) {
+  const runs = rec.recentRuns.slice(0, 7);
+  if (!runs.length) return `<p class="meta job-card-runs">${h(tr('obs.noRuns'))}</p>`;
+  return `<div class="job-card-runs"><span class="meta">${h(tr('obs.recentAria', { n: runs.length }))}</span>
+    <ol class="run-marks">${[...runs].reverse().map(r => {
+      const tip = [localStamp(r.at), tr(`obs.mk.${r.outcome === 'unknown' ? 'unknown' : r.outcome}`), fmtDurSec(r.durationSec)].filter(Boolean).join(' · ');
+      return `<li><i class="mk mk-${r.outcome}" title="${h(tip)}" aria-hidden="true"></i><span class="vh">${h(tip)}</span></li>`;
+    }).join('')}</ol>
+    ${rec.lastRunAt ? `<span class="meta mono">${h(tr('obs.last', { at: localStamp(rec.lastRunAt) }))}${rec.durationSec !== null ? ` · ${h(fmtDurSec(rec.durationSec))}` : ''}</span>` : ''}</div>`;
+}
+
+function obsLineText(rec) {
+  if (rec.status === 'running') return rec.liveStep || rec.summary || tr('auto.jobRunning');
+  if (rec.status === 'unwired') return tr('obs.unwiredShort');
+  if (rec.id === 'advisor-brief' && !S.briefs.data) return tr('obs.briefLoading');
+  return rec.summary || (rec.status === 'manual' ? tr('auto.modeManual') : tr('obs.noRuns'));
+}
+
+function obsRunButtonHtml(rec, name) {
+  const busy = rec.id === 'advisor-brief' ? Boolean(S.briefs.scanning || S.briefs.data?.busy)
+    : rec.id === 'quota' ? S.jobRuns.has('quota')
+    : S.jobRuns.has(rec.id) || rec.status === 'running';
+  const retry = rec.status === 'fail' || rec.status === 'missed';
+  // Advisor scans need the Claude Code or Codex CLI: without one, say why instead of a button that silently fails.
+  const noCli = rec.id === 'advisor-brief' && Boolean(S.briefs.data) && !(S.briefs.data.engines || []).length;
+  const label = noCli ? `${tr('obs.runAria', { name })}. ${tr('obs.briefNoCli')}` : tr('obs.runAria', { name });
+  const off = busy ? ' disabled aria-busy="true"' : noCli ? ` disabled aria-disabled="true" title="${h(tr('obs.briefNoCli'))}"` : '';
+  return `<button type="button" class="btn${retry && !noCli ? '' : ' btn-quiet'} job-run-btn" data-testid="job-run-${h(rec.id)}" data-action="job-run" data-id="${h(rec.id)}" aria-label="${h(label)}"${off}>${icon(busy ? 'rotate' : 'play', 18)}<span>${h(busy ? tr('auto.running') : tr('auto.noteRun'))}</span></button>`;
+}
+
+/**
+ * The schedule switch says what it really changes: the advisor timer's `config.enabled` (disabled while Advisors
+ * settings pick the manual schedule), or for factory jobs only this board's preference, since an external cron or
+ * launchd decides the real run times.
+ */
+function obsSwitchHtml(rec, name) {
+  // Only the board's own advisor timer is a real scheduler; every factory switch edits workspace.json alone.
+  const pref = !rec.boardTimer;
+  const hint = rec.switchDisabled ? tr('obs.switchManualHint') : pref ? tr('obs.switchPrefHint') : '';
+  const label = [tr('obs.switchAria', { name }), hint].filter(Boolean).join('. ');
+  const text = pref ? tr(rec.enabled ? 'obs.prefOn' : 'obs.prefOff') : tr(rec.enabled ? 'auto.modeScheduled' : 'auto.modeManual');
+  return `<button type="button" class="job-switch" role="switch" aria-checked="${rec.enabled}" data-testid="job-toggle-${h(rec.id)}" data-action="job-toggle" data-id="${h(rec.id)}" aria-label="${h(label)}"${hint ? ` title="${h(hint)}"` : ''}${rec.switchDisabled ? ' disabled aria-disabled="true"' : ''}><span class="switch" aria-hidden="true"></span><span class="job-switch-text" aria-hidden="true">${h(text)}</span></button>`;
+}
+
+function obsTitleHtml(rec, sd, tag = 'h3', idAttr = '') {
+  const tipId = `job-tip-${rec.id}${tag === 'h2' ? '-d' : ''}`;
+  const inner = sd.desc
+    ? `<span class="job-title-wrap"><button type="button" class="job-title-btn" aria-describedby="${h(tipId)}">${h(sd.name)} <span class="job-info-mark" aria-hidden="true">?</span></button><span class="job-tip" id="${h(tipId)}" role="tooltip">${h(sd.desc)}</span></span>`
+    : h(sd.name);
+  return `<${tag} class="job-card-title"${idAttr}>${inner}</${tag}>`;
+}
+
+function obsCardHtml(rec) {
+  const sd = obsDisplay(rec);
+  const j = S.ws.schedules.find(x => x.id === rec.id);
+  const metaParts = [sd.cadence, handleOf(rec.ownerAdvisorId), tr(`obs.runner.${rec.runner}`), j?.lastRequestedAt ? tr('auto.lastReq', { at: j.lastRequestedAt }) : ''].filter(Boolean);
+  return `<li class="job-card is-${rec.status}" data-testid="job-${h(rec.id)}" data-status="${rec.status}">
+    <div class="job-card-head">${obsTitleHtml(rec, sd)}${obsBadgeHtml(rec.status)}</div>
+    <p class="meta job-card-meta">${h(metaParts.join(' · '))}</p>
+    <p class="job-card-line">${h(obsLineText(rec))}</p>
+    ${rec.cause ? `<p class="meta job-card-cause">${h(rec.cause)}</p>` : ''}
+    <p class="meta job-card-next">${icon('clock', 16)}<span class="mono" data-obs-next="${h(rec.id)}">${h(obsNextText(rec))}</span></p>
+    ${obsRecentHtml(rec)}
+    <div class="job-card-foot">${obsSwitchHtml(rec, sd.name)}
+      <span class="job-card-acts">${obsRunButtonHtml(rec, sd.name)}<button type="button" class="btn btn-quiet" data-testid="job-history-${h(rec.id)}" data-action="job-history" data-id="${h(rec.id)}" aria-haspopup="dialog" aria-label="${h(tr('obs.historyAria', { name: sd.name }))}">${icon('terminal', 18)}<span>${h(tr('obs.history'))}</span></button></span>
+    </div>
   </li>`;
+}
+
+function renderJobsBoard() {
+  const { jobs, counts } = jobObservability();
+  if (!JOB_FILTERS.includes(S.jobFilter)) S.jobFilter = 'all';
+  if (S.jobFilter === 'idle' && !counts.idle) S.jobFilter = 'all';
+  const shown = jobs.filter(rec => jobMatchesFilter(rec.status, S.jobFilter));
+  return `<p class="auto-note">${h(tr('auto.jobsNote'))}</p>
+    ${obsFilterHtml(counts)}
+    ${obsTimelineHtml(jobs)}
+    <section class="jobs-board" aria-labelledby="obs-board-h">
+      <h2 class="sub-title" id="obs-board-h">${h(tr('obs.boardTitle'))} <span class="count">${shown.length}</span></h2>
+      ${shown.length ? `<ul class="list jobs-list">${shown.map(obsCardHtml).join('')}</ul>`
+        : `<p class="empty-line">${h(tr('obs.emptyFilter'))} <button type="button" class="btn btn-quiet btn-inline" data-action="obs-filter" data-id="all">${h(tr('obs.showAll'))}</button></p>`}
+    </section>`;
+}
+
+/**
+ * Timeline coordinates are numbers, and the CSP forbids style attributes, so they go in through CSSOM after render:
+ * `--x` per mark and hour label, `--now` for the continuous hairline, `--now-label` clamped so the pill stays inside
+ * the track, and hour labels within 7% of now fade out so text never overlaps.
+ */
+function applyTimelinePositions(root) {
+  const tl = root?.querySelector('#obs-tl');
+  if (!tl) return;
+  const now = new Date();
+  const nowPct = ((now.getHours() * 60 + now.getMinutes()) / 1440) * 100;
+  tl.style.setProperty('--now', nowPct.toFixed(3));
+  tl.style.setProperty('--now-label', Math.min(96, Math.max(4, nowPct)).toFixed(3));
+  for (const el of $$('[data-x]', tl)) el.style.setProperty('--x', el.dataset.x);
+  for (const el of $$('.tl-hr', tl)) el.classList.toggle('is-near-now', Math.abs(Number(el.dataset.x) - nowPct) < OBS_NEAR_NOW_PCT);
+}
+
+function obsVerdictHtml(rec) {
+  const kicker = tr(`obs.verdict.${rec.status}`);
+  const text = rec.status === 'unwired' ? tr('obs.unwiredHelp', { id: rec.id }) : obsLineText(rec);
+  const last = rec.lastRunAt ? tr('obs.last', { at: localStamp(rec.lastRunAt) }) + (rec.durationSec !== null ? ` · ${fmtDurSec(rec.durationSec)}` : '') : '';
+  return `<div class="job-verdict is-${rec.status}" data-testid="job-verdict">
+    <p class="job-verdict-kicker">${icon(OBS_STATE_ICON[rec.status] || 'clock', 18)}<span>${h(kicker)}</span></p>
+    <p class="job-verdict-text">${h(text)}</p>
+    ${rec.cause ? `<p class="job-verdict-cause">${h(rec.cause)}</p>` : ''}
+    ${last ? `<p class="meta mono">${h(last)}</p>` : ''}
+  </div>`;
+}
+
+/**
+ * A run's identity slug, stable when newer runs push it down the list: a hash of its own facts (time, label, key,
+ * outcome, source), never its list position. `seen` adds a suffix only for identical duplicates in the same list.
+ */
+function runStableId(recId, r, seen = null) {
+  const facts = `${recId}|${r.at}|${r.endAt || ''}|${r.label}|${r.key}|${r.outcome}|${r.source}`;
+  let hash = 0x811c9dc5;
+  for (let k = 0; k < facts.length; k++) hash = Math.imul(hash ^ facts.charCodeAt(k), 0x01000193) >>> 0;
+  const base = `${String(recId).replace(/[^\w-]/g, '_')}-${hash.toString(36)}`;
+  if (!seen) return base;
+  const n = seen.get(base) || 0;
+  seen.set(base, n + 1);
+  return n ? `${base}-${n}` : base;
+}
+
+function obsRunRowHtml(rec, r, kind = 'run', seen = null) {
+  const sid = runStableId(rec.id, r, seen);
+  const keepKey = `obs-${kind}:${sid}`;
+  const outcome = r.outcome === 'unknown' ? 'unknown' : r.outcome;
+  const title = [r.label, r.key].filter(Boolean).join(' · ');
+  const body = humanizeRunSummary(rec, r);
+  return `<li><details class="job-run-fold rn-${outcome}" data-keep="${h(keepKey)}" ${S.open.has(keepKey) ? 'open' : ''}>
+    <summary id="obs-${kind}-sum-${h(sid)}">${icon('down', 18, 'chev')}<span class="job-run-sum"><i class="mk mk-${outcome}" aria-hidden="true"></i><span class="job-run-out">${h(tr(`obs.mk.${outcome}`))}</span><span class="mono">${h(localStamp(r.at))}</span>${r.durationSec !== null ? `<span class="meta mono">${h(fmtDurSec(r.durationSec))}</span>` : ''}${title ? `<span class="meta">${h(title)}</span>` : ''}</span></summary>
+    <div class="job-run-body">
+      ${body ? `<p>${h(body)}</p>` : ''}
+      <p class="meta">${h(tr('obs.runSource', { src: r.source }))}</p>
+      <pre class="term">${h(JSON.stringify(r.raw, null, 2) || '')}</pre>
+    </div>
+  </details></li>`;
+}
+
+const humanizeRunSummary = (rec, r) => humanizeJobSummary(r.summary, rec.id, L());
+
+function renderJobDetail(host, id) {
+  const rec = jobObservability().jobs.find(x => x.id === id);
+  if (!rec) {
+    host.innerHTML = `<header class="drawer-head"><h2 id="layer-title">${h(tr('task.notFound'))}</h2>${layerCloseBtn(host)}</header>`;
+    return;
+  }
+  const sd = obsDisplay(rec);
+  const runSeen = new Map();
+  const actSeen = new Map();
+  preserve(host, () => {
+    host.innerHTML = `
+      <header class="drawer-head">
+        <div class="job-detail-head">
+          ${obsTitleHtml(rec, sd, 'h2', ' id="layer-title"')}
+          <p class="job-detail-tags">${obsBadgeHtml(rec.status)}${obsRunnerHtml(rec.runner)}<span class="meta">${h([sd.cadence, handleOf(rec.ownerAdvisorId)].filter(Boolean).join(' · '))}</span><span class="meta mono" data-obs-next="${h(rec.id)}">${h(obsNextText(rec))}</span></p>
+        </div>
+        ${layerCloseBtn(host)}
+      </header>
+      <div class="drawer-body job-detail">
+        ${obsVerdictHtml(rec)}
+        <div class="job-detail-acts">${obsSwitchHtml(rec, sd.name)}${obsRunButtonHtml(rec, sd.name)}</div>
+        <section aria-labelledby="job-runs-h">
+          <h3 class="sub-title" id="job-runs-h">${h(tr('obs.runsTitle'))} <span class="count">${rec.runCount}</span></h3>
+          ${rec.recentRuns.length ? `<ol class="job-runs">${rec.recentRuns.map(r => obsRunRowHtml(rec, r, 'run', runSeen)).join('')}</ol>` : `<p class="empty-line">${h(tr('obs.noRuns'))}</p>`}
+        </section>
+        ${rec.activityCount ? `<section aria-labelledby="job-act-h">
+          <h3 class="sub-title" id="job-act-h">${h(tr('obs.activityTitle'))} <span class="count">${rec.activityCount}</span></h3>
+          <p class="meta">${h(tr('obs.activityNote'))}</p>
+          <ol class="job-runs">${rec.activityRuns.map(r => obsRunRowHtml(rec, r, 'act', actSeen)).join('')}</ol>
+        </section>` : ''}
+        <details class="job-run-fold job-raw" data-keep="jobraw:${h(rec.id)}" ${S.open.has(`jobraw:${rec.id}`) ? 'open' : ''}>
+          <summary id="obs-raw-${h(rec.id)}-0">${icon('down', 18, 'chev')}<span>${h(tr('obs.rawTitle'))}</span><span class="meta">${rec.rawSources.length}</span></summary>
+          <div class="job-run-body">${rec.rawSources.length ? rec.rawSources.map(s => `<p class="meta mono">${h(s.label)}</p><pre class="term">${h(JSON.stringify(s.data, null, 2))}</pre>`).join('') : `<p class="meta">${h(tr('obs.rawNone'))}</p>`}</div>
+        </details>
+      </div>`;
+  });
 }
 
 function renderAutoSubpanel({ feedJudge = null, disc = null, liveJudge = null } = {}) {
   if (S.autoView === 'judge' && feedJudge) return renderJudgePanel(feedJudge, liveJudge);
   if (S.autoView === 'discoveries' && disc) return renderDiscoveriesPanel(disc);
-  if (S.autoView === 'jobs') {
-    const feedJobs = normalizeFeedJobs(S.feed);
-    return `<p class="auto-note">${h(tr('auto.jobsNote'))}</p><ul class="list jobs-list">${S.ws.schedules.map(j => jobRowHtml(j, feedJobs[j.id])).join('')}</ul>`;
-  }
+  if (S.autoView === 'jobs') return renderJobsBoard();
   if (S.autoView === 'limits') {
     const health = Array.isArray(S.feed?.health) ? S.feed.health : [];
     return `
@@ -3536,6 +3858,7 @@ function renderActiveLayer(host, kind = S.layer.kind, id = S.layer.id) {
   else if (kind === 'bot') renderBotDetail(host, id || S.chat.advisorId);
   else if (kind === 'org') renderOrgDetail(host);
   else if (kind === 'settings') renderSettingsContent(host);
+  else if (kind === 'job') renderJobDetail(host, id);
 }
 
 function renderSettingsHost() {
@@ -4012,6 +4335,7 @@ async function askAi(item, question) {
 
 /* ───────────── Master Render ───────────── */
 let prototypeView;
+let wikiView = null;
 
 function prototypeRevisionOf(item) {
   return item?.sdlc?.slug?.match(/^prototype-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/)?.[1] || '';
@@ -4134,6 +4458,12 @@ function renderCurrentPanel() {
       advisorName: id => advName(advisorById(id)), revealItem: revealPrototypeItem,
     });
     prototypeView.render(L());
+  }
+  else if (S.tab === 'wiki') {
+    wikiView ||= createWikiView($('#panel-wiki'), {
+      api, h, icon, viewHead, renderMarkdown, addCopyButtons, toast, copyText: copyCommandText, authToken: () => AUTH_TOKEN,
+    });
+    wikiView.render(L());
   }
   else if (S.tab === 'automation') renderAutomation();
   else if (S.tab === 'skills') renderSkills();
@@ -4711,10 +5041,65 @@ const ACTIONS = {
     $('#atab-judge')?.focus({ preventScroll: true });
   },
   'job-toggle': el => {
+    // A disabled switch changes nothing (the advisor timer while Advisors settings choose the manual schedule).
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') return;
+    // The board's own advisor-brief timer saves through the briefs config, like the Advisors switch.
+    if (el.dataset.id === 'advisor-brief') return ACTIONS['advb-auto']();
     const j = S.ws.schedules.find(x => x.id === el.dataset.id);
-    if (j) { j.enabled = !j.enabled; persistWorkspace(true); renderAutomation(); }
+    if (j) { j.enabled = !j.enabled; persistWorkspace(true); renderAutomation(); renderOpenDetail(); }
+  },
+  'obs-filter': el => {
+    S.jobFilter = JOB_FILTERS.includes(el.dataset.id) ? el.dataset.id : 'all';
+    renderAutomation();
+    $(`[data-testid="obs-filter-${S.jobFilter}"]`)?.focus({ preventScroll: true });
+  },
+  'job-history': el => {
+    const id = el.dataset.id || '';
+    if (!id) return;
+    S.jobOpener = { key: el.dataset.testid || `obs-lane-${id}`, id };
+    openLayerDialog(S.ws.prefs.detailMode === 'popup' ? 'sheet' : 'drawer', 'job', id);
+  },
+  'feed-refresh': async () => {
+    if (S.feedRefreshing) return;
+    S.feedRefreshing = true;
+    renderAutomation();
+    try {
+      // GET /api/feed rereads the sidecar from disk on both servers and reports a read error instead of HTTP 200 silence.
+      const seqBefore = liveFeedSeq;
+      const data = await api('/api/feed');
+      const got = Date.parse(data?.feed?.generatedAt);
+      const have = Date.parse(S.feed?.generatedAt);
+      const older = Number.isFinite(got) && Number.isFinite(have) && got < have;
+      // A live snapshot arrived while the GET was in flight, or the reread is older: keep the newer data.
+      if (liveFeedSeq === seqBefore && !older) {
+        S.feed = data?.feed ?? null;
+        S.feedError = data?.error || '';
+      }
+      if (!WINDOW_KIND) void loadBriefs();
+      toast(S.feedError ? tr('obs.feedRefreshFail', { err: S.feedError }) : !S.feed ? tr('obs.feedNone') : tr('obs.feedRefreshed'));
+    } catch (err) {
+      toast(tr('obs.feedRefreshFail', { err: err?.message || String(err) }));
+    } finally {
+      S.feedRefreshing = false;
+      renderAutomation();
+      renderOpenDetail();
+    }
   },
   'job-run': async el => {
+    if (el.dataset.id === 'advisor-brief') {
+      if (!briefData()) { void loadBriefs(); return; }
+      if (!briefData().engines.length) { toast(tr('obs.briefNoCli')); return; }
+      return runBriefScan();
+    }
+    if (el.dataset.id === 'quota') {
+      // Limits are read by the board itself: re-reading the workspace refreshes the quota cache now.
+      if (S.jobRuns.has('quota')) return;
+      S.jobRuns.add('quota');
+      renderAutomation();
+      if (S.layer.kind === 'job' && S.layer.id === 'quota') renderOpenDetail();
+      try { await refreshQuotasOnly(); } finally { S.jobRuns.delete('quota'); renderAutomation(); renderOpenDetail(); }
+      return;
+    }
     const j = S.ws.schedules.find(x => x.id === el.dataset.id);
     if (!j || S.jobRuns.has(j.id)) return;
     j.lastRequestedAt = timeShort();
@@ -4729,6 +5114,7 @@ const ACTIONS = {
     }
     S.jobRuns.add(j.id);
     renderAutomation();
+    if (S.layer.kind === 'job' && S.layer.id === j.id) renderOpenDetail();
     try {
       await sendItemOp('reply', liveJudge.item, { text: formatRunJobCommand(j.id) });
       // Only promise a start time when the factory feed reports this job, i.e. it understands run-job.
@@ -4738,6 +5124,7 @@ const ACTIONS = {
     } finally {
       S.jobRuns.delete(j.id);
       renderAutomation();
+      if (S.layer.kind === 'job' && S.layer.id === j.id) renderOpenDetail();
     }
   },
   'skill-view': el => { S.skills.view = el.dataset.id; renderSkills(); },
@@ -5232,7 +5619,8 @@ function isWorkspaceBusy() {
   const briefBusy = S.briefs.scanning || S.carriedDrafts.followById.size > 0 || [...S.briefs.follow.values()].some(st => st.sending || st.draft.trim());
   const streaming = [...S.advisorChats.values()].some(c => c.sending) || briefBusy
     || [...S.asks.values()].some(a => a.streaming)
-    || Boolean(prototypeView?.isBusy?.());
+    || Boolean(prototypeView?.isBusy?.())
+    || Boolean(wikiView?.hasUnsaved() || wikiView?.isBusy());
   return Boolean(reply || askInput || chatInput || addInput || protoInput || streaming);
 }
 
@@ -5440,6 +5828,74 @@ setInterval(() => {
   const due = d?.config.enabled && d.nextRunAt && Date.parse(d.nextRunAt) <= Date.now();
   if (d?.busy || due) void loadBriefs();
 }, BRIEF_POLL_MS);
+
+/* ───────────── Scheduled jobs live clock ─────────────
+   Every 30 seconds the clock nodes move in place — the "now" label and hairline, hour-label fading, the feed age pill
+   and "next in N min" texts — without rebuilding the panel or an open drawer, so focus and open folds stay put. Only a
+   new local day re-renders, because today's lanes start over. Feed, briefs and run updates re-render as before. */
+let obsClockDay = new Date().toDateString();
+function tickObsClock() {
+  const today = new Date().toDateString();
+  const dlg = activeDetailDialog();
+  if (today !== obsClockDay) {
+    obsClockDay = today;
+    if (S.tab === 'automation' && S.autoView === 'jobs') renderAutomation();
+    if (dlg && S.layer.kind === 'job') renderActiveLayer(dlg);
+    return;
+  }
+  const panel = $('#panel-automation');
+  const hosts = [S.tab === 'automation' ? panel : null, dlg && S.layer.kind === 'job' ? dlg : null].filter(Boolean);
+  if (!hosts.length) return;
+  const now = new Date();
+  const p = v => String(v).padStart(2, '0');
+  const f = assessFeedFreshness(S.feed);
+  const recs = jobObservability().jobs;
+  const next = new Map(recs.map(rec => [rec.id, obsNextText(rec)]));
+  for (const host of hosts) {
+    for (const el of $$('[data-obs-clock="now"]', host)) el.textContent = tr('obs.now', { at: `${p(now.getHours())}:${p(now.getMinutes())}` });
+    for (const el of $$('[data-obs-clock="age"]', host)) { el.className = `feed-pill is-${f.state}`; el.innerHTML = feedPillInner(f); }
+    for (const el of $$('[data-obs-next]', host)) if (next.has(el.dataset.obsNext)) el.textContent = next.get(el.dataset.obsNext);
+    // Screen readers hear the same countdown and elapsed state as the lane, without a repaint that would move focus.
+    for (const rec of recs) {
+      const lane = host.querySelector(`[data-testid="obs-lane-${CSS.escape(rec.id)}"]`);
+      if (lane) lane.setAttribute('aria-label', obsLaneLabel(rec, obsDisplay(rec).name));
+    }
+    markElapsedSlots(host, now.getTime());
+    applyTimelinePositions(host);
+  }
+}
+setInterval(() => {
+  if (WINDOW_KIND || document.visibilityState !== 'visible') return;
+  tickObsClock();
+}, OBS_TICK_MS);
+
+/** A "Scheduled" marker whose time the live clock has passed is no longer a promise: mark it elapsed, outcome unconfirmed. */
+function markElapsedSlots(host, nowMs) {
+  for (const el of $$('.mk-next[data-at-ms]', host)) {
+    const at = Number(el.dataset.atMs);
+    if (!Number.isFinite(at) || at > nowMs || el.classList.contains('is-elapsed')) continue;
+    el.classList.add('is-elapsed');
+    const d = new Date(at);
+    el.title = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} · ${tr('obs.mk.elapsed')}`;
+  }
+}
+
+/**
+ * The job history layer returns focus to the control that opened it. A live repaint may have replaced that control
+ * while the layer was open, so the native return target is detached: find the same control again by its test id.
+ */
+for (const sel of ['#layer-drawer', '#layer-sheet']) {
+  $(sel)?.addEventListener('close', () => {
+    const opener = S.jobOpener;
+    S.jobOpener = null;
+    if (!opener || WINDOW_KIND) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected) return;
+    const target = $(`[data-testid="${CSS.escape(opener.key)}"]`)
+      || $(`[data-testid="obs-lane-${CSS.escape(opener.id)}"]`) || $('#atab-jobs');
+    target?.focus({ preventScroll: true });
+  });
+}
 
 /* ───────────── Bootstrap ───────────── */
 async function boot() {

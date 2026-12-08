@@ -850,6 +850,63 @@ test('S21: sync finds an archived shipped slug and retains its close note in Don
   assert.ok(core.load(file).items.some(item => item.id === a.id));
 });
 
+test('list --no-sync reads stored status and live working markers without starting bash', { skip: process.platform === 'win32' }, async t => {
+  const { root, file } = scratch(t);
+  const item = await core.add(file, 'Stored task', { project: root, slug: 'stored' });
+  const model = core.load(file);
+  Object.assign(model.items[0].sdlc, { phase: 'plan', state: 'READY', action: 'continue' });
+  writeFileSync(file, core.serialize(model));
+  const before = readFileSync(file), calls = join(root, 'bash.calls');
+  const now = new Date().toISOString();
+  writeFileSync(core.workingPath(file), JSON.stringify({ [item.id]: { what: 'checking', since: now, beat: now } }));
+  writeFileSync(join(root, 'bash'), `#!/bin/sh
+printf '%s\n' "$2 $3 $4" >> "$0.calls"
+printf '%s\n' '{"features":[{"slug":"stored","phase":"plan","state":"READY","action":"continue"}]}'
+`, { mode: 0o755 });
+  const options = { env: { PATH: root } };
+  const without = checkCode(await cli(file, ['list', '--json', '--no-sync'], options), 0).stdout;
+  const plain = checkCode(await cli(file, ['list', '--no-sync'], options), 0).stdout;
+  assert.equal(JSON.parse(without)[0].working.what, 'checking');
+  assert.match(plain, /\[workable\] Stored task/);
+  assert.ok(!existsSync(calls));
+  assert.deepEqual(readFileSync(file), before);
+  assert.equal(checkCode(await cli(file, ['list', '--json'], options), 0).stdout, without);
+  assert.equal(readFileSync(calls, 'utf8').trim(), 'status stored --json');
+});
+
+test('sync batches each project and retries missing, archived and failed batch statuses by slug', { skip: process.platform === 'win32' }, async t => {
+  const { root, file } = scratch(t), calls = join(root, 'sdlc.sh.calls'), other = join(root, 'other');
+  mkdirSync(other);
+  const prototype = 'prototype-12345678-1234-4123-8123-123456789abc';
+  writeFileSync(join(root, 'sdlc.sh'), `printf '%s:%s\n' "\${PWD##*/}" "$2" >> "$0.calls"
+case "$2" in
+  --json)
+    [ "\${PWD##*/}" != other ] || { printf 'old status script\n' >&2; exit 2; }
+    printf '%s\n' '{"features":[{"slug":"active","phase":"plan","state":"READY","action":"go"},{"slug":"constructor","phase":"intent","state":"NEEDS-HUMAN","action":"approve"}]}' ;;
+  archived) printf '%s\n' '{"features":[{"slug":"archived","phase":"done","state":"DONE","action":"shipped earlier"}]}' ;;
+  missing) printf 'sdlc: feature not found: missing\nretry later\n' >&2; exit 2 ;;
+  prototype-*) printf 'sdlc: feature not found: %s\n' "$2" >&2; exit 2 ;;
+  constructor) printf '{"features":[{"slug":"%s","phase":"intent","state":"NEEDS-HUMAN","action":"approve"}]}\n' "$2" ;;
+  *) printf '{"features":[{"slug":"%s","phase":"plan","state":"READY","action":"go"}]}\n' "$2" ;;
+esac
+`);
+  const slugs = ['active', 'constructor', 'archived', 'missing', prototype, 'one', 'two'];
+  for (const slug of slugs) await core.add(file, slug, {
+    project: ['one', 'two'].includes(slug) ? other : slug === 'constructor' ? `${root}/.` : root, slug,
+  });
+  const single = join(root, 'single.md');
+  writeFileSync(single, readFileSync(file));
+  await core.sync(file, { kit: root });
+  const expectedCalls = [`${basename(root)}:--json`, ...['archived', 'missing', prototype].map(slug => `${basename(root)}:${slug}`),
+    'other:--json', 'other:one', 'other:two'];
+  assert.deepEqual(readFileSync(calls, 'utf8').trim().split('\n').sort(), expectedCalls.sort());
+  writeFileSync(calls, '');
+  for (const item of core.load(single).items) await core.sync(single, { kit: root, only: item.id });
+  assert.deepEqual(readFileSync(calls, 'utf8').trim().split('\n').map(line => line.split(':').at(-1)), slugs);
+  assert.deepEqual(core.load(file).items.map(item => ({ ...item, events: item.events.map(({ who, what }) => ({ who, what })) })),
+    core.load(single).items.map(item => ({ ...item, events: item.events.map(({ who, what }) => ({ who, what })) })));
+});
+
 test('core mutations reread editor changes, preserve notes, reorder, edit, and delete one item', async t => {
   const { file } = scratch(t);
   const a = await core.add(file, 'First');
@@ -1511,6 +1568,81 @@ test('compact: ordinary mutations compact state history without discarding the n
   assert.deepEqual(item.events.slice(0, -1), fixture.kept);
   assert.equal(item.events.at(-1).what, 'new observation');
   assert.equal(readFileSync(join(root, 'todo-history', `${id}.log`), 'utf8'), fixture.history);
+});
+
+test('compact: 30 pinned setting toggles shrink while the current fields and unread reply survive', async t => {
+  const { root, file } = scratch(t);
+  const history = [], add = (who, what) => history.push(`  - 2026-11-01 09:00 ${who}: ${what}\n`);
+  add('agent', 'added'); add('agent', 'pinned'); add('human', 'reply — keep this general note');
+  for (let i = 0; i < 30; i++) {
+    if (i === 10) {
+      add('agent', 'waiting — confirm the setting');
+      add('human', 'exec started run=ab pid=123 — true');
+    }
+    add('agent', 'choices Enable | Disable');
+    add('agent', i < 15 ? `waiting on others — setting step ${i}` : 'others cleared');
+    add('human', `reply — ${i % 2 ? 'Enable' : 'Disable'}`);
+    add('agent', 'read replies');
+  }
+  add('agent', 'choices Disable | Enable');
+  add('agent', 'others cleared');
+  add('human', 'reply — leave the current setting on');
+  const initial = '# To-do\n\n## Open\n\n- [ ] Setting\n  - others: change is pending\n' +
+    '  - choices: Disable | Enable\n  - pick: 2\n  - pin: yes\n' + history.join('') + '\n## Done\n\n';
+  writeFileSync(file, initial);
+  const state = () => {
+    const item = core.load(file).items[0], { events, ...fields } = item;
+    return { fields, replies: core.replies(item), unread: core.unread(item), asked: core.asked(item), status: statusOf(item) };
+  };
+  const before = state();
+  assert.equal(before.fields.unread, 1);
+  const dryRun = await core.compact(file, { dryRun: true });
+  assert.equal(readFileSync(file, 'utf8'), initial);
+  const result = await core.compact(file);
+  assert.equal(result.afterBytes, dryRun.afterBytes);
+  assert.ok(result.afterBytes < result.beforeBytes / 2);
+  assert.deepEqual(state(), before);
+  const live = readFileSync(file, 'utf8');
+  const archived = readFileSync(join(root, 'todo-history', `${before.fields.id}.log`), 'utf8');
+  assert.equal(archived.trimEnd().split('\n').length, result.archivedEvents);
+  assert.match(archived, /human: reply — Disable/);
+  assert.equal(archived.split('\n').filter(line => line.includes('human: reply')).length, 10);
+  assert.ok(live.includes(history.slice(0, 3).join('')));
+  assert.ok(live.includes(history.slice(-12).join('')));
+  assert.ok(live.includes('waiting on others — setting step 14'), 'an in-flight command still sees a wait after its start');
+  assert.equal((await core.compact(file)).archivedEvents, 0);
+});
+
+test('compact: pinned reply-note-others-read toggle cycles shrink without touching standalone notes', async t => {
+  const { file } = scratch(t);
+  const history = [], add = (who, what) => history.push(`  - 2026-11-01 09:00 ${who}: ${what}\n`);
+  add('factory', 'added'); add('agent', 'pinned'); add('human', 'reply — standalone note');
+  add('agent', 'choices Yes | No');
+  add('human', 'reply — Off');
+  add('agent', 'resumed from the saved checkpoint');
+  add('agent', 'waiting on others — recovery confirmation');
+  add('agent', 'read replies');
+  add('agent', 'choices On | Off');
+  for (let i = 0; i < 10; i++) {
+    add('human', `reply — ${i % 2 ? '1' : ' oFF '}`);
+    add('agent', `switched mode step ${i}`);
+    add('agent', `waiting on others — mode step ${i}`);
+    add('agent', 'read replies');
+  }
+  add('agent', 'waiting — confirm current mode');
+  const initial = '# To-do\n\n## Open\n\n- [ ] Mode\n  - others: mode step 9\n' +
+    '  - choices: On | Off\n  - pick: 1\n  - pin: yes\n' + history.join('') + '\n## Done\n\n';
+  writeFileSync(file, initial);
+  const result = await core.compact(file);
+  assert.ok(result.archivedEvents >= 20);
+  assert.ok(result.afterBytes < result.beforeBytes);
+  const live = readFileSync(file, 'utf8');
+  assert.ok(live.includes('reply — standalone note'));
+  assert.ok(live.includes('reply — Off'));
+  assert.ok(live.includes('resumed from the saved checkpoint'));
+  assert.ok(live.includes('waiting on others — recovery confirmation'));
+  assert.ok(live.includes('waiting on others — mode step 9'));
+  assert.equal((await core.compact(file)).archivedEvents, 0);
 });
 
 test('compact: long alternating gate history preserves app fields, helpers, fix requests and live working markers', async t => {

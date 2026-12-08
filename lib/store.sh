@@ -92,12 +92,13 @@ finish_new() {
 }
 # Metadata is above the first section heading and outside comments and examples.
 INTENT_METADATA='
-  FNR==1 {comment=fenced=body=found=0}
-  body || found {next}
-  {if(uncomment())next}
-  /^[ \t]*(```|~~~)/ {fenced=!fenced; next}
-  fenced {next}
-  /^##[ \t]/ {body=1; next}
+  function intent_metadata(){
+    if(body||uncomment())return 0
+    if($0~/^[ \t]*(```|~~~)/){fenced=!fenced;return 0}
+    if(fenced)return 0
+    if($0~/^##[ \t]/){body=1;return 0}
+    return 1
+  }
 '
 new_feature() {
   local name from= source= detail=
@@ -108,7 +109,7 @@ new_feature() {
     from=$3; feature "$from"
     [ "$name" != "$from" ] || die "feature cannot follow itself: $name"
     if [ -f "$F/intent.md" ]; then
-      source=$(awk "$UNCOMMENT$INTENT_METADATA"'/^- Source:[ \t]*[^ \t]/{print;exit}' "$F/intent.md")
+      source=$(awk "$UNCOMMENT$INTENT_METADATA"'intent_metadata() && /^- Source:[ \t]*[^ \t]/{print;exit}' "$F/intent.md")
     fi
   fi
   slug=$name; F=$STORE/work/$slug
@@ -142,12 +143,10 @@ new_feature() {
   printf 'Created %s. Fill intent.md until How sure we are reaches 90%%, then approve intent.\n' "$slug"
 }
 
-# One grep per status call, including archived children. Check the metadata
-# only in the matching files, so prose and examples cannot create links.
-follow_links() (
-  cd "$STORE" || exit
-  local file child
-  local files=() matches=()
+# Called in a command substitution. Read eligible intents once, including archived children.
+follow_links() {
+  cd "$STORE" || return
+  local file child IFS=$'\n' files=()
   for file in work/*/intent.md archive/*/intent.md; do
     [ -f "$file" ] || continue
     child=${file#*/}; child=${child%/intent.md}
@@ -155,21 +154,29 @@ follow_links() (
     [ "${file%%/*}" = work ] || [ ! -d "work/$child" ] || continue
     files[${#files[@]}]=$file
   done
-  [ "${#files[@]}" -gt 0 ] || exit 0
-  while IFS= read -r file; do
-    # A close can move a matching intent to archive between the two reads.
-    [ -f "$file" ] || file=archive/${file#*/}
-    [ ! -f "$file" ] || matches[${#matches[@]}]=$file
-  done < <(grep -l 'Follows:' "${files[@]}" 2>/dev/null) # a close may move a file between the glob and the read
-  [ "${#matches[@]}" -gt 0 ] || exit 0
-  LC_ALL=C awk "$UNCOMMENT$INTENT_METADATA"'
-    /^(- )?Follows: [a-z0-9][a-z0-9._-]*[ \t]*$/ {
-      split(FILENAME, path, "/"); child=path[2]
-      sub(/^(- )?Follows: /,""); sub(/[ \t]+$/,"")
-      if (length($0)<=80 && $0!=child) {print child ":" $0; found=1}
+  [ "${#files[@]}" -gt 0 ] || return 0
+  LC_ALL=C awk -v selected="$selected" "$UNCOMMENT$INTENT_METADATA"'
+    function parent(file, child,  nextline,raw,link){
+      comment=fenced=body=0
+      while((nextline=(getline < file))>0){
+        raw=raw||index($0,"Follows:")
+        if(link==""&&intent_metadata()&&$0~/^(- )?Follows: [a-z0-9][a-z0-9._-]*[ \t]*$/){
+          sub(/^(- )?Follows: /,""); sub(/[ \t]+$/,"")
+          if(length($0)<=80&&"x" $0!="x" child)link=$0
+        }
+        if((raw&&link!="")||(body&&link==""))break
+      }
+      close(file)
+      if(raw&&link!=""&&(selected==""||"x" child=="x" selected||"x" link=="x" selected))print child ":" link
+      return nextline
     }
-  ' "${matches[@]}" || :
-)
+    {
+      file=$0; split(file, path, "/")
+      # A concurrent close can move an intent after Bash selected it.
+      if(parent(file,path[2])<0&&path[1]=="work")parent("archive/" path[2] "/intent.md",path[2])
+    }
+  ' <<< "${files[*]}"
+}
 status_links() {
   local link child parent= follow_ups= sep=
   for link in $links; do
@@ -317,17 +324,24 @@ prune_logs() {
   after=$(kb "$F/logs")
   [ "$before" -le "$after" ] || printf 'Pruned %s KB of reproducible caches from logs/ (%s).\n' "$((before-after))" "$names"
 }
-# Closes (shipped or dropped) newer than ISO time $1 (empty: all), one "slug<TAB>result<TAB>time" line each.
+# Closes newer than the ISO cursor, including unseen slugs at the cursor second.
 closed_since() {
-  local s line
+  local s line slug ts seen
+  seen=$(dream_cursor_slugs)
   for s in "$STORE"/archive/*/.state; do
     [ -f "$s" ] || continue
     line=$(awk '/^closed: (shipped|dropped) /{print $2 "\t" $3;exit}' "$s"); [ -n "$line" ] || continue
-    [ -z "$1" ] || [[ ${line#*$'\t'} > $1 ]] || continue
-    printf '%s\t%s\n' "$(basename "$(dirname "$s")")" "$line"
+    ts=${line#*$'\t'}; s=${s%/.state}; slug=${s##*/}
+    [[ $ts < $1 ]] && continue
+    if [ "$ts" = "$1" ]; then case " $seen " in *" $slug "*) continue;; esac; fi
+    printf '%s\t%s\n' "$slug" "$line"
   done
 }
 dream_state() { awk -F': ' -v k="$1" '$1==k{print substr($0,length(k)+3);exit}' "$MEM/.dream-state" 2>/dev/null || :; }
+# Older state kept only the slugs in the last brief. Use those for the first scan after upgrade.
+dream_cursor_slugs() {
+  awk '/^slugs: /{old=substr($0,8)} /^cursor_slugs: /{seen=substr($0,15);found=1} END{print (found ? seen : old)}' "$MEM/.dream-state" 2>/dev/null || :
+}
 # Due once dream_every slugs closed since the last dream, or once dream_max_days passed with at least one
 # close (never dreamed counts as that many days). No close since the last dream: never due.
 dream_due() {
@@ -403,11 +417,11 @@ slug_logs() {
   (cd "$1/logs" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) | awk -v max="$2" -v d="$1/logs" '{n++;if(n<=max)l=l (n>1?", ":"") $0} END{t="";if(n)t=": " l;if(n>max)t=t ", …";printf "    - Logs: %s — %d files%s\n", d, n, t}'
 }
 dream() {
-  local last head top slug result ts s transcripts max index cursor=
+  local last head top slug result ts s transcripts max index closes cursor=
   memdir; [ -d "$MEM" ] || die "no memory folder: $MEM (config.md memory:)"
   if [ "${1:-}" = --check ]; then if dream_due; then printf 'due: %s\n' "$duereason"; exit 10; fi; printf 'not due: %s\n' "$duereason"; exit 0; fi
   if [ "${1:-}" = --done ]; then shift; dream_done "$@"; return; fi
-  last=$(dream_state last); transcripts=$(raw_setting transcripts); max=$(setting transcripts_max 20)
+  last=$(dream_state last); closes=$(closed_since "$last"); transcripts=$(raw_setting transcripts); max=$(setting transcripts_max 20)
   top=$(git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null) && head=$(git -C "$top" rev-parse --short HEAD 2>/dev/null) || head=
   index=$( (memory_index 2>/dev/null || :) )
   cat "$KIT/roles/dreamer.md"
@@ -419,8 +433,9 @@ dream() {
   if [ -n "$transcripts" ]; then printf -- '- Transcripts: `%s` — hits per slug below; grep them, never read whole files\n' "$transcripts"
   else printf -- '- Transcripts: none (config.md transcripts: is empty); check sessions against each slug'"'"'s logs/ only\n'; fi
   peer_list
-  printf -- '- Last dream: %s\n- Slugs closed since:%s\n' "${last:-never}" "$(closed_since "$last" | awk 'END{if(!NR)print " none"}')"
+  printf -- '- Last dream: %s\n- Slugs closed since:%s\n' "${last:-never}" "$( [ -n "$closes" ] || printf ' none' )"
   while IFS=$'\t' read -r slug result ts; do
+    [ -n "$slug" ] || continue
     s=$STORE/archive/$slug
     if [ "$result" = shipped ]; then
       F=$s; printf '  - %s (shipped %s) — Memory: %s — %s/evidence.md, %s/review.md (last round only)\n' "$slug" "$ts" "$( [ -f "$s/evidence.md" ] && memory_line || :)" "$s" "$s"
@@ -428,31 +443,43 @@ dream() {
     [ -z "$transcripts" ] || transcript_hits "$slug" "$max"
     slug_logs "$s" "$max"
     [[ $ts < $cursor ]] || cursor=$ts
-  done < <(closed_since "$last")
+  done <<< "$closes"
   printf -- '- Report: append it to %s/.dream-log.md\n' "$MEM"
-  printf -- '- When done: `%s/sdlc.sh dream --done%s` records this run (slugs closed later stay due)\n' "$KIT" "${cursor:+ --through $cursor}"
+  if [ "${1:-}" = --force ]; then
+    printf -- '- This forced brief records its cursor below. Appending the report completes the run.\n'
+    dream_record "${cursor:-$last}" "$closes" 'forced brief'
+  else
+    printf -- '- When done: `%s/sdlc.sh dream --done%s` records this run (slugs closed later stay due)\n' "$KIT" "${cursor:+ --through $cursor}"
+  fi
 }
 # Records a finished dream over the slugs closed after the last one up to ISO time --through (default: every
-# close so far): .dream-state's last, last_epoch and slugs, and a .dream-log.md line if the dreamer wrote none.
+# close so far), and a .dream-log.md line if the dreamer wrote none.
 dream_done() {
-  local through= note= slugs tmp now last
+  local through= note= closes last
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --through) [ "$#" -ge 2 ] && [[ $2 =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || die 'dream --done --through needs an ISO UTC time such as 2026-11-16T09:00:00Z' 2; through=$2; shift 2;;
       --note) [ "$#" -ge 2 ] || die 'dream --done --note needs text' 2; note=$(one_line "$2"); shift 2;;
-      *) die 'dream [--check | --done [--through time] [--note text]]' 2;;
+      *) die 'dream [--check | --force | --done [--through time] [--note text]]' 2;;
     esac
   done
   last=$(dream_state last)
-  slugs=$(closed_since "$last" | awk -F'\t' -v t="$through" 't==""||$3<=t{print $1}' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')
-  [ -n "$through" ] || through=$(closed_since "$last" | awk -F'\t' '$3>m{m=$3}END{print m}')
-  [ -n "$through" ] || through=$last
+  closes=$(closed_since "$last")
+  [ -n "$through" ] || through=$(printf '%s\n' "$closes" | awk -F'\t' '$3>m{m=$3}END{print m}')
+  dream_record "${through:-$last}" "$closes" "$note"
+}
+dream_record() {
+  local through=$1 closes=$2 note=$3 tmp now slugs seen prior=
+  slugs=$(printf '%s\n' "$closes" | awk -F'\t' -v t="$through" 'NF==3 && $3<=t{print $1}' | LC_ALL=C sort | paste -sd ' ' -)
+  if [ "$through" = "$(dream_state last)" ]; then prior=$(dream_cursor_slugs); fi
+  # Use the brief's snapshot. A close that reached the archive after that scan remains unseen.
+  seen=$({ printf '%s\n' "$prior" | tr ' ' '\n'; printf '%s\n' "$closes" | awk -F'\t' -v t="$through" 'NF==3 && $3==t{print $1}'; } | sed '/^$/d' | LC_ALL=C sort -u | paste -sd ' ' -)
   now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   if [ ! -f "$MEM/.dream-log.md" ] || [ -f "$MEM/.dream-state" ] && [ ! "$MEM/.dream-log.md" -nt "$MEM/.dream-state" ]; then
     printf -- '- %s dream done (recorded by sdlc.sh, no report from the dreamer): slugs %s%s\n' "$now" "${slugs:-none}" "${note:+; $note}" >> "$MEM/.dream-log.md"
   fi
   tmp=$(mktemp "$MEM/.dream-state.XXXXXX") || die 'cannot write .dream-state'
-  printf 'last: %s\nlast_epoch: %s\nslugs: %s\n' "$through" "$(date +%s)" "$slugs" > "$tmp"; mv "$tmp" "$MEM/.dream-state"
+  printf 'last: %s\nlast_epoch: %s\nslugs: %s\ncursor_slugs: %s\n' "$through" "$(date +%s)" "$slugs" "$seen" > "$tmp"; mv "$tmp" "$MEM/.dream-state"
   printf 'Dream recorded through %s: %s.\n' "${through:-the start}" "${slugs:-no slugs}"
 }
 # After close moved the slug to $1. Its lock moved with it, so a run waiting on the lock saw the feature
@@ -468,6 +495,6 @@ archived() {
 store_command() {
   case "$1" in
     memory) [ "$#" -eq 2 ] && [ "$2" = index ] || die 'memory index' 2; memory_index;;
-    dream) [ "$#" -eq 1 ] || { [ "$#" -eq 2 ] && [ "$2" = --check ]; } || [ "$2" = --done ] || die 'dream [--check | --done [--through time] [--note text]]' 2; shift; dream "$@";;
+    dream) [ "$#" -eq 1 ] || { [ "$#" -eq 2 ] && { [ "$2" = --check ] || [ "$2" = --force ]; }; } || [ "$2" = --done ] || die 'dream [--check | --force | --done [--through time] [--note text]]' 2; shift; dream "$@";;
   esac
 }

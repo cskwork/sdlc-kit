@@ -760,6 +760,7 @@ button.adv-rost:hover { background: var(--hover); }
 /* 대화상자: 점검 설정 · 목표 · 직접 질문 · 근거 원문 */
 dialog:modal { overscroll-behavior: contain; }
 dialog::backdrop { overscroll-behavior: contain; }
+dialog::backdrop { overflow: hidden; }
 .adv-st-note { margin-block-start: 10px; }
 .adv-st-advisors { margin-block-start: 12px; }
 .adv-st-advisors b { font-weight: 600; }
@@ -867,18 +868,232 @@ dialog::backdrop { overscroll-behavior: contain; }
 }
 .job-title-btn:hover .job-info-mark, .job-title-btn:focus-visible .job-info-mark { color: var(--ink); background: var(--press); }
 .job-tip {
-  position: absolute; inset-block-start: calc(100% + 6px); inset-inline-start: 0; z-index: 20;
+  display: none; position: absolute; inset-block-start: calc(100% + 6px); inset-inline-start: 0; z-index: 20;
   inline-size: max-content; max-inline-size: min(44ch, 78vw); padding: 10px 12px; border-radius: var(--r-sm);
   background: var(--ink); color: var(--bg); border: 1px solid var(--ink);
   font-size: 14px; font-weight: 400; line-height: 1.5; white-space: normal;
   opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .12s, visibility .12s;
 }
 .jobs-list > li:last-child:not(:first-child) .job-tip { inset-block-start: auto; inset-block-end: calc(100% + 6px); }
-.job-title-wrap:hover .job-tip, .job-title-btn:focus-visible + .job-tip { opacity: 1; visibility: visible; pointer-events: auto; }
+.job-title-wrap:hover .job-tip, .job-title-btn:focus-visible + .job-tip { display: block; opacity: 1; visibility: visible; pointer-events: auto; }
+.job-card { position: relative; }
+.job-card .job-title-wrap { position: static; }
+.job-card .job-tip { inset-inline: 16px; inset-block-start: 56px; inset-block-end: auto; inline-size: auto; max-inline-size: none; }
 @media (prefers-reduced-motion: reduce) { .job-tip { transition: none; } }
 .job-live { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .job-live .status { font-size: 14px; }
 .job-summary { min-inline-size: 0; overflow-wrap: anywhere; }
+
+/* ───────────── 예약 실행 관측 (안 C): 피드 상태 · 상태 필터 · 오늘 타임라인 · 상태 카드 · 실행 기록 서랍 ─────────────
+   Quiet Monolith tokens only. Surfaces are told apart by tone and a 1px inset hairline, never by side stripes.
+   Every state has text plus its own shape or icon; colour is only the third cue. */
+.feed-pill {
+  display: inline-flex; align-items: center; gap: 6px; min-block-size: 44px; padding: 4px 14px; border-radius: 999px;
+  background: var(--plate); box-shadow: inset 0 0 0 1px var(--hair);
+  font-size: 0.875rem; font-weight: 500; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.feed-pill.is-fresh svg { color: var(--live); }
+.feed-pill.is-stale { background: var(--accent-tint); color: var(--ink); }
+.feed-pill.is-stale svg { color: var(--ph-evidence); }
+.feed-refresh[aria-busy="true"] { cursor: progress; }
+.feed-refresh[aria-busy="true"] svg { opacity: 0.5; }
+
+/* One status filter bar: a toggle group, so the pressed chip reads as the current filter. */
+.obs-filter { display: flex; flex-wrap: wrap; gap: 6px; }
+.obs-chip { box-shadow: inset 0 0 0 1px var(--hair); font-size: 0.9375rem; font-weight: 500; color: var(--ink); }
+.obs-chip .count { padding-inline: 2px; }
+.obs-chip[aria-pressed="true"] { background: var(--ink); color: var(--bg); box-shadow: none; }
+.obs-chip[aria-pressed="true"] .count { color: inherit; opacity: 0.8; }
+
+/* Today's 24-hour timeline. Hour labels, marks and the now line share one inset rail, so 00:00 and 24:00 stay inside
+   the track and the now hairline runs unbroken from the axis to the bottom of the last lane. */
+.tl {
+  --now: 0; --label: clamp(8.5rem, 22%, 13rem); --gap: 12px; --rail-inset: 14px; --track-end: 10px; --axis: 3.25rem;
+  container-type: inline-size;
+  padding: 18px 18px 14px; border-radius: 16px; background: var(--plate); box-shadow: inset 0 0 0 1px var(--hair);
+}
+.tl-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 20px; margin-block-end: 12px; }
+#auto-panel .tl-head .sub-title { margin: 0; }
+.tl-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.875rem; color: var(--ink-2); }
+.tl-legend li { display: inline-flex; align-items: center; gap: 6px; min-block-size: 24px; }
+.tl-grid { position: relative; }
+.tl-axis, .tl-lane { display: grid; grid-template-columns: var(--label) minmax(0, 1fr); gap: var(--gap); }
+.tl-scale { position: relative; display: block; block-size: var(--axis); margin-inline-end: var(--track-end); }
+.tl-rail { position: absolute; inset-block: 0; inset-inline: var(--rail-inset); display: block; }
+.tl-hr {
+  position: absolute; inset-block-end: 4px; inset-inline-start: calc(var(--x, 0) * 1%); translate: -50% 0;
+  font-size: 0.875rem; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; transition: opacity .15s;
+}
+.tl-hr:first-child { translate: calc(-1 * var(--rail-inset)) 0; }
+.tl-hr:nth-last-child(2) { translate: calc(-100% + var(--rail-inset)) 0; }
+.tl-hr.is-near-now { opacity: 0.35; }
+/* The pill keeps a fixed width and is clamped to the rail, so it never collides with a border at 00:00 or 24:00. */
+.tl-now-label {
+  position: absolute; inset-block-start: 0; box-sizing: border-box; inline-size: 7rem;
+  inset-inline-start: clamp(calc(-1 * var(--rail-inset)), calc(var(--now) * 1% - 3.5rem), calc(100% - 7rem + var(--rail-inset)));
+  padding: 1px 8px; border-radius: 999px; background: var(--ink); color: var(--bg);
+  font-size: 0.875rem; font-weight: 650; line-height: 1.5; text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.tl-now-line {
+  position: absolute; z-index: 1; inset-block: 1.5rem 0; inline-size: 2px; translate: -1px 0; border-radius: 1px;
+  background: var(--ink); pointer-events: none;
+  inset-inline-start: calc(var(--label) + var(--gap) + var(--rail-inset)
+    + (100% - var(--label) - var(--gap) - var(--track-end) - 2 * var(--rail-inset)) * var(--now) / 100);
+}
+.tl-lanes { display: grid; gap: 2px; }
+.tl-row { transition: opacity .2s var(--ease); }
+.tl-row.is-dim { opacity: 0.35; }
+.tl-row.is-dim:is(:hover, :focus-within) { opacity: 0.7; }
+.tl-lane { inline-size: 100%; min-block-size: 44px; align-items: center; padding-block: 4px; border-radius: var(--r-sm); }
+.tl-lane:hover { background: var(--hover); }
+.tl-lane-label { display: flex; align-items: center; gap: 8px; min-inline-size: 0; padding-inline-start: 8px; font-size: 0.9375rem; font-weight: 500; }
+.tl-lane-label svg { flex: none; color: var(--ink-2); }
+.tl-lane-label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-running .tl-lane-label svg { color: var(--live); }
+.tl-fail .tl-lane-label svg { color: var(--risk); }
+.tl-missed .tl-lane-label svg { color: var(--ph-evidence); }
+.tl-ok .tl-lane-label svg { color: var(--ph-done); }
+.tl-track {
+  position: relative; display: block; block-size: 1.75rem; margin-inline-end: var(--track-end); border-radius: 6px;
+  background: color-mix(in oklab, var(--ink) 2%, transparent); box-shadow: inset 0 0 0 1px var(--hair);
+}
+.tl-track .tl-rail {
+  background:
+    linear-gradient(90deg, color-mix(in oklab, var(--ink) 4%, transparent) calc(var(--now) * 1%), transparent 0),
+    repeating-linear-gradient(90deg, var(--hair) 0 1px, transparent 1px calc(100% / 24));
+}
+.tl-hint { margin-block-start: 10px; }
+@container (max-width: 40rem) {
+  .tl-axis, .tl-lane { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .tl-axis-pad { display: none; }
+  .tl-lane { padding-block: 6px 8px; }
+  .tl-lane-label { padding-inline-start: 4px; }
+  .tl-scale, .tl-track { margin-inline: 4px; }
+  .tl-hr:nth-child(2), .tl-hr:nth-child(4) { display: none; }
+  /* Labels sit above each track here, so the now line is drawn per track instead of across the labels. */
+  .tl-now-line { display: none; }
+  .tl-track .tl-rail::after {
+    content: ""; position: absolute; inset-block: -4px; inset-inline-start: calc(var(--now) * 1%); inline-size: 2px;
+    translate: -1px 0; border-radius: 1px; background: var(--ink);
+  }
+}
+
+/* Marks: each outcome has its own shape — circle, diamond, dashed ring, pulsing square ring, vertical pill, dotted capsule. */
+.mk { position: relative; display: inline-block; flex: none; inline-size: 10px; block-size: 10px; vertical-align: middle; }
+.tl-rail > .mk { position: absolute; inset-block-start: 50%; inset-inline-start: calc(var(--x, 0) * 1%); translate: -50% -50%; z-index: 2; }
+.mk-ok { border-radius: 50%; background: var(--live); }
+.mk-fail { inline-size: 11px; block-size: 11px; rotate: 45deg; border-radius: 1px; background: var(--risk); box-shadow: 0 0 0 2px var(--plate); }
+.mk-missed { inline-size: 13px; block-size: 13px; border-radius: 50%; border: 2px dashed var(--ph-evidence); background: var(--plate); }
+.mk-running { inline-size: 12px; block-size: 12px; border-radius: 3px; background: var(--live); box-shadow: 0 0 0 2px var(--plate), 0 0 0 4px var(--live); }
+.mk-next { inline-size: 4px; block-size: 14px; border-radius: 2px; box-shadow: inset 0 0 0 2px var(--control); }
+.mk-next.is-elapsed { box-shadow: inset 0 0 0 2px var(--ink-2); opacity: .55; }
+.mk-off, .mk-unwired { inline-size: 6px; block-size: 14px; border-radius: 3px; outline: 2px dotted var(--control); outline-offset: -2px; }
+.mk-unknown { border-radius: 2px; box-shadow: inset 0 0 0 2px var(--ink-2); }
+/* Factory work units: context only, so a small hollow dot that never reads as a job outcome. */
+.mk-act { inline-size: 7px; block-size: 7px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--ink-2); background: var(--plate); }
+.tl-rail > .mk-act { z-index: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .tl-rail > .mk-running { animation: obs-beat 1.6s ease-in-out infinite; }
+}
+@keyframes obs-beat { 50% { scale: 1.2; } }
+
+/* Status board: cards share one height per row and pin their footer to the bottom edge. */
+.jobs-board > .list.jobs-list {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr)); gap: 12px; background: transparent;
+}
+.jobs-board > .jobs-list > li { border-radius: var(--r); }
+.jobs-board > .jobs-list > li + li::before { content: none; }
+.job-card {
+  container-type: inline-size;
+  display: flex; flex-direction: column; gap: 10px; min-inline-size: 0; padding: 16px 18px 12px;
+  background: var(--plate); box-shadow: inset 0 0 0 1px var(--hair);
+}
+.job-card.is-fail { background: var(--card-blocked-bg); }
+.job-card.is-running { background: var(--card-working-bg); }
+.job-card.is-missed { background: var(--accent-tint); }
+.job-card.is-unwired { background: transparent; box-shadow: none; outline: 2px dashed var(--control); outline-offset: -2px; }
+.job-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px 12px; }
+.job-card .job-card-title { min-inline-size: 0; font-size: 1.0625rem; line-height: 1.4; font-weight: 650; }
+.job-card .job-title-btn { font-size: 1.0625rem; font-weight: 650; }
+.job-card-line { line-height: 1.55; overflow-wrap: anywhere; }
+.job-card-cause { color: var(--ink); overflow-wrap: anywhere; }
+.job-card-next { display: flex; align-items: center; gap: 6px; }
+.job-card-next svg { flex: none; }
+.job-card-runs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.run-marks { display: flex; align-items: center; gap: 8px; min-block-size: 20px; }
+.run-marks > li { display: inline-flex; }
+.job-card-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px 8px;
+  margin-block-start: auto; padding-block-start: 10px; box-shadow: inset 0 1px 0 var(--hair);
+}
+.job-card-acts { display: flex; flex: none; gap: 4px; }
+.job-card-acts .btn, .job-detail-acts .btn { padding-inline: 12px; white-space: nowrap; }
+@container (max-width: 25rem) {
+  .job-card-foot { flex-direction: column; align-items: stretch; }
+  .job-card-acts { justify-content: flex-end; }
+}
+.sbadge, .runner-chip {
+  display: inline-flex; flex: none; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px;
+  background: var(--raised); box-shadow: inset 0 0 0 1px var(--hair);
+  font-size: 0.875rem; font-weight: 600; line-height: 1.6; white-space: nowrap;
+}
+.runner-chip { font-weight: 500; color: var(--ink-2); }
+.runner-chip.rn-none svg { color: var(--ph-evidence); }
+.sbadge.st-running { color: var(--live); }
+.sbadge.st-fail { color: var(--risk); }
+.sbadge.st-missed { color: var(--ph-evidence); }
+.sbadge.st-ok { color: var(--ph-done); }
+.sbadge:is(.st-idle, .st-unwired, .st-manual) { color: var(--ink-2); }
+.job-switch {
+  display: inline-flex; align-items: center; gap: 10px; min-block-size: 44px; padding: 0 10px; margin-inline-start: -10px;
+  border-radius: var(--r-sm); font-size: 0.9375rem; color: var(--ink-2);
+}
+.job-switch:hover { background: var(--hover); color: var(--ink); }
+.job-switch:disabled { cursor: not-allowed; opacity: 0.55; }
+.job-switch:disabled:hover { background: none; color: var(--ink-2); }
+.job-switch[aria-checked="true"] { color: var(--ink); }
+
+/* Run history drawer: title first, then one verdict, actions, runs, and raw records folded away. */
+.job-detail-head { display: grid; gap: 8px; min-inline-size: 0; }
+.job-detail-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.job-detail { gap: 24px; }
+.job-verdict {
+  display: grid; gap: 6px; padding: 16px 18px; border-radius: var(--r);
+  background: var(--plate); box-shadow: inset 0 0 0 1px var(--hair);
+}
+.job-verdict.is-fail { background: var(--card-blocked-bg); }
+.job-verdict.is-running { background: var(--card-working-bg); }
+.job-verdict.is-missed { background: var(--accent-tint); }
+.job-verdict-kicker { display: flex; align-items: center; gap: 8px; font-weight: 650; }
+.job-verdict.is-fail .job-verdict-kicker svg { color: var(--risk); }
+.job-verdict.is-running .job-verdict-kicker svg { color: var(--live); }
+.job-verdict.is-missed .job-verdict-kicker svg { color: var(--ph-evidence); }
+.job-verdict-text { font-size: 1.0625rem; line-height: 1.55; overflow-wrap: anywhere; }
+.job-verdict-cause { font-size: 0.9375rem; overflow-wrap: anywhere; }
+.job-detail-acts { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.job-runs { display: grid; gap: 6px; }
+.job-run-fold { border-radius: var(--r-sm); background: var(--plate); box-shadow: inset 0 0 0 1px var(--hair); }
+.job-run-fold.rn-fail { background: var(--card-blocked-bg); }
+.job-run-fold > summary {
+  display: flex; align-items: center; gap: 8px; min-block-size: 44px; padding: 8px 14px 8px 10px;
+  border-radius: var(--r-sm); cursor: pointer; list-style: none;
+}
+.job-run-fold > summary::-webkit-details-marker { display: none; }
+.job-run-fold > summary:hover { background: var(--hover); }
+.job-run-fold > summary .chev { order: 2; flex: none; }
+.job-run-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-inline-size: 0; font-size: 0.9375rem; }
+.job-run-out { font-weight: 600; }
+.job-run-body { display: grid; gap: 8px; min-inline-size: 0; padding: 0 14px 14px; }
+.job-run-body .term { max-block-size: 20rem; }
+.job-raw > summary { font-weight: 500; color: var(--ink-2); }
+@supports selector(::details-content) {
+  @media (prefers-reduced-motion: no-preference) {
+    .job-run-fold { interpolate-size: allow-keywords; }
+    .job-run-fold::details-content { block-size: 0; overflow: clip; transition: block-size .22s var(--ease), content-visibility .22s allow-discrete; }
+    .job-run-fold[open]::details-content { block-size: auto; }
+  }
+}
+@media (prefers-reduced-motion: reduce) { .tl-row, .tl-hr { transition: none; } }
 .disc-strip { margin-block-end: 4px; }
 #auto-panel { display: grid; gap: 12px; }
 #auto-panel .sub-title:not(:first-child) { margin-block-start: 28px; }

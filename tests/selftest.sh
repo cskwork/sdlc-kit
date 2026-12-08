@@ -1316,8 +1316,8 @@ DOC
   expect 0 dream --check; contains 'not due: 1/3'
   printf 'dream_every: 1\n' >> .sdlc/config.md
   expect 10 dream --check; contains 'due: 1/1 closes'
-  expect 2 dream --now; contains 'dream [--check | --done'
-  expect 2 dream --done --bogus; contains 'dream [--check | --done'
+  expect 2 dream --now; contains 'dream [--check | --force | --done'
+  expect 2 dream --done --bogus; contains 'dream [--check | --force | --done'
   repo regression-transcripts
   mkdir -p sessions; printf 'one\nabout tx-a here: SECRET-TEXT\n' > sessions/a.log; printf 'tx-a again\nand tx-a\n' > sessions/b.log
   ready tx-a 1; expect 0 close "$SLUG" dropped 'not needed'
@@ -1814,6 +1814,65 @@ assert f["state"] == "DONE" and f["parent"] == "first" and f["follow_ups"] == ["
   ' || fail "archived follow-up links in status JSON: $OUTPUT"
   ok 'new --from rejects a missing parent, copies Source, logs the link, and reports links across work and archive'
 }
+regression_no_change() {
+  mkdir "$TMP/no-change"; cd "$TMP/no-change"
+  expect 0 init
+  expect 0 dream --check; contains 'not due: 0/3 closes since the start'
+  expect 2 dream --force --check
+  expect 0 dream --force; contains 'Slugs closed since: none'; contains 'Dream recorded through the start: no slugs.'
+  assert_file .sdlc/memory/.dream-state
+
+  printf 'stages: dev, production\n' >> .sdlc/config.md
+  feature investigate
+  expect 2 close "$SLUG" shipped --no-change
+  expect 2 close "$SLUG" shipped --at dev --no-change reason
+  expect 2 close "$SLUG" shipped --no-change --at
+  expect 1 close "$SLUG" shipped --no-change reason; contains 'needs intent.md and evidence.md'
+  E=$F/evidence.md
+  printf '## Answer\n---\n- Memory: none — no new rule\n' > "$E"
+  expect 1 close "$SLUG" shipped --no-change reason; contains 'needs a current deliver route or an Investigation or Answer'
+  printf -- '- Shipped: 0123456 .\n' >> "$E"
+  expect 1 close "$SLUG" shipped --no-change reason; contains 'cannot include Shipped: or Delivered:'
+  printf '## Investigation\nThe existing output answers the question.\n' > "$E"
+  expect 1 close "$SLUG" shipped --no-change reason; contains 'needs a Memory: line'
+  printf -- '- Memory: none\n' >> "$E"
+  expect 1 close "$SLUG" shipped --no-change reason; contains 'none needs its reason'
+  printf -- '- **Commit:** 0123456 .\n' >> "$E"
+  expect 1 close "$SLUG" shipped --no-change reason; contains 'cannot include Commit:'
+  [ ! -e ".sdlc/archive/$SLUG" ] && [ -f "$F/.state" ] || fail 'a refused close moved the feature'
+  printf '## Answer\nThe existing output answers the question.\n- Memory: none — no new rule\n' > "$E"
+  cp "$F/.state" "$TMP/no-change.state"
+  replace '/^fails:/ {$0="fails: 3"} {print}' "$F/.state"
+  expect 1 close "$SLUG" shipped --no-change 'Already supported'; contains 'stopped for the human: 3 review FAILs'; contains 'resume with approve plan --human'
+  assert_file "$F/.state"
+  cp "$TMP/no-change.state" "$F/.state"
+  printf 'route: human fixture 0 2 Human review required\n' >> "$F/.state"
+  expect 1 close "$SLUG" shipped --no-change 'Already supported'; contains 'stopped for the human: Human review required'
+  cp "$TMP/no-change.state" "$F/.state"
+  expect 0 close "$SLUG" shipped --no-change 'Already supported'; contains 'Archived investigate (shipped).'
+  F=.sdlc/archive/$SLUG
+  assert_file "$F/intent.md"; assert_file "$F/evidence.md"
+  case "$(state closed)" in 'shipped '*' (no-change) Already supported') :;; *) fail "unexpected close state: $(state closed)";; esac
+  expect 0 status "$SLUG" --json; contains '"state":"DONE"'; contains '(no-change) Already supported'
+  ok 'close --no-change archives a verified answer without git or stage records and refuses Commit lines'
+
+  expect 0 dream --check; contains 'not due: 1/3 closes'
+  expect 0 dream --force; contains 'investigate (shipped'; contains ': investigate.'
+  grep -Fxq 'slugs: investigate' .sdlc/memory/.dream-state || fail 'dream --force did not advance the cursor'
+  expect 0 dream --check; contains 'not due: 0/3 closes'
+
+  # A close can reach the archive after the scan, even with the same timestamp.
+  cursor=$(awk '/^last: /{print $2}' .sdlc/memory/.dream-state)
+  mkdir .sdlc/archive/same-second
+  printf 'closed: dropped %s archived after the snapshot\n' "$cursor" > .sdlc/archive/same-second/.state
+  expect 0 dream --check; contains 'not due: 1/3 closes'
+  expect 0 dream --force; contains "same-second (dropped $cursor)"
+  expect 0 dream --force; contains 'Slugs closed since: none'
+  expect 0 dream --check; contains 'not due: 0/3 closes'
+  mv .sdlc/memory .sdlc/memory-backup
+  expect 1 dream --force; contains 'no memory folder'
+  ok 'dream --force records the brief below the threshold and requires a memory folder'
+}
 run_regressions() {
   case "$1" in
     stop) regression_stop;; scenarios) regression_scenarios;; delivery) regression_delivery;; review) regression_review;; other) regression_other;;
@@ -1822,8 +1881,8 @@ run_regressions() {
     nested) regression_nested;; interrupt) regression_interrupt;; scoped) regression_scoped;; fingerprint) regression_fingerprint;; optin) regression_optin;;
     reposflag) regression_reposflag;; carry) regression_carry;; target) regression_target;; clarity) regression_clarity;; labels) regression_labels;; sha) regression_sha;; ship) regression_ship;; memory) regression_memory;;
     events) regression_events;; stats) regression_stats;; stages) regression_stages;; stagerepos) regression_stagerepos;; contains) regression_contains;; rootcommit) regression_rootcommit;; undo) regression_undo;; artifacts) regression_artifacts;;
-    units) regression_units;;
-    all) regression_units; regression_stop; regression_scenarios; regression_delivery; regression_review; regression_other; regression_init; regression_ultra
+    units) regression_units;; no-change) regression_no_change;;
+    all) regression_units; regression_no_change; regression_stop; regression_scenarios; regression_delivery; regression_review; regression_other; regression_init; regression_ultra
       for round2 in a b c d e; do regression_round2 "$round2"; done; regression_round3
       regression_repos; regression_cells; regression_paths; regression_uncommitted; regression_nested; regression_interrupt; regression_scoped; regression_fingerprint; regression_optin
       regression_reposflag; regression_carry; regression_target; regression_clarity; regression_labels; regression_sha; regression_ship; regression_memory

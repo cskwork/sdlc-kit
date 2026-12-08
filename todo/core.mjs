@@ -222,16 +222,94 @@ function stateKind(event) {
   }
   return '';
 }
-function compactEvents(model) {
+const RECENT_SETTING_EVENTS = 12;
+function settingKind(event) {
+  if (event?.who !== 'agent') return '';
+  if (event.what.startsWith('choices ')) return 'choices';
+  if (event.what.startsWith('waiting on others — ') || event.what === 'others cleared') return 'others';
+  return '';
+}
+function isSettingChoiceReply(event, choices) {
+  if (event?.who !== 'human' || !isAnswer(event)) return false;
+  const reply = event.what.slice('reply — '.length).trim().toLowerCase();
+  if (!reply) return false;
+  return choices.some(choice => choice.trim().toLowerCase() === reply) ||
+    pickIndex(reply, choices, { strict: false }) !== null;
+}
+function supersededSettingEvents(item) {
+  const superseded = new Set();
+  const { events } = item;
+  if (events.length <= RECENT_SETTING_EVENTS) return superseded;
+  const choiceReplies = new Set(), choiceChanges = new Set();
+  if (item.pin && item.choices.length) {
+    const firstChoices = events.findIndex(event => settingKind(event) === 'choices');
+    let choices = item.choices, previous;
+    for (let i = Math.max(0, firstChoices); i < events.length; i++) {
+      const event = events[i];
+      if (settingKind(event) === 'choices') {
+        // Keep changes in the live history so a later compaction can still resolve older replies.
+        if (event.what !== previous) {
+          choiceChanges.add(i);
+          choices = event.what === 'choices cleared' ? [] : choiceList(event.what.slice('choices '.length), { strict: false });
+          previous = event.what;
+        }
+      } else if (isSettingChoiceReply(event, item.choices) && isSettingChoiceReply(event, choices)) {
+        choiceReplies.add(i);
+      }
+    }
+  }
+  const completed = [];
+  for (let i = 0; i < events.length;) {
+    const start = i, kinds = new Set();
+    while (settingKind(events[i])) kinds.add(settingKind(events[i++]));
+    const answer = events[i], receipt = events[i + 1];
+    if (kinds.size === 2 && answer?.who === 'human' && isAnswer(answer) && receipt && isRead(receipt)) {
+      completed.push([start, ++i]);
+      i++;
+      continue;
+    }
+    // Pinned setting items also record cycles as human reply -> agent note/choices/others -> read replies.
+    if (i === start && choiceReplies.has(i)) {
+      let j = i + 1, sawOthers = false;
+      while (j < events.length && j - i <= 5 && events[j]?.who === 'agent' && !isRead(events[j]) && !isWait(events[j])) {
+        if (settingKind(events[j]) === 'others') sawOthers = true;
+        j++;
+      }
+      if (sawOthers && events[j] && isRead(events[j])) {
+        completed.push([start, j]);
+        i = j + 1;
+        continue;
+      }
+    }
+    if (i === start) i++;
+  }
+  // Keep the last completed cycle, the active cycle, the newest events and
+  // every answer still visible after the last wait. Unknown events never enter a cycle.
+  const lastWait = lastIndex(item, isWait);
+  // Command completion checks whether a wait was recorded after the command started.
+  const lastOutsideWait = lastIndex(item, event => event.who === 'agent' && event.what.startsWith('waiting on others — '));
+  for (const [start, end] of completed.slice(0, -1)) {
+    if (end >= events.length - RECENT_SETTING_EVENTS) break;
+    for (let i = start; i <= end; i++) {
+      if (!choiceChanges.has(i) && i !== lastWait && i !== lastOutsideWait && (i <= lastWait || !isAnswer(events[i]))) superseded.add(i);
+    }
+  }
+  return superseded;
+}
+function compactEvents(model, collapseSettings = false) {
   const history = [];
   for (const item of model.items) {
     const reply = lastIndex(item, event => event.who === 'human' && event.what.startsWith('reply — '));
     const latest = new Map();
     item.events.forEach((event, i) => { const kind = stateKind(event); if (kind) latest.set(kind, i); });
+    const setting = collapseSettings && (item.pin || item.choices.length);
+    const recent = setting ? item.events.length - RECENT_SETTING_EVENTS : Infinity;
+    const superseded = setting ? supersededSettingEvents(item) : new Set();
     const removed = [];
     item.events = item.events.filter((event, i) => {
       const kind = stateKind(event);
-      if (event.who === 'human' || reply >= 0 && i > reply || !kind || latest.get(kind) === i) return true;
+      if (i >= recent) return true;
+      if (!superseded.has(i) && (event.who === 'human' || reply >= 0 && i > reply || !kind || latest.get(kind) === i)) return true;
       removed.push(event); return false;
     });
     if (removed.length) history.push({ id: item.id, events: removed });
@@ -266,7 +344,7 @@ function fileBytes(file) {
 export async function compact(file = todoPath(), { dryRun = false } = {}) {
   const report = model => {
     const beforeBytes = fileBytes(file);
-    const history = compactEvents(model), overflow = completedOverflow(model);
+    const history = compactEvents(model, true), overflow = completedOverflow(model);
     return { beforeBytes, afterBytes: Buffer.byteLength(serialize(model)),
       archivedEvents: history.reduce((count, entry) => count + entry.events.length, 0),
       archivedItems: overflow.length, historyFiles: history.map(entry => `${entry.id}.log`), dryRun };
@@ -274,7 +352,7 @@ export async function compact(file = todoPath(), { dryRun = false } = {}) {
   if (dryRun) { const model = load(file); normalize(model); return report(model); }
   // Preview on a copy; mutate performs the same compaction and preserves its
   // preimage for append-before-rename ordering and the existing sidecar handling.
-  return mutate(file, model => report(structuredClone(model)));
+  return mutate(file, model => report(structuredClone(model)), undefined, { collapseSettings: true });
 }
 function event(item, who, what) { item.events.push({ at: stamp(), who, what: safeLine(what) }); derive(item); }
 function finish(model, item, who, what) {
@@ -392,7 +470,7 @@ async function reclaim(lock, observed) {
 }
 // Windows refuses to open a lock file another process is still deleting (EPERM): the lock is busy, not broken.
 const pendingDelete = error => process.platform === 'win32' && error.code === 'EPERM';
-export async function mutate(file, fn, onSaved) {
+export async function mutate(file, fn, onSaved, { collapseSettings = false } = {}) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const lock = `${file}.lock`, deadline = Date.now() + 2000;
   for (;;) {
@@ -432,7 +510,7 @@ export async function mutate(file, fn, onSaved) {
       if (heartbeatError) throw heartbeatError;
       return await committing(lock, owner, async () => {
         normalize(model);
-        const history = compactEvents(model);
+        const history = compactEvents(model, collapseSettings);
         saveHistory(file, history);
         const overflow = completedOverflow(model);
         if (overflow.length) {
@@ -703,14 +781,18 @@ export const phase = (file, id, value) => update(file, id, item => { if (!item.s
 export const approved = (file, id, gate, words) => update(file, id, item => event(item, 'human', `approved ${line(gate)} — "${line(words)}"`));
 // `only` limits the status calls to one item id; the rest keep their last synced state.
 const inScope = (item, only) => !item.done && item.project && item.sdlc && (!only || item.id === only);
-// sdlc.sh status is read-only, so items are read a few at a time; one at a time took about 7 s for 37 items
-// and over 60 s while other syncs ran at the same time.
 const STATUS_READERS = 6;
+const statusReading = (item, current) => ({ id: item.id, project: item.project, previous: item.sdlc, current });
+async function statusOutput(kit, project, slugArgs) {
+  const { stdout } = await execute('bash', [path.join(kit, 'sdlc.sh'), 'status', ...slugArgs, '--json'],
+    { cwd: await nativePath(project) });
+  return stdout;
+}
 async function readStatus(item, kit) {
   const previous = item.sdlc;
   let current;
   try {
-    const { stdout } = await execute('bash', [path.join(kit, 'sdlc.sh'), 'status', previous.slug, '--json'], { cwd: await nativePath(projectPath(item.project)) });
+    const stdout = await statusOutput(kit, projectPath(item.project), [previous.slug]);
     current = JSON.parse(stdout).features.find(f => f.slug === previous.slug);
     if (!current || !current.state) throw new Error(`feature not found: ${previous.slug}`);
   } catch (error) {
@@ -720,14 +802,46 @@ async function readStatus(item, kit) {
       (message.includes(`feature not found: ${previous.slug}`) || message.includes('no .sdlc/config.md found'));
     current = awaitingIntent ? previous : { ...previous, state: 'BLOCKED', action: line(message) };
   }
-  return { id: item.id, project: item.project, previous, current };
+  return statusReading(item, current);
+}
+async function eachStatus(entries, visit) {
+  let next = 0;
+  const reader = async () => { while (next < entries.length) await visit(entries[next++]); };
+  await Promise.all(Array.from({ length: Math.min(STATUS_READERS, entries.length) }, reader));
 }
 async function readStatuses(file, kit, only) {
   const items = load(file).items.filter(item => inScope(item, only));
   const statuses = new Array(items.length);
-  let next = 0;
-  const reader = async () => { while (next < items.length) { const i = next++; statuses[i] = await readStatus(items[i], kit); } };
-  await Promise.all(Array.from({ length: Math.min(STATUS_READERS, items.length) }, reader));
+  const groups = new Map();
+  if (!only) items.forEach((item, i) => {
+    if (isRelativeProject(item.project)) return;
+    const project = projectPath(item.project);
+    // MSYS absolute paths are translated when bash is called, so keep their original spelling here.
+    let key = project;
+    if (process.platform !== 'win32') {
+      try { key = fs.realpathSync.native(project); } catch { /* Preserve per-slug errors. */ }
+    }
+    if (!groups.has(key)) groups.set(key, { project, indices: [] });
+    groups.get(key).indices.push(i);
+  });
+  await eachStatus([...groups.values()].filter(group => group.indices.length > 1), async ({ project, indices }) => {
+    try {
+      const features = JSON.parse(await statusOutput(kit, project, [])).features;
+      if (!Array.isArray(features)) return;
+      const bySlug = new Map();
+      for (const feature of features) {
+        if (typeof feature?.slug === 'string' && !bySlug.has(feature.slug)) bySlug.set(feature.slug, feature);
+      }
+      for (const i of indices) {
+        const current = bySlug.get(items[i].sdlc.slug);
+        if (typeof current?.state === 'string' && current.state &&
+            [current.phase, current.action].every(value => value == null || typeof value === 'string')) {
+          statuses[i] = statusReading(items[i], current);
+        }
+      }
+    } catch { /* The per-slug call reports the original error. */ }
+  });
+  await eachStatus(items.map((_, i) => i).filter(i => !statuses[i]), async i => { statuses[i] = await readStatus(items[i], kit); });
   return statuses;
 }
 const syncChanged = Symbol('inbox changed during status');

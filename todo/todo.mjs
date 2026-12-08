@@ -10,7 +10,7 @@ const kit = fileURLToPath(new URL('../', import.meta.url));
 const file = core.todoPath();
 const usage = `Usage: node ${path.join(kit, 'todo', 'todo.mjs')} <command>
   add ["text"] [--project P] [--link URL] [--slug S] [--by NAME] [--brief PATH]
-  next [--json] | take <id> [--json] | list [--json] | sync
+  next [--json] | take <id> [--json] | list [--json] [--no-sync] | sync
   compact [--dry-run] (move superseded state events to history; report before/after bytes)
   start <id> --slug S [--phase P] | phase <id> <phase>
   wait <id> "what" | resume <id> ["note"] | answer <id> "chat words" | note <id> "text"
@@ -33,7 +33,7 @@ const usage = `Usage: node ${path.join(kit, 'todo', 'todo.mjs')} <command>
 const bad = message => { throw Object.assign(new Error(`${message}\n${usage}`), { code: 2 }); };
 const schemas = {
   add: { project: true, link: true, slug: true, by: true, brief: true },
-  next: { json: false }, take: { json: false }, list: { json: false }, sync: {},
+  next: { json: false }, take: { json: false }, list: { json: false, 'no-sync': false }, sync: {},
   compact: { 'dry-run': false },
   start: { slug: true, phase: true }, phase: {}, wait: {}, others: {}, resume: {}, answer: {}, note: {}, brief: {}, repos: {}, choices: { pick: true }, suggest: {}, run: {}, exec: { json: true, clear: false }, pin: {}, working: { off: false }, done: {},
   web: { port: true, open: false, lang: true }, serve: { lang: true }, help: {}, '': { 'no-web': false, lang: true, ui: true }
@@ -163,7 +163,7 @@ async function main() {
     }
     case 'list': {
       arity(0);
-      const model = await core.sync(file, { kit });
+      const model = flags['no-sync'] ? core.load(file) : await core.sync(file, { kit });
       const live = core.readWorking(file);
       if (flags.json) { const paths = await execPaths(model.items); console.log(JSON.stringify(model.items.map(item => summary(item, live, paths)))); }
       else for (const item of model.items) console.log(`${item.id} [${item.status}] ${item.title}`);

@@ -172,6 +172,38 @@ close_shipped() {
     ship_tree_check "$mdir" "${commits[i]}" "$matchsha" "$etarget"
   done
 }
+# An investigation can ship its answer without claiming a code delivery.
+close_no_change() {
+  local evidence
+  ! stopped || die "stopped for the human: $stopreason; resume with approve plan --human"
+  [ -f "$F/intent.md" ] && [ -f "$F/evidence.md" ] || die 'close --no-change needs intent.md and evidence.md'
+  evidence=$(awk "$UNCOMMENT"'
+    function observed(s){return s!~/^</&&s~/[^- \t|:>#_.=]/}
+    {if(uncomment())next;line=$0;gsub(/[`*]/,"",line);sub(/^[ \t]*([-+][ \t]+)?[ \t]*/,"",line)}
+    tolower(line)~/^commit[ \t]*:/ {commit=1}
+    tolower(line)~/^(shipped|delivered)[ \t]*:/ {
+      sub(/^[^:]*:[ \t]*/,"",line);sub(/[ \t].*/,"",line)
+      if(line~/^[a-fA-F0-9]+$/&&length(line)>=7&&length(line)<=64)delivery=1
+      next
+    }
+    /^[ \t]*(```|~~~)/ {fenced=!fenced;next}
+    fenced {next}
+    match(line,/^#+[ \t]/) {
+      if(tolower(line)~/^#+[ \t]+(investigation|answer|findings)([ \t:]|$)/)section=RLENGTH
+      else if(RLENGTH<=section)section=0
+      next
+    }
+    tolower(line)~/^(memory|ship to|target|checked with|output|authorized|allowed)[ \t]*:/ {next}
+    tolower(line)~/^(investigation|answer|findings)[ \t]*:/ {sub(/^[^:]*:[ \t]*/,"",line);if(observed(line))explicit=1;next}
+    section&&observed(line) {explicit=1}
+    END{print (commit?"commit":delivery?"delivery":explicit?"explicit":"")}
+  ' "$F/evidence.md")
+  [ "$evidence" != commit ] || die 'close --no-change cannot include Commit: lines'
+  [ "$evidence" != delivery ] || die 'close --no-change cannot include Shipped: or Delivered: commit SHAs'
+  [ "$evidence" != explicit ] || return 0
+  if [ "$dest" = deliver ]; then read_evidence; route_current && return 0; fi
+  die 'close --no-change needs a current deliver route or an Investigation or Answer in evidence.md'
+}
 # The latest stage recorded for the current evidence into stagename, and " · at <stage> (n/N)" into
 # stagenote for the status line and next; both empty when no stage is recorded for it.
 stage_now() {
@@ -374,4 +406,40 @@ stats_command() {
     print "BLOCKED reasons" (top?" (top " top ")":"") ":";for(i=1;i<=top;i++)printf "  %d× %s\n",bc[bn[i]],bn[i];if(!top)print "  none"
     print "Closes per week (Monday):";for(i=1;i<=nw;i++)printf "  %s: %d shipped, %d dropped\n",wn[i],ship[wn[i]],drop[wn[i]];if(!nw)print "  none"
   }'
+}
+json() {
+  local LC_ALL=C text=$1
+  case "$text" in
+    *[$'\001'-$'\037']*)
+      # The final dot preserves trailing newlines across awk's record splitting.
+      printf '%s.' "$text" | awk '
+        function escape(s,  i,c){for(i=1;i<=length(s);i++){c=substr(s,i,1);if(c=="\\"||c=="\"")printf "\\%s",c;else if(c in control)printf "\\u%04x",control[c];else printf "%s",c}}
+        BEGIN{printf "\"";for(j=1;j<32;j++)control[sprintf("%c",j)]=j}
+        {if(NR>1){escape(prev);printf "\\n"}prev=$0}
+        END{escape(substr(prev,1,length(prev)-1));printf "\""}' ;;
+    *) text=${text//\\/\\\\}; printf '"%s"' "${text//\"/\\\"}";;
+  esac
+}
+# Globals (closeat, nochange, note, closed) are intentionally non-local: stage_close and save_state read/update them.
+close_command() {
+  closeat=; nochange=; close_usage='close <slug> shipped [--at stage | --no-change] reason | close <slug> dropped reason'
+  if [ "$#" -eq 5 ] && [ "$3" = --at ] && [ "$2" = shipped ]; then
+    [ "$4" != --no-change ] && [ "$5" != --no-change ] || die "$close_usage" 2
+    closeat=$4; set -- "$1" "$2" "$5"
+  elif [ "$#" -eq 4 ] && [ "$3" = --no-change ] && [ "$2" = shipped ]; then
+    [ "$4" != --at ] || die "$close_usage" 2
+    nochange=1; set -- "$1" "$2" "$4"
+  fi
+  [ "$#" -eq 3 ] && { [ "$2" != shipped ] || { [ "$3" != --no-change ] && [ "$3" != --at ]; }; } || die "$close_usage" 2
+  feature "$1"; mutable
+  note=$(one_line "$3"); [ -n "$note" ] || die 'close reason required' 2
+  [ ! -e "$STORE/archive/$slug" ] || die "archive already exists: $slug"
+  case "$2" in dropped) :;;
+    shipped)
+      if [ -n "$nochange" ]; then close_no_change; else shipping_checks; stage_close; fi
+      memory_decision;;
+    *) die 'close result must be shipped or dropped' 2;;
+  esac
+  prune_logs; event; closed="$2 $ts ${nochange:+(no-change) }$note"; save_state; log_event close "$2" "${nochange:+(no-change) }$note"; mkdir -p "$STORE/archive"; mv "$F" "$STORE/archive/$slug"
+  printf 'Archived %s (%s).\n' "$slug" "$2"; archived "$STORE/archive/$slug"
 }

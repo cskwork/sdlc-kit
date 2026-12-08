@@ -2,10 +2,10 @@
 // plus the pure helpers that turn a goal into role subtasks and answer a chat from the live to-do state.
 // Nothing here talks to the server; app.js merges these with the saved state and persists the result.
 
-export const MENU_IDS = ['inbox', 'board', 'advisors', 'prototypes', 'automation', 'skills'];
+export const MENU_IDS = ['inbox', 'board', 'wiki', 'advisors', 'prototypes', 'automation', 'skills'];
 export const PINNED_MENUS = ['inbox', 'board'];
-export const MENU_LABEL = { inbox: '결정', board: '할 일', advisors: '조언자', automation: '자동화', skills: '스킬' };
-export const MENU_ICON = { inbox: 'inbox', board: 'board', advisors: 'advisors', prototypes: 'window', automation: 'automation', skills: 'skills' };
+export const MENU_LABEL = { inbox: '결정', board: '할 일', wiki: '위키', advisors: '조언자', automation: '자동화', skills: '스킬' };
+export const MENU_ICON = { inbox: 'inbox', board: 'board', wiki: 'wiki', advisors: 'advisors', prototypes: 'window', automation: 'automation', skills: 'skills' };
 
 export const MODELS = ['Claude Opus 5.5', 'GPT-6.2 Sol', 'GPT-6.2 Astra', 'Gemini 4 Neon'];
 export const MODEL_SHORT = { 'Claude Opus 5.5': 'Opus 5.5', 'GPT-6.2 Sol': 'Sol 6.2', 'GPT-6.2 Astra': 'Astra 6.2', 'Gemini 4 Neon': 'Neon 4' };
@@ -122,21 +122,27 @@ export const ROOMS = [
 
 // `desc` is the plain-language tooltip on each job title: what it reads, what it may change, and its safety caps.
 export const SCHEDULES = [
-  ['worker-tick', '워커 틱', '평일 08:00–18:30 · 30분마다', 'it', true,
+  ['worker-tick', '워커 틱', 'it', true,
     '할 일 보드에서 지금 집을 수 있는 작업 하나를 골라 다음 단계를 진행해요. 사람 결정이 필요한 항목과 고정된 설정 카드는 건드리지 않고, 한 번에 한 작업만 처리해요.'],
-  ['prod-scout', '운영 자가 버그 탐지', '매일 10:00 · 15:00 (또는 수동)', 'qa', false,
+  ['prod-scout', '운영 자가 버그 탐지', 'qa', false,
     '운영 로그·오류 지표·최근 배포 기록을 읽기 전용으로 살펴 재현 가능한 버그 후보를 찾아요. 확신도 기준을 넘은 후보만 [운영 자가탐지] 할 일로 올리고, 하루·주간 등록 상한을 지켜요. 운영 데이터나 코드는 바꾸지 않아요.'],
-  ['morning-scan', '아침 점검 (티켓·메신저)', '평일 08:00', 'pm', true,
+  ['morning-scan', '아침 점검 (티켓·메신저)', 'pm', true,
     '밤사이 바뀐 티켓과 메신저 언급을 훑어 오늘 할 일 후보를 정리해요. 새 항목만 보드에 제안하고, 이미 있는 할 일과 겹치면 건너뛰어요. 티켓 상태나 메시지는 직접 바꾸지 않아요.'],
-  ['ratchet', '일일 메트릭 래칫 점검', '매일 07:40', 'qa', true,
+  ['ratchet', '일일 메트릭 래칫 점검', 'qa', true,
     '테스트 통과율·커버리지·빌드 시간 같은 품질 지표를 어제 기준선과 비교해요. 나빠진 지표만 경고로 올리고, 기준선은 좋아졌을 때만 올려요. 코드는 수정하지 않아요.'],
-  ['memory', '메모리 정리', '매일 02:10', 'rnd', true,
+  ['memory', '메모리 정리', 'rnd', true,
     '최근 결정·근거 메모를 모아 중복을 합치고 오래된 사실에 표시를 남겨요. 원본 기록은 지우지 않고, 요약과 링크만 갱신해요.'],
-  ['quota', '구독 한도 폴링', '30분마다', 'finops', true,
+  ['quota', '구독 한도 폴링', 'finops', true,
     '모델 구독의 5시간·주간 사용률을 읽어 한도 화면을 갱신해요. 읽기만 하며, 한도가 85%를 넘으면 경고만 띄우고 작업을 멈추거나 계정을 바꾸지 않아요.'],
-  ['retro', '주간 회고 정리', '금요일 17:00', 'ceo', false,
+  ['retro', '주간 회고 정리', 'ceo', false,
     '이번 주 완료·막힘·판정 기록을 모아 회고 초안을 만들어요. 초안만 남기고 다음 주 계획이나 우선순위는 사람이 확정해요.'],
-].map(([id, name, cadence, ownerAdvisorId, enabled, desc]) => ({ id, name, cadence, ownerAdvisorId, enabled, desc, lastRequestedAt: '' }));
+  ['advisor-brief', '조언자 브리핑', 'pm', true,
+    '할 일과 프로젝트 기록을 살펴 조언자가 검토할 브리핑을 준비해요.'],
+  ['todo-worker', '할 일 워커', 'it', true,
+    '실행 가능한 할 일을 골라 프로젝트의 다음 단계를 진행해요.'],
+].map(([id, name, ownerAdvisorId, enabled, desc]) => ({
+  id, name, cadence: '피드 연동 대기', cadenceSource: 'feed', ownerAdvisorId, enabled, desc, lastRequestedAt: '',
+}));
 
 /** Jobs the factory can start on request (`run-job <id>` on the live factory control card). */
 export const MANUAL_RUNNABLE_JOBS = Object.freeze(['prod-scout', 'worker-tick', 'morning-scan', 'ratchet', 'memory']);
@@ -215,7 +221,7 @@ export function buildAutoSubtasks(goalId, stageId) {
   }));
 }
 
-export function createAutoGoalRecord({ id, itemId, title, project = '', criteria = '', now = new Date().toISOString() }) {
+export function createAutoGoalRecord({ id, itemId, title, project = '', criteria = '', slug, executionMode = 'simulate', now = new Date().toISOString() }) {
   const cleanTitle = String(title || '').trim();
   if (!cleanTitle) throw new Error('goal title is required');
   const goalId = id || `GOAL-${Date.now().toString(36).toUpperCase()}`;
@@ -226,7 +232,7 @@ export function createAutoGoalRecord({ id, itemId, title, project = '', criteria
   ];
   return {
     id: goalId, itemId: itemId || null, title: cleanTitle, project: String(project || '').trim(), criteria: String(criteria || '').trim(),
-    fullAuto: true, stage: 'strategy_research', status: 'running', revision: 1, createdAt: now, updatedAt: now,
+    ...(slug && { slug }), executionMode, fullAuto: true, stage: 'strategy_research', status: 'running', revision: 1, createdAt: now, updatedAt: now,
     prototypeApprovedAt: null, completedAt: null, lastFeedback: '', autoDecisions: [], subtasks,
   };
 }
@@ -235,6 +241,7 @@ export function createAutoGoalRecord({ id, itemId, title, project = '', criteria
 export function advanceGoalStep(goal, now = new Date().toISOString()) {
   if (!goal || goal.status === 'paused' || goal.stage === 'completed') return { changed: false, event: null };
   if (goal.stage === 'prototype_gate') return { changed: false, waitingForHuman: true, event: null };
+  if (goal.executionMode !== 'simulate' || goal.status === 'blocked') return { changed: false, event: null };
   const stageSubs = goal.subtasks.filter(s => s.stageId === goal.stage);
   let active = stageSubs.find(s => s.status === 'working');
   if (!active) {
@@ -250,6 +257,7 @@ export function advanceGoalStep(goal, now = new Date().toISOString()) {
   }
   if (!active) return { changed: false, event: null };
   active.status = 'done';
+  active.simulated = true;
   active.stepRatio = '3/3';
   active.currentStep = '산출물 인계 완료';
   active.logTail = [...(active.logTail || []), `[완료] ${now.slice(11, 16)} ${active.title} 완료`];
@@ -288,13 +296,19 @@ export function advanceGoalStep(goal, now = new Date().toISOString()) {
 }
 
 export function requestPrototypeRevision(goal, feedback = '', now = new Date().toISOString()) {
-  if (!goal || goal.stage !== 'prototype_gate') return false;
+  if (!goal || goal.stage !== 'prototype_gate' || goal.prototypeApprovedAt) return false;
   goal.revision = (goal.revision || 1) + 1;
+  goal.prototypeApprovedAt = null;
+  delete goal.blockedReason;
   goal.lastFeedback = String(feedback || '').trim();
   goal.stage = 'prototype_build';
   goal.status = 'running';
   goal.updatedAt = now;
   goal.subtasks.filter(s => s.stageId === 'prototype_build').forEach((s, i) => {
+    delete s.evidence;
+    delete s.simulated;
+    delete s.blockedReason;
+    delete s.prototypePending;
     s.status = i === 0 ? 'working' : 'queued';
     s.stepRatio = i === 0 ? '1/3' : '0/3';
     s.currentStep = i === 0 ? `v${goal.revision} 보완 반영 중` : '보완 산출물 대기';
@@ -304,13 +318,16 @@ export function requestPrototypeRevision(goal, feedback = '', now = new Date().t
 }
 
 export function approvePrototypeAndLaunch(goal, note = '', now = new Date().toISOString()) {
-  if (!goal || goal.stage !== 'prototype_gate') return false;
+  if (!goal || goal.stage !== 'prototype_gate' || goal.prototypeApprovedAt) return false;
   goal.prototypeApprovedAt = now;
-  goal.stage = 'full_auto_delivery';
+  if (goal.executionMode === 'simulate') goal.stage = 'full_auto_delivery';
   goal.status = 'running';
+  delete goal.blockedReason;
   goal.updatedAt = now;
   goal.autoDecisions.push({ at: now, by: 'human', summary: `프로토타입 v${goal.revision} 승인${note ? ` — ${note}` : ''} → 풀 자동 구현·출시·마케팅 시작` });
   goal.subtasks.filter(s => s.stageId === 'full_auto_delivery').forEach((s, i) => {
+    delete s.blockedReason;
+    delete s.evidence;
     s.status = i === 0 ? 'working' : 'queued';
     s.stepRatio = i === 0 ? '1/3' : '0/3';
     s.currentStep = i === 0 ? `${s.title} 진행 중` : '앞 단계 산출물 대기';
