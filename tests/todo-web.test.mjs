@@ -976,6 +976,22 @@ test('feed: an invalid feed says so, and an atomic replacement reaches the live 
   await waitFor(value => value.feedError === 'feed is not a JSON object', 3000);
 });
 
+test('feed: GET /api/feed rereads the file at once, so Refresh shows a new, broken or missing feed', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'sdlc-todo-feed-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const feed = join(dir, 'feed.json');
+  writeFileSync(feed, JSON.stringify({ version: 1, generatedAt: '2026-12-08T10:00:00Z' }));
+  const ctx = await web(t, { feed });
+  assert.equal((await request(ctx, '/api/feed')).json.feed.generatedAt, '2026-12-08T10:00:00Z');
+  // Written in place with no wait: only a reread (not the file watcher) can answer these immediately.
+  writeFileSync(feed, JSON.stringify({ version: 1, generatedAt: '2026-12-08T10:05:00Z' }));
+  assert.deepEqual((await request(ctx, '/api/feed')).json, { feed: { version: 1, generatedAt: '2026-12-08T10:05:00Z' }, error: '' });
+  writeFileSync(feed, '{"version":1,');
+  assert.deepEqual((await request(ctx, '/api/feed')).json, { feed: null, error: 'feed is not valid JSON' });
+  rmSync(feed);
+  assert.deepEqual((await request(ctx, '/api/feed')).json, { feed: null, error: '' });
+});
+
 // ---------- exec: a command the board runs for the human ----------
 // The board runs commands on macOS and Linux; Windows has no POSIX shell or process groups (tested below as unsupported).
 const posixOnly = { skip: process.platform === 'win32' && 'the board runs commands only on macOS and Linux for now' };
@@ -984,10 +1000,18 @@ const testPath = '/usr/bin:/bin', sh = resolveCommand('sh', testPath);
 // Spawning a process can take seconds on a loaded machine: these requests wait longer than the default 2 s, and
 // each uses its own connection because a gap that long can outlive the server's keep-alive.
 const slowRequest = { timeout: 30000, headers: { Connection: 'close' } };
-async function execServer(t, options = {}) {
+function isolatedExecHome(t) {
   const home = mkdtempSync(join(tmpdir(), 'sdlc-todo-home-')), oldHome = process.env.HOME;
   process.env.HOME = home;
-  t.after(() => { process.env.HOME = oldHome; rmSync(home, { recursive: true, force: true }); });
+  t.after(() => {
+    if (oldHome === undefined) delete process.env.HOME;
+    else process.env.HOME = oldHome;
+    rmSync(home, { recursive: true, force: true });
+  });
+  return home;
+}
+async function execServer(t, options = {}) {
+  const home = isolatedExecHome(t);
   const ctx = await web(t, { lang: 'ko', ...options });
   const item = await core.add(ctx.file, 'clean the build folder');
   const shown = async () => items(await request(ctx, '/api/items', slowRequest), ctx.file).find(i => i.title === 'clean the build folder' || i.id === item.id);
@@ -1163,6 +1187,7 @@ test('exec: the result goes to the item that started it and clears only what did
 });
 
 test('exec: a run is live only while its own server runs it or, for another server, while its pid lives and it is young', posixOnly, async t => {
+  const home = isolatedExecHome(t);
   const root = mkdtempSync(join(tmpdir(), 'sdlc-todo-web-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const file = join(root, 'todo.md');
@@ -1192,6 +1217,9 @@ test('exec: a run is live only while its own server runs it or, for another serv
   assert.ok(events.some(what => what.startsWith('exec finished run=abad1dea — 중단됨')), 'the dead run is closed first');
   assert.match(events.at(-1), /^reply — 실행함: true .* → exit 0$/);
   assert.match(events.find(what => what.startsWith('exec started run=') && !what.includes('abad1dea')), / server=[0-9a-f]{8} — /, 'a new start names its server');
+  const log = readFileSync(join(root, 'todo-runs.log'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(log.map(entry => entry.event ?? entry.exitCode), [...Array(5).fill('interrupted'), 'start', 0]);
+  assert.equal(existsSync(join(home, '.sdlc', 'todo-runs.log')), false);
 });
 
 test('exec: a finish write that meets a busy lock is retried, then kept and written on the next request', posixOnly, async t => {

@@ -14,6 +14,7 @@ import { discoverHermesProfiles, discoverQuotas, isWorkspaceState, readWorkspace
 import { prototypeRequest } from './prototype-bridge.mjs';
 import { launchPrototype } from './prototype-worker.mjs';
 import { advisorBriefDir, isScheduleDue, scanBusy } from './advisor-brief.mjs';
+import { isWikiSyncDue, wikiBusy, wikiStateFile } from './wiki.mjs';
 
 const execute = promisify(execFile);
 const bytesPerGib = 1024 ** 3;
@@ -109,6 +110,8 @@ const assets = new Map([
   ['/workspace/prototypes.js', ['workspace/prototypes.js', js]],
   ['/workspace/prototypes.css', ['workspace/prototypes.css', 'text/css; charset=utf-8']],
   ['/workspace/prototype-preview.html', ['workspace/prototype-preview.html', 'text/html; charset=utf-8']],
+  ['/workspace/wiki.js', ['workspace/wiki.js', js]],
+  ['/workspace/wiki.css', ['workspace/wiki.css', 'text/css; charset=utf-8']],
   ['/workspace/markdown.js', ['page/markdown.js', js]],
   ['/app.js', ['page/app.js', js]],
   ['/app.css', ['page/app.css', 'text/css; charset=utf-8']],
@@ -120,6 +123,9 @@ const assets = new Map([
   ['/status.mjs', ['status.mjs', js]],
   ...languages.map(language => [`/locales/${language}.mjs`, [`locales/${language}.mjs`, js]])
 ]);
+// The wiki's one-shot operations, and those of them that write (they bump wikiUpdatedAt).
+const wikiOneShot = new Set(['overview', 'page', 'save', 'create', 'promote', 'reindex', 'scaffold', 'search', 'projects', 'config']);
+const wikiWrites = new Set(['save', 'create', 'promote', 'reindex', 'scaffold', 'projects', 'config']);
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 function text(value, name, max = Infinity) {
   if (typeof value !== 'string' || !value.trim() || value.trim().length > max || /[\r\n]/.test(value)) fail(400, `invalid ${name}`);
@@ -388,13 +394,16 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
   // Bumped when todo-advisors/briefs.json changes, so open pages fetch advisor briefs again.
   const briefsFile = path.join(advisorBriefDir(file), 'briefs.json');
   let advisorBriefsUpdatedAt = 0;
+  // Bumped when the project wiki changes (a write here or todo-wiki/state.json on disk), so open pages fetch it again.
+  const wikiFile = wikiStateFile(file);
+  let wikiUpdatedAt = 0;
   const payload = () => {
     const model = core.load(file);
     // The version hashes the item as loaded; the working marker is not part of it.
     return { items: core.withWorking(model.items, file).map((item, i) => ({ ...item, ...(item.exec ? { execPath: canExec ? resolveCommand(item.exec.argv[0], commandPath) : '', ...(canExec ? {} : { execUnsupported: true }) } : {}), version: core.itemVersion(model.items[i], model), turn: statusOf(item) })), file, lang,
       feed: feedState.feed, ...(feedState.error ? { feedError: feedState.error } : {}),
       // `serve` (this server) is fixed by restarting it; the app's own server by reinstalling the app.
-      kit: { running: runningKitVersion, disk: readKitVersion(kit), server: 'serve' }, workspaceUpdatedAt, advisorBriefsUpdatedAt };
+      kit: { running: runningKitVersion, disk: readKitVersion(kit), server: 'serve' }, workspaceUpdatedAt, advisorBriefsUpdatedAt, wikiUpdatedAt };
   };
   const sendEvent = (res, value, event = '') => res.write(`${event ? `event: ${event}\n` : ''}data: ${JSON.stringify(value)}\n\n`);
   const broadcast = () => {
@@ -403,6 +412,7 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
   };
   const workspaceChanged = () => { workspaceUpdatedAt++; broadcast(); };
   const advisorBriefsChanged = () => { advisorBriefsUpdatedAt++; broadcast(); };
+  const wikiChanged = () => { wikiUpdatedAt++; broadcast(); };
   if (!deferInitialSync) await core.sync(file, { kit });
   // Reads share one sync: each runs sdlc.sh status per item, so a burst of artifact requests
   // (one per open card) would otherwise queue many multi-second syncs and time the app out.
@@ -416,7 +426,7 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
   const childEnv = { ...process.env, PATH: commandPath };
   // A question about a card is one ask.mjs process, as in the app's server (todo/app/server/src/ask.rs).
   const askEnv = canExec ? childEnv : process.env;
-  const askScript = path.join(here, 'ask.mjs'), advisorChatScript = path.join(here, 'advisor-chat.mjs'), advisorBriefScript = path.join(here, 'advisor-brief.mjs'), askings = new Set();
+  const askScript = path.join(here, 'ask.mjs'), advisorChatScript = path.join(here, 'advisor-chat.mjs'), advisorBriefScript = path.join(here, 'advisor-brief.mjs'), wikiScript = path.join(here, 'wiki.mjs'), askings = new Set();
   async function askOnce(what, id) {
     const { stdout } = await execute(process.execPath, [askScript, what, '--file', file, '--id', text(id, 'id')], { env: askEnv, timeout: 20000, maxBuffer: 1024 * 1024 });
     const value = JSON.parse(stdout);
@@ -451,8 +461,40 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
       });
     });
   }
-  function streamScript(script, payloadObj, res, command = 'run') {
-    const child = spawn(process.execPath, [script, command, '--file', file], { env: askEnv, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+  // One wiki.mjs call: its JSON request on stdin (overview takes it as --query). The answer comes back as it is,
+  // { status, error, ...extra } included, so a 409 keeps the currentSha the page's conflict view needs.
+  function wikiOnce(what, input = null, project = '') {
+    const args = [wikiScript, what, '--file', file, '--kit', kit];
+    if (project) args.push('--project', project);
+    if (what === 'overview' && input) args.push('--query', JSON.stringify(input));
+    return new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, args, { env: askEnv, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+      const out = [], err = [];
+      let size = 0, over = false;
+      const timer = setTimeout(() => { over = true; child.kill('SIGKILL'); }, 90000);
+      child.stdout.on('data', chunk => { size += chunk.length; if (size > 4 * 1024 * 1024) { over = true; child.kill('SIGKILL'); } else out.push(chunk); });
+      child.stderr.on('data', chunk => { if (err.length < 64) err.push(chunk); });
+      child.stdin.on('error', () => { /* it ended first */ });
+      child.stdin.end(input === null || what === 'overview' ? '' : `${JSON.stringify(input)}\n`);
+      child.once('error', error => { clearTimeout(timer); reject(Object.assign(new Error(`wiki: ${error.message}`), { status: 502 })); });
+      child.once('close', () => {
+        clearTimeout(timer);
+        let value;
+        try { value = over ? null : JSON.parse(Buffer.concat(out).toString('utf8')); } catch { value = null; }
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return reject(Object.assign(new Error(`wiki: ${Buffer.concat(err).toString('utf8').trim() || 'invalid response'}`), { status: 502 }));
+        resolve(value);
+      });
+    });
+  }
+  // A wiki answer as HTTP: { status } of 400..599 becomes that status with the rest of the object; others are 502.
+  const wikiReply = (json, value) => {
+    if (value.status === undefined) { json(200, value); return true; }
+    const { status, ...rest } = value;
+    json(Number.isInteger(status) && status >= 400 && status < 600 ? status : 502, { ...rest, error: typeof rest.error === 'string' ? rest.error : 'wiki request failed' });
+    return false;
+  };
+  function streamScript(script, payloadObj, res, command = 'run', extra = []) {
+    const child = spawn(process.execPath, [script, command, '--file', file, ...extra], { env: askEnv, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
     askings.add(child);
     child.stdin.on('error', () => { /* it ended first */ });
     // Its input stays open: the end of it is how the question is stopped.
@@ -626,7 +668,7 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
       if ((url.pathname === '/api' || url.pathname.startsWith('/api/')) && !authorized(req.headers['x-todo-token'])) fail(403, 'Forbidden');
       if (url.pathname === '/events' && !authorized(url.searchParams.get('t'))) fail(403, 'Forbidden');
       if (req.method !== 'GET' && (!origins.includes(req.headers.origin) ||
-        (['/api/workspace', '/api/prototypes', '/api/advisor-briefs'].includes(url.pathname) && req.headers.origin !== `http://${req.headers.host}`) ||
+        (['/api/workspace', '/api/prototypes', '/api/advisor-briefs', '/api/wiki'].includes(url.pathname) && req.headers.origin !== `http://${req.headers.host}`) ||
           typeof req.headers['content-type'] !== 'string' || req.headers['content-type'].split(';')[0].trim().toLowerCase() !== 'application/json')) fail(403, 'Forbidden');
       if (req.method === 'GET') {
         if (assets.has(url.pathname)) {
@@ -643,7 +685,9 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
           // Liveness only: /api/items syncs every sdlc item and can take seconds on a long list.
           json(200, { ok: true });
         } else if (url.pathname === '/api/feed') {
-          json(200, feedState);
+          // Refresh rereads the sidecar now, so a new, missing or broken file shows at once (not the watcher's cache).
+          // feedState stays watcher-owned: a slow GET must never write an older snapshot over a newer one.
+          json(200, readFeed(feed));
         } else if (url.pathname === '/api/workspace') {
           json(200, {
             ...readWorkspaceState(wsFile),
@@ -667,6 +711,8 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
           json(200, await advisorChatOnce('show', url.searchParams.get('thread')));
         } else if (url.pathname === '/api/advisor-briefs') {
           json(200, await advisorBriefOnce('show'));
+        } else if (url.pathname === '/api/wiki') {
+          wikiReply(json, await wikiOnce('show', null, url.searchParams.get('project') || ''));
         } else if (url.pathname === '/api/evidence') {
           const { type, bytes } = evidence(itemFor(file, url.searchParams.get('id')), url.searchParams.get('src'));
           res.writeHead(200, { 'Content-Type': type });
@@ -722,6 +768,15 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
           res.once('close', advisorBriefsChanged);
         }
         else fail(400, 'invalid operation');
+        return;
+      }
+      if (url.pathname === '/api/wiki') {
+        if (wikiOneShot.has(body.op)) {
+          if (wikiReply(json, await wikiOnce(body.op, body)) && wikiWrites.has(body.op)) wikiChanged();
+        } else if (body.op === 'sync' || body.op === 'ask') {
+          streamScript(wikiScript, body, res, body.op, ['--kit', kit]);
+          if (body.op === 'sync') res.once('close', wikiChanged);
+        } else fail(400, 'invalid operation');
         return;
       }
       if (url.pathname === '/api/exec') {
@@ -794,6 +849,7 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
   const stopFeed = core.watch(feed, () => { feedState = readFeed(feed); broadcast(); });
   const stopWorkspace = core.watch(wsFile, workspaceChanged);
   const stopBriefs = core.watch(briefsFile, advisorBriefsChanged);
+  const stopWiki = core.watch(wikiFile, wikiChanged);
   const keepalive = setInterval(() => {
     for (const res of clients) res.write(': keepalive\n\n');
     if (pendingFinish.size) void flushFinishes();
@@ -814,12 +870,28 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
     } catch (error) { advisorTick = null; console.error(`to-do advisor tick: ${error.message}`); }
   }, 60000);
   advisorTimer?.unref();
+  // Scheduled wiki auto-sync, the same way: only an enabled, due, idle auto-sync starts `wiki.mjs tick`.
+  let wikiTick = null;
+  const wikiTimer = process.env.SDLC_TODO_NO_AUTO_WIKI === '1' ? null : setInterval(() => {
+    if (wikiTick || closing) return;
+    let state;
+    try { state = JSON.parse(fs.readFileSync(wikiFile, 'utf8')); } catch { return; }
+    if (state?.config?.autoSync?.enabled !== true || !isWikiSyncDue(state.config.autoSync) || wikiBusy(file)) return;
+    try {
+      wikiTick = spawn(process.execPath, [wikiScript, 'tick', '--file', file, '--kit', kit], { env: askEnv, stdio: 'ignore', detached: process.platform !== 'win32', windowsHide: true });
+      wikiTick.once('error', () => { wikiTick = null; });
+      wikiTick.once('exit', () => { wikiTick = null; });
+      wikiTick.unref();
+    } catch (error) { wikiTick = null; console.error(`to-do wiki tick: ${error.message}`); }
+  }, 60000);
+  wikiTimer?.unref();
   let closing;
   const close = () => {
     if (!closing) {
-      stopWatch(); stopWorking(); stopFeed(); stopWorkspace(); stopBriefs();
+      stopWatch(); stopWorking(); stopFeed(); stopWorkspace(); stopBriefs(); stopWiki();
       clearInterval(keepalive);
       if (advisorTimer) clearInterval(advisorTimer);
+      if (wikiTimer) clearInterval(wikiTimer);
       if (session && readSession(session)?.token === token) fs.rmSync(session, { force: true });
       for (const res of clients) res.end();
       clients.clear();

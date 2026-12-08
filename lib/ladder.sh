@@ -172,6 +172,38 @@ close_shipped() {
     ship_tree_check "$mdir" "${commits[i]}" "$matchsha" "$etarget"
   done
 }
+# An investigation can ship its answer without claiming a code delivery.
+close_no_change() {
+  local evidence
+  ! stopped || die "stopped for the human: $stopreason; resume with approve plan --human"
+  [ -f "$F/intent.md" ] && [ -f "$F/evidence.md" ] || die 'close --no-change needs intent.md and evidence.md'
+  evidence=$(awk "$UNCOMMENT"'
+    function observed(s){return s!~/^</&&s~/[^- \t|:>#_.=]/}
+    {if(uncomment())next;line=$0;gsub(/[`*]/,"",line);sub(/^[ \t]*([-+][ \t]+)?[ \t]*/,"",line)}
+    tolower(line)~/^commit[ \t]*:/ {commit=1}
+    tolower(line)~/^(shipped|delivered)[ \t]*:/ {
+      sub(/^[^:]*:[ \t]*/,"",line);sub(/[ \t].*/,"",line)
+      if(line~/^[a-fA-F0-9]+$/&&length(line)>=7&&length(line)<=64)delivery=1
+      next
+    }
+    /^[ \t]*(```|~~~)/ {fenced=!fenced;next}
+    fenced {next}
+    match(line,/^#+[ \t]/) {
+      if(tolower(line)~/^#+[ \t]+(investigation|answer|findings)([ \t:]|$)/)section=RLENGTH
+      else if(RLENGTH<=section)section=0
+      next
+    }
+    tolower(line)~/^(memory|ship to|target|checked with|output|authorized|allowed)[ \t]*:/ {next}
+    tolower(line)~/^(investigation|answer|findings)[ \t]*:/ {sub(/^[^:]*:[ \t]*/,"",line);if(observed(line))explicit=1;next}
+    section&&observed(line) {explicit=1}
+    END{print (commit?"commit":delivery?"delivery":explicit?"explicit":"")}
+  ' "$F/evidence.md")
+  [ "$evidence" != commit ] || die 'close --no-change cannot include Commit: lines'
+  [ "$evidence" != delivery ] || die 'close --no-change cannot include Shipped: or Delivered: commit SHAs'
+  [ "$evidence" != explicit ] || return 0
+  if [ "$dest" = deliver ]; then read_evidence; route_current && return 0; fi
+  die 'close --no-change needs a current deliver route or an Investigation or Answer in evidence.md'
+}
 # The latest stage recorded for the current evidence into stagename, and " · at <stage> (n/N)" into
 # stagenote for the status line and next; both empty when no stage is recorded for it.
 stage_now() {
