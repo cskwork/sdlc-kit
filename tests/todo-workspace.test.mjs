@@ -2139,3 +2139,18 @@ test('wiki helpers: safe links, traversal guard, escaped HTML, token and slug fo
   assert.equal(fmtTokens(-5), '0');
   assert.equal(kebab('Hello  World! Ünï'), 'hello-world-uni');
 });
+
+test('terminal card: hides Open Terminal and promotes Copy command when canOpenTerminal is false (#83)', () => {
+  const read = rel => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
+  const app = read('../todo/workspace/app.js');
+  const fnStart = app.indexOf('function renderTerminalCard(');
+  const fnEnd = app.indexOf('\nfunction ', fnStart + 1);
+  const body = app.slice(fnStart, fnEnd);
+  assert.match(body, /\$\{canOpenTerminal \? `<button type="button" class="btn\$\{primaryCls\}" data-testid="btn-open-terminal"/);
+  assert.match(body, /class="btn\$\{preferRun && !canOpenTerminal \? primaryCls : ' btn-quiet'\}" data-testid="btn-copy-cmd"/);
+  assert.match(body, /const step1Label = \(\(preferRun && canOpenTerminal\) \|\| isTerminalExec\)/);
+  for (const lang of ['en', 'ko']) {
+    assert.ok(!wsT(lang, 'cmd.copyCmd').includes('⌘'));
+    assert.ok(!wsT(lang, 'cmd.openTerminal').includes('⌘'));
+  }
+});
