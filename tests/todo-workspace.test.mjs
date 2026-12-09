@@ -2090,7 +2090,7 @@ test('scheduled jobs board v3.21 r3: live feed wins over a slow refresh, drawer 
 test('wiki menu: registered in menu ids, icon, labels, and both i18n dictionaries', async () => {
   const { MENU_IDS, MENU_ICON, MENU_LABEL, PINNED_MENUS } = await import('../todo/workspace/defaults.js');
   const { icon } = await import('../todo/workspace/icons.js');
-  assert.deepEqual(MENU_IDS, ['inbox', 'board', 'wiki', 'advisors', 'prototypes', 'automation', 'skills']);
+  assert.deepEqual(MENU_IDS, ['inbox', 'board', 'wiki', 'advisors', 'prototypes', 'fullqa', 'automation', 'skills']);
   assert.equal(MENU_ICON.wiki, 'wiki');
   assert.equal(MENU_LABEL.wiki, '위키');
   assert.ok(!PINNED_MENUS.includes('wiki'), 'wiki can be hidden like other optional menus');
@@ -2120,19 +2120,29 @@ test('wiki menu: shell markup and app wiring', () => {
 
 test('wiki helpers: safe links, traversal guard, escaped HTML, token and slug format', async () => {
   const { renderMarkdown } = await import('../todo/page/markdown.js');
-  const { renderWikiMarkdown, resolveWikiPath, fmtTokens, kebab } = await import('../todo/workspace/wiki.js');
+  const { renderWikiMarkdown, resolveWikiPath, fmtTokens, kebab, stripFrontmatter, stripLeadingTitleAndSummary, formatInline, truncateMapLabel } = await import('../todo/workspace/wiki.js');
   const h = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   assert.equal(resolveWikiPath('docs/a.md', '../b.md'), 'b.md');
   assert.equal(resolveWikiPath('docs/a.md', './c.md#top'), 'docs/c.md');
   assert.equal(resolveWikiPath('a.md', '../x.md'), '', '../ past the wiki root is blocked');
   const html = renderWikiMarkdown(
-    'See [B](../b.md#x), [Up](../../x.md), [J](javascript:alert(1)) <script>alert(1)</script>',
+    'See [B](../b.md#x), [Up](../../x.md), [J](javascript:alert(1)) <script>alert(1)</script> [verified: src/a.js @ 1234567] `[source: in-code]` [unconfirmed]',
     'docs/a.md', renderMarkdown, h);
   assert.match(html, /<button type="button" class="wiki-link" data-wiki-link="b\.md">B<\/button>/);
   assert.match(html, /<span class="wiki-link-out">Up<\/span>/);
+  assert.match(html, /<span class="wiki-basis" data-basis="verified">verified: src\/a\.js @ 1234567<\/span>/);
+  assert.match(html, /<span class="wiki-basis" data-basis="unconfirmed">unconfirmed<\/span>/);
+  assert.match(html, /<code>\[source: in-code\]<\/code>/, 'basis tags inside code spans stay raw');
   assert.doesNotMatch(html, /javascript:/i);
   assert.doesNotMatch(html, /<script/i);
   assert.match(html, /&lt;script&gt;/);
+  assert.equal(stripFrontmatter('---\ntitle: X\n---\n# X\nBody\n'), '# X\nBody\n');
+  assert.equal(stripLeadingTitleAndSummary('# My Page\n\nSummary: Short line\n\n## Next\n', 'My Page', 'Short line'), '## Next\n');
+  assert.equal(formatInline('Keep `jobs.py` **safe** <x>', h), 'Keep <code>jobs.py</code> <strong>safe</strong> &lt;x&gt;');
+  assert.equal(truncateMapLabel('Short Hub'), 'Short Hub');
+  assert.equal(truncateMapLabel('VeryLongHubLabelName'), 'VeryLongHubLabe…');
+  assert.equal(truncateMapLabel('결제 시스템'), '결제 시스템');
+  assert.equal(truncateMapLabel('결제 시스템 장애 대응 절차 가이드'), '결제 시스템 장…');
   assert.equal(fmtTokens(950), '950');
   assert.equal(fmtTokens(1234), '1.2k');
   assert.equal(fmtTokens(12345), '12k');

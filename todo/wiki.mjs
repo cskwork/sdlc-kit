@@ -279,20 +279,39 @@ function knownProject(file, raw, state = loadState(file)) {
   if (!entry) bad('project is not on the board or registered', 404);
   return projectInfo(entry);
 }
-// The real memory folder; must stay inside the project root and never open the home folder or a disk top.
-function memoryReal(info, { create = false } = {}) {
+const isSymlink = target => { try { return fs.lstatSync(target).isSymbolicLink(); } catch { return false; } };
+const hasStoreConfig = dir => {
+  try { const st = fs.lstatSync(path.join(dir, 'config.md')); return !st.isSymbolicLink() && st.isFile(); } catch { return false; }
+};
+const hasHiddenSegment = dir => dir.split(path.sep).some(part => part.startsWith('.') && !part.startsWith('.sdlc'));
+// Allowed real root for info.memoryDir: projectReal normally, or the real target of a symlinked <project>/.sdlc
+// store when memory: stays logically under .sdlc and the target is a verified non-hidden sdlc store (has config.md).
+function memoryBase(info) {
   const projectReal = realOf(info.path);
-  if (!projectReal || !inside(projectReal, info.memoryDir)) bad('memory folder must stay inside the project folder', 403);
+  if (!projectReal || !inside(info.path, info.memoryDir)) return '';
+  const sdlcDir = path.join(info.path, '.sdlc');
+  if (inside(sdlcDir, info.memoryDir) && isSymlink(sdlcDir)) {
+    const storeReal = realOf(sdlcDir);
+    if (!storeReal || !isDir(storeReal) || tooWide(storeReal)) return '';
+    if (inside(projectReal, storeReal)) return projectReal;
+    return !hasHiddenSegment(storeReal) && hasStoreConfig(storeReal) ? storeReal : '';
+  }
+  return projectReal;
+}
+// The real memory folder; must stay inside the project root (or symlinked .sdlc store) and never open the home folder or a disk top.
+function memoryReal(info, { create = false } = {}) {
+  const base = memoryBase(info);
+  if (!base) bad('memory folder must stay inside the project folder', 403);
   if (create && !isDir(info.memoryDir)) {
     let probe = info.memoryDir;
     while (!fs.existsSync(probe) && path.dirname(probe) !== probe) probe = path.dirname(probe);
     const probeReal = realOf(probe);
-    if (!probeReal || !inside(projectReal, probeReal) || tooWide(probeReal)) bad('memory folder must stay inside the project folder', 403);
+    if (!probeReal || !inside(base, probeReal) || tooWide(probeReal)) bad('memory folder must stay inside the project folder', 403);
     fs.mkdirSync(info.memoryDir, { recursive: true, mode: 0o755 });
   }
   const real = realOf(info.memoryDir);
   if (!real || !isDir(real)) bad('no memory folder yet: scaffold the wiki first', 404);
-  if (!inside(projectReal, real) || tooWide(real)) bad('memory folder must stay inside the project folder', 403);
+  if (!inside(base, real) || tooWide(real)) bad('memory folder must stay inside the project folder', 403);
   return real;
 }
 
@@ -366,9 +385,10 @@ function loadPage(mem, rel) {
   const { data: fm, body } = parseFrontmatter(markdown);
   const facts = pageFacts(markdown);
   const type = typeOf(rel, fm);
+  const heading = rel.startsWith('_templates/') && /\{\{/.test(facts.heading) ? '' : facts.heading;
   return {
     path: rel, full, markdown, body, frontmatter: fm, facts, bytes: stat.size, mtimeMs: stat.mtimeMs, sha: sha256(fs.readFileSync(full)),
-    title: (typeof fm.title === 'string' && fm.title) || facts.heading || path.posix.basename(rel, '.md'),
+    title: (typeof fm.title === 'string' && fm.title) || heading || path.posix.basename(rel, '.md'),
     summary: (typeof fm.summary === 'string' && fm.summary) || facts.summary,
     shelf: shelfOf(rel), type, layer: layerOf(rel, fm, type),
     status: (typeof fm.status === 'string' && fm.status) || (facts.moved ? 'moved' : 'active'),
@@ -394,7 +414,7 @@ function coreOf(indexText, mem) {
     const link = raw.match(/\[([^\]]*)\]\((?:<([^>]*)>|([^)\s]*))[^)]*\)/);
     const target = link ? (link[2] ?? link[3] ?? '').replace(/#.*/, '') : '';
     const { abs, rel } = target && !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(target) ? resolveTarget(mem, '', target) : { abs: '', rel: '' };
-    const text = raw.replace(/^[ \t]*[-*+][ \t]+/, '').replace(/\s*(?:[—–-]+|→)?\s*\[[^\]]*\]\([^)]*\)\s*$/, '').trim();
+    const text = raw.replace(/^[ \t]*[-*+][ \t]+/, '').replace(/\s*(?:[—–-]+|→)?\s*\(?\s*\[[^\]]*\]\([^)]*\)\s*\)?\s*$/, '').trim();
     return { index, raw, text, linkLabel: link?.[1] || '', link: target, resolvedPath: rel, exists: abs ? fs.existsSync(abs) : false };
   });
   return { found, items, bytes: lines.reduce((sum, l) => sum + Buffer.byteLength(l) + 1, 0) };
@@ -445,11 +465,11 @@ const templateList = mem => BUILTIN_TEMPLATES.map(({ sections, ...t }) => ({ ...
 
 // Everything the page shows about one project: its pages, Core, graph, lint (an ICM walk test) and dream state.
 function wikiModel(info, now = new Date()) {
-  const projectReal = realOf(info.path);
+  const base = memoryBase(info);
   const mem = realOf(info.memoryDir);
   const s = info.settings;
   const budgets = { coreLines: CORE_LINES_MAX, coreKb: s.coreKb, topKb: s.topKb, totalKb: s.totalKb, pageKb: s.pageKb, loadTokens: LOAD_TOKENS };
-  if (!projectReal || !mem || !isDir(mem) || !inside(projectReal, mem) || tooWide(mem)) return { info, mem: '', budgets, pages: [], hasWiki: false };
+  if (!base || !mem || !isDir(mem) || !inside(base, mem) || tooWide(mem)) return { info, mem: '', budgets, pages: [], hasWiki: false };
   const pages = [];
   for (const rel of memoryFiles(mem)) { try { pages.push(loadPage(mem, rel)); } catch { /* vanished */ } }
   let index = null;
@@ -1018,6 +1038,34 @@ function runEngine({ program, args, cwd, input, timeout }, makeHandler) {
 }
 const stepName = value => path.basename(String(value || '')) || String(value || '');
 
+// A sync write must stay inside writeRoot, be a regular .md page (no dot segments), or the top-level .dream-log.md.
+export function isAllowedSyncWrite(writeRoot, filePath) {
+  if (!writeRoot || typeof filePath !== 'string' || !path.isAbsolute(filePath)) return { ok: false, rel: '' };
+  const full = path.resolve(filePath);
+  const existing = realOf(full);
+  let real = '';
+  if (existing) {
+    if (!inside(writeRoot, existing)) return { ok: false, rel: '' };
+    real = existing;
+  } else {
+    try { fs.lstatSync(full); return { ok: false, rel: '' }; } catch { /* does not exist yet */ }
+    let parent = path.dirname(full);
+    while (parent && !fs.existsSync(parent)) {
+      try { fs.lstatSync(parent); return { ok: false, rel: '' }; } catch { /* does not exist yet */ }
+      const next = path.dirname(parent);
+      if (next === parent) break;
+      parent = next;
+    }
+    const realParent = realOf(parent);
+    if (!realParent || !inside(writeRoot, realParent)) return { ok: false, rel: '' };
+    real = path.join(realParent, path.relative(parent, full));
+  }
+  if (!inside(writeRoot, real)) return { ok: false, rel: '' };
+  const rel = posix(path.relative(writeRoot, real));
+  const ok = rel === '.dream-log.md' || (Boolean(rel) && rel.endsWith('.md') && !rel.split('/').some(part => !part || part === '.' || part === '..' || part.startsWith('.')));
+  return { ok, rel };
+}
+
 // Claude: text deltas stream as { delta }; a write tool aimed outside the memory folder stops the engine at once.
 function runClaude({ emit, allowed, writeRoot = '', ...spec }) {
   return runEngine(spec, fail => {
@@ -1035,13 +1083,11 @@ function runClaude({ emit, allowed, writeRoot = '', ...spec }) {
             if (block.type !== 'tool_use') continue;
             const where = block.input?.file_path || block.input?.notebook_path || block.input?.path || '';
             if (WRITE_TOOLS.has(block.name)) {
-              const full = typeof where === 'string' && path.isAbsolute(where) ? path.resolve(where) : '';
-              const real = full && (realOf(full) || path.join(realOf(path.dirname(full)) || path.dirname(full), path.basename(full)));
-              const rel = writeRoot && real && inside(writeRoot, real) ? posix(path.relative(writeRoot, real)) : '';
-              if (!rel || !rel.endsWith('.md') || rel.split('/').some(part => part.startsWith('.'))) {
+              const check = isAllowedSyncWrite(writeRoot, where);
+              if (!check.ok) {
                 return fail(new WikiError('engine', `stopped: a write outside the memory folder (${block.name} ${stepName(where)})`, 502));
               }
-              emit({ step: `Writing ${rel}` });
+              emit({ step: `Writing ${check.rel}` });
             } else emit({ step: `${block.name === 'Read' ? 'Reading' : block.name === 'Grep' ? 'Searching' : 'Listing'} ${stepName(where || block.input?.pattern)}` });
           }
         } else if (ev.type === 'result') result = ev;
@@ -1113,7 +1159,7 @@ function applyProposal(mem, text) {
 function syncSystem({ info, mem, mode, engineId, lang }) {
   return [
     `You keep the project wiki of ${info.name}: Markdown pages in ${mem}. It follows Interpretable Context Methodology: INDEX.md is the entry (## Core holds at most ${CORE_LINES_MAX} one-line rules, each linking the page that proves it), CONTEXT.md files only route, shelf cards hold stable facts, effects/ holds change impact.`,
-    `You may read the project at ${info.path} to check facts. You may ${engineId === 'claude' ? `create and edit only .md files inside ${mem}` : 'not write: reply with the pages to write'}; never touch any other file, never run commands, never edit the generated block between the sdlc:index markers of INDEX.md.`,
+    `You may read the project at ${info.path} to check facts. You may ${engineId === 'claude' ? `create and edit only .md files inside ${mem}` : 'not write: reply with the pages to write'}; never touch any other file, never run commands, never edit the generated block between the sdlc:index markers of INDEX.md, never edit .dream-log.md or .dream-state (the app records the dream log after your run).`,
     mode === 'audit'
       ? 'Audit: check pages against the code. Tag every fact [verified: <path> @ <short sha> | as-of: <date>], [source: …] or [unconfirmed]; mark what no longer holds (status: stale, or universe: ghost); repoint or remove dangling links. Do not add new topics.'
       : 'Dream: fold what the project learned since the last dream (recent .sdlc/archive work, the board) into the right cards; merge duplicates (leave MOVED TO only while links still point there), keep each page under memory_page_kb with a ## Current picture when long, keep Core short, and tag every fact with its basis.',

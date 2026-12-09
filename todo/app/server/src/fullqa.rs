@@ -1,0 +1,37 @@
+//! The Node bridge owns FullQA CLI execution, ledger reading, and proposal promotion.
+use super::{core::Fail, json, json::Json, run, Server};
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+impl Server {
+    fn fullqa_bridge(&self, body: &Json, timeout: u64) -> Result<Json, Fail> {
+        let mut command = self.script_command("fullqa-bridge.mjs", "request");
+        command.arg(&self.options.kit);
+        let output = run::capture_limit(&mut command, Some(body.stringify().into_bytes()), Some(Duration::from_secs(timeout)), 4 * 1024 * 1024)
+            .map_err(|error| Fail { status: 502, message: format!("fullqa service could not start: {error}"), kind: super::core::Kind::Plain })?;
+        if output.over.is_some() { return Fail::at(502, "fullqa service response too large"); }
+        let Some(status) = output.status else { return Fail::at(504, "fullqa service timed out"); };
+        if !status.success() { return Fail::at(502, "fullqa service stopped unexpectedly"); }
+        let Some(value @ Json::Obj(_)) = std::str::from_utf8(&output.out).ok().and_then(json::parse) else {
+            return Fail::at(502, "invalid fullqa service response");
+        };
+        if let Some(Json::Num(status)) = value.get("status") {
+            let status = *status as u16;
+            return Fail::at(if (400..600).contains(&status) { status } else { 502 },
+                value.get("error").and_then(Json::text).unwrap_or_else(|| "fullqa request failed".into()));
+        }
+        Ok(value)
+    }
+
+    pub(super) fn fullqa_overview(&self) -> Result<String, Fail> {
+        if self.closing.load(Ordering::SeqCst) { return Fail::at(503, "server is closing"); }
+        let body = json::object(vec![("op", Json::str("overview"))]);
+        self.fullqa_bridge(&body, 25).map(|value| value.stringify())
+    }
+
+    pub(super) fn fullqa_request(&self, body: &Json) -> Result<String, Fail> {
+        if self.closing.load(Ordering::SeqCst) { return Fail::at(503, "server is closing"); }
+        let duration = if body.get("op").and_then(Json::text).as_deref() == Some("run") { 185 } else { 25 };
+        self.fullqa_bridge(body, duration).map(|value| value.stringify())
+    }
+}

@@ -17,6 +17,7 @@ import {
 import { icon } from './icons.js';
 import { createPrototypeView, isProjectPath } from './prototypes.js';
 import { createWikiView } from './wiki.js';
+import { createFullqaView } from './fullqa.js';
 import { parseDoc, viewerHtml, exportMarkdown, replyLine } from './plannotator.js';
 import {
   buildDecisionModel, sortRunsNewestFirst, kitStaleInfo, criticalAlerts, findLiveJudgeItem,
@@ -933,6 +934,7 @@ function setTab(id) {
     if (main) main.scrollTop = S.tabScroll[id] ?? 0;
     if (id === 'prototypes') void prototypeView?.refresh();
     if (id === 'wiki' && !wikiView?.hasUnsaved()) void wikiView?.refresh({ silent: true });
+    if (id === 'fullqa') void fullqaView?.refresh();
     if (id === 'advisors' && S.briefs.loaded && Date.now() - S.briefs.fetchedAt > 30000) void loadBriefs();
   }
 }
@@ -4336,6 +4338,7 @@ async function askAi(item, question) {
 /* ───────────── Master Render ───────────── */
 let prototypeView;
 let wikiView = null;
+let fullqaView = null;
 
 function prototypeRevisionOf(item) {
   return item?.sdlc?.slug?.match(/^prototype-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/)?.[1] || '';
@@ -4464,6 +4467,12 @@ function renderCurrentPanel() {
       api, h, icon, viewHead, renderMarkdown, addCopyButtons, toast, copyText: copyCommandText, authToken: () => AUTH_TOKEN,
     });
     wikiView.render(L());
+  }
+  else if (S.tab === 'fullqa') {
+    fullqaView ||= createFullqaView($('#panel-fullqa'), {
+      api, h, icon, viewHead, toast, tr,
+    });
+    fullqaView.render(L());
   }
   else if (S.tab === 'automation') renderAutomation();
   else if (S.tab === 'skills') renderSkills();

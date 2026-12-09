@@ -15,6 +15,7 @@ mod js;
 #[doc(hidden)]
 pub mod json;
 mod prototype;
+mod fullqa;
 mod run;
 mod sync;
 mod wiki;
@@ -680,7 +681,7 @@ impl Server {
             let origin = request.only("origin").and_then(|o| o.strip_prefix("http://"));
             let json = request.all("content-type").first().is_some_and(|kind| js::trim(kind.split(';').next().unwrap_or("")).eq_ignore_ascii_case("application/json"));
             if !origin.is_some_and(|o| hosts.iter().any(|h| h == o)) || !json { return forbidden(); }
-            if matches!(path.as_str(), "/api/workspace" | "/api/prototypes" | "/api/advisor-briefs" | "/api/wiki") && origin != host { return forbidden(); }
+            if matches!(path.as_str(), "/api/workspace" | "/api/prototypes" | "/api/advisor-briefs" | "/api/wiki" | "/api/fullqa") && origin != host { return forbidden(); }
             return self.change(request, stream, &path);
         }
         if let Some((name, kind)) = asset(&path) {
@@ -709,6 +710,7 @@ impl Server {
             "/api/advisor-chat" => self.advisor_chat_once("show", request.param("thread").as_deref()),
             "/api/advisor-briefs" => self.advisor_brief_once("show", None),
             "/api/wiki" => self.wiki_once("show", None, request.param("project").as_deref()).map(|(reply, _)| reply),
+            "/api/fullqa" => self.fullqa_overview().map(Reply::Json),
             "/api/evidence" => self.evidence(request.param("id"), request.param("src")),
             "/events" => self.events(request, stream),
             _ => Ok(Reply::Error(404, "not found".into())),
@@ -782,6 +784,8 @@ fn asset(path: &str) -> Option<(&'static str, &'static str)> {
         "/workspace/prototype-preview.html" => ("workspace/prototype-preview.html", "text/html; charset=utf-8"),
         "/workspace/wiki.js" => ("workspace/wiki.js", JS),
         "/workspace/wiki.css" => ("workspace/wiki.css", "text/css; charset=utf-8"),
+        "/workspace/fullqa.js" => ("workspace/fullqa.js", JS),
+        "/workspace/fullqa.css" => ("workspace/fullqa.css", "text/css; charset=utf-8"),
         "/workspace/markdown.js" => ("page/markdown.js", JS),
         "/app.js" => ("page/app.js", JS),
         "/app.css" => ("page/app.css", "text/css; charset=utf-8"),
@@ -854,6 +858,7 @@ impl Server {
             "/api/advisor-chat" => return self.advisor_chat(&body, request, stream),
             "/api/advisor-briefs" => return self.advisor_brief(&body, request, stream),
             "/api/prototypes" => return self.prototype_request(&body).map(Reply::Json),
+            "/api/fullqa" => return self.fullqa_request(&body).map(Reply::Json),
             "/api/wiki" => return self.wiki(&body, request, stream),
             "/api/exec" => {
                 let result = self.run_item(id, version, body.get("path").and_then(Json::text).as_deref())?;

@@ -26,7 +26,9 @@ const copy = {
     search: 'Search pages', searchHint: 'Search titles, tags, text', searchResults: 'Search results', noResults: 'No pages match this search.',
     searching: 'Searching…', clearSearch: 'Clear search',
     filter: 'Show pages', fAll: 'All', fCore: 'Core', fAttention: 'Attention',
-    layerCatalog: 'L0/L1 Catalog', layerImpact: 'L2 Impact & Contracts', layerShelves: 'L3 Shelves',
+    layerCatalog: 'L0/L1 Catalog', layerImpact: 'L2 Impact & Contracts', layerShelves: 'L3 Shelves', layerTemplates: 'Templates',
+    legendHub: 'Hub', legendPage: 'Page', legendOrphan: 'Orphan', tagsLabel: 'Tags',
+    unsavedDot: 'Unsaved changes', saveShortcut: '⌘S / Ctrl+S',
     noPages: 'No pages in this view.', tok: 'tok',
     lintTitle: 'ICM Walk-Test & Lint', lintScore: 'Score {score}', walkPass: 'Walk test passed', walkFail: 'Walk test failed',
     noIssues: 'No lint issues.',
@@ -84,7 +86,9 @@ const copy = {
     search: '페이지 검색', searchHint: '제목, 태그, 본문 검색', searchResults: '검색 결과', noResults: '검색과 일치하는 페이지가 없습니다.',
     searching: '검색 중…', clearSearch: '검색 지우기',
     filter: '페이지 보기', fAll: '전체', fCore: '핵심', fAttention: '정리 필요',
-    layerCatalog: 'L0/L1 목록', layerImpact: 'L2 영향·계약', layerShelves: 'L3 서가',
+    layerCatalog: 'L0/L1 목록', layerImpact: 'L2 영향·계약', layerShelves: 'L3 서가', layerTemplates: '템플릿',
+    legendHub: '허브', legendPage: '페이지', legendOrphan: '고립', tagsLabel: '태그',
+    unsavedDot: '저장되지 않은 변경', saveShortcut: '⌘S / Ctrl+S',
     noPages: '이 보기에 페이지가 없습니다.', tok: '토큰',
     lintTitle: 'ICM 워크 테스트·린트', lintScore: '점수 {score}', walkPass: '워크 테스트 통과', walkFail: '워크 테스트 실패',
     noIssues: '린트 문제가 없습니다.',
@@ -143,6 +147,10 @@ const SCHEDULES = [['manual', 'sManual'], ['every4h', 'sEvery4h'], ['daily', 'sD
 const LOAD_BUDGET = 8000;
 const LINK_OPEN = '\uE000';
 const LINK_CLOSE = '\uE001';
+const BASIS_OPEN = '\uE002';
+const BASIS_CLOSE = '\uE003';
+const FRONTMATTER_RE = /^---[ \t]*\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/;
+const BASIS_TAG_RE = /\[(verified:[^\]\n]+|source:[^\]\n]+|unconfirmed(?::[^\]\n]+)?)\]/gi;
 const num = value => Number.isFinite(Number(value)) ? Number(value) : 0;
 const str = value => (typeof value === 'string' ? value : value == null ? '' : String(value)).trim();
 const isEnter = event => event.key === 'Enter' && !event.isComposing && event.keyCode !== 229;
@@ -173,21 +181,75 @@ const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 const MD_LINK = /\[([^\]\n]*)\]\(\s*<?([^()\s<>]+?\.md(?:#[^()\s<>]*)?)>?(?:\s+"[^"\n]*")?\s*\)/gi;
 const MD_AUTO = /<([^<>\s]+?\.md(?:#[^<>\s]*)?)>/gi;
 
-// Wiki Markdown = the workspace renderer plus in-app page links. Relative `.md` links (outside code) become
-// placeholder tokens before rendering, then buttons carrying data-wiki-link. The shared renderer escapes all HTML,
-// keeps https links with rel="noopener noreferrer" target="_blank", and reduces every other scheme to its label.
+export function stripFrontmatter(markdown) {
+  return String(markdown ?? '').replace(/^\ufeff/, '').replace(FRONTMATTER_RE, '');
+}
+
+export function stripLeadingTitleAndSummary(markdown, title = '', summary = '') {
+  const lines = String(markdown ?? '').replace(/\r\n?/g, '\n').split('\n');
+  let i = 0;
+  const norm = s => str(s).replace(/[`*_#]/g, '').replace(/\s+/g, ' ').toLowerCase();
+  while (i < lines.length && !lines[i].trim()) i++;
+  if (title && i < lines.length && /^#[ \t]+/.test(lines[i]) && norm(lines[i].replace(/^#[ \t]+/, '')) === norm(title)) {
+    i++;
+    while (i < lines.length && !lines[i].trim()) i++;
+  }
+  if (summary && i < lines.length && /^[ \t>*_-]*summary[ \t*_]*:/i.test(lines[i])) {
+    const rest = lines[i].replace(/^[^:]*:[ \t*_]*/, '');
+    if (norm(rest) === norm(summary)) {
+      i++;
+      while (i < lines.length && !lines[i].trim()) i++;
+    }
+  }
+  return lines.slice(i).join('\n');
+}
+
+export function formatInline(text, h) {
+  return String(text ?? '').split(/(`[^`\n]+`)/g).map((part, index) => {
+    if (index % 2) return `<code>${h(part.slice(1, -1))}</code>`;
+    return h(part).replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  }).join('');
+}
+
+export function truncateMapLabel(title, maxUnits = 16) {
+  const chars = [...String(title ?? '')];
+  const widthOf = ch => (ch.codePointAt(0) > 0x2e7f ? 2 : 1);
+  let total = 0;
+  for (const ch of chars) total += widthOf(ch);
+  if (total <= maxUnits) return chars.join('');
+  let used = 0;
+  let out = '';
+  for (const ch of chars) {
+    const w = widthOf(ch);
+    if (used + w > maxUnits - 1) break;
+    out += ch;
+    used += w;
+  }
+  return `${out.trimEnd()}…`;
+}
+
+// Wiki Markdown = the workspace renderer plus in-app page links and quiet basis micro-badges. Relative `.md` links
+// and [verified:/source:/unconfirmed] tags (outside code) become placeholder tokens before rendering, then safe HTML.
 export function renderWikiMarkdown(markdown, basePath, renderMarkdown, h) {
   const links = [];
+  const bases = [];
   const token = (label, target) => {
     const resolved = resolveWikiPath(basePath, target);
     links.push({ label: str(label) || target, resolved });
     return `${LINK_OPEN}${links.length - 1}${LINK_CLOSE}`;
   };
+  const basisToken = (whole, inner) => {
+    const low = inner.toLowerCase();
+    const kind = low.startsWith('verified:') ? 'verified' : low.startsWith('source:') ? 'source' : 'unconfirmed';
+    bases.push({ kind, text: inner.trim() });
+    return `${BASIS_OPEN}${bases.length - 1}${BASIS_CLOSE}`;
+  };
   const linkify = text => text
     .replace(MD_LINK, (whole, label, target) => SCHEME.test(target) ? whole : token(label, target))
-    .replace(MD_AUTO, (whole, target) => SCHEME.test(target) ? whole : token(target, target));
+    .replace(MD_AUTO, (whole, target) => SCHEME.test(target) ? whole : token(target, target))
+    .replace(BASIS_TAG_RE, basisToken);
   let fence = '';
-  const source = String(markdown ?? '').replace(/[\uE000\uE001]/g, '').replace(/\r\n?/g, '\n').split('\n').map(line => {
+  const source = String(markdown ?? '').replace(/[\uE000-\uE003]/g, '').replace(/\r\n?/g, '\n').split('\n').map(line => {
     const marker = line.match(/^\s{0,3}(`{3,}|~{3,})(.*)$/);
     if (marker && (!fence || (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()))) {
       fence = fence ? '' : marker[1];
@@ -197,13 +259,19 @@ export function renderWikiMarkdown(markdown, basePath, renderMarkdown, h) {
     return line.split(/(`+[^`]*`+)/).map((part, index) => index % 2 ? part : linkify(part)).join('');
   }).join('\n');
   const plain = label => h(label.replace(/[`*_]/g, ''));
-  return renderMarkdown(source).replace(new RegExp(`${LINK_OPEN}(\\d+)${LINK_CLOSE}`, 'g'), (whole, index) => {
-    const link = links[Number(index)];
-    if (!link) return '';
-    return link.resolved
-      ? `<button type="button" class="wiki-link" data-wiki-link="${h(link.resolved)}">${plain(link.label)}</button>`
-      : `<span class="wiki-link-out">${plain(link.label)}</span>`;
-  });
+  return renderMarkdown(source)
+    .replace(new RegExp(`${LINK_OPEN}(\\d+)${LINK_CLOSE}`, 'g'), (whole, index) => {
+      const link = links[Number(index)];
+      if (!link) return '';
+      return link.resolved
+        ? `<button type="button" class="wiki-link" data-wiki-link="${h(link.resolved)}">${plain(link.label)}</button>`
+        : `<span class="wiki-link-out">${plain(link.label)}</span>`;
+    })
+    .replace(new RegExp(`${BASIS_OPEN}(\\d+)${BASIS_CLOSE}`, 'g'), (whole, index) => {
+      const item = bases[Number(index)];
+      if (!item) return '';
+      return `<span class="wiki-basis" data-basis="${item.kind}">${h(item.text)}</span>`;
+    });
 }
 
 function statusTone(status) {
@@ -339,6 +407,10 @@ export function createWikiView(panel, deps) {
               <div class="seg wiki-mode" id="wiki-mode" role="group">
                 ${['write', 'split', 'preview'].map(mode => `<button type="button" class="seg-btn" data-mode="${mode}" aria-pressed="false" data-copy="${mode}"></button>`).join('')}
               </div>
+              <span class="wiki-editor-meta">
+                <span class="wiki-path" id="wiki-editor-path"></span>
+                <span class="wiki-dirty-dot" id="wiki-editor-dirty" hidden></span>
+              </span>
               <div class="wiki-actions">
                 <button type="button" class="btn btn-quiet" data-wiki-act="promote">${icon('up', 16)}<span data-copy="promote"></span></button>
                 <button type="button" class="btn btn-quiet" data-wiki-act="cancel-edit" data-copy="cancel"></button>
@@ -531,7 +603,7 @@ export function createWikiView(panel, deps) {
   function paintPreview() {
     const host = $('editor-preview');
     if (state.editMode === 'write') { host.replaceChildren(); return; }
-    host.innerHTML = md(state.draft, state.pagePath);
+    host.innerHTML = md(stripFrontmatter(state.draft), state.pagePath);
     addCopyButtons?.(host, copyOpts);
   }
 
@@ -738,6 +810,7 @@ export function createWikiView(panel, deps) {
     const actions = `
       <label class="vh" for="wiki-project">${h(tr('project'))}</label>
       <select id="wiki-project" class="wiki-project"${off(!state.projects.length || busy)}>${options || `<option value="">${h(tr('noProject'))}</option>`}</select>
+      <span class="wiki-head-sep" aria-hidden="true"></span>
       <button type="button" class="btn btn-quiet" data-wiki-act="new"${off(!ready || busy)}>${icon('plus', 16)}<span>${h(tr('newPage'))}</span></button>
       <button type="button" class="btn btn-quiet" data-wiki-act="reindex"${off(!ready || busy)}>${icon('rotate', 16)}<span>${h(tr('reindex'))}</span></button>
       <button type="button" class="btn btn-quiet" data-wiki-act="ask"${off(!ready || busy)}>${icon('comment', 16)}<span>${h(tr('ask'))}</span></button>
@@ -760,9 +833,13 @@ export function createWikiView(panel, deps) {
     const current = state.view === 'page' && state.pagePath === page.path;
     const tone = statusTone(page.status);
     const status = str(page.status);
+    const showStatus = status && status.toLowerCase() !== 'active' && !page.template;
+    const issues = num(page.issueCount);
+    const meta = showStatus || issues
+      ? `<span class="wiki-row-meta">${showStatus ? `<span class="wiki-status" data-tone="${tone}"><span class="wiki-dot" aria-hidden="true"></span>${h(status)}</span>` : ''}${issues ? `<span class="wiki-status" data-tone="risk">${icon('alert', 14)}${issues}</span>` : ''}</span>`
+      : '';
     return `<li><button type="button" class="wiki-row" data-wiki-open="${h(page.path)}"${current ? ' aria-current="page"' : ''}>
-      <span class="wiki-row-title">${h(page.title || page.path)}</span>
-      <span class="wiki-row-meta">${status ? `<span class="wiki-status" data-tone="${tone}"><span class="wiki-dot" aria-hidden="true"></span>${h(status)}</span>` : ''}${num(page.issueCount) ? `<span class="wiki-status" data-tone="risk">${icon('alert', 14)}${num(page.issueCount)}</span>` : ''}<span class="wiki-tok">${fmtTokens(page.estTokens)} ${h(tr('tok'))}</span></span>
+      <span class="wiki-row-top"><span class="wiki-row-title">${h(page.title || page.path)}</span><span class="wiki-tok">${fmtTokens(page.estTokens)}</span></span>${meta}
     </button></li>`;
   }
 
@@ -781,20 +858,43 @@ export function createWikiView(panel, deps) {
         ${state.results.length ? `<ul class="wiki-rows">${state.results.map(result => `<li><button type="button" class="wiki-row" data-wiki-open="${h(result.path)}"><span class="wiki-row-title">${h(result.title || result.path)}</span>${result.snippet ? `<span class="wiki-row-snippet">${h(result.snippet)}</span>` : ''}</button></li>`).join('')}</ul>` : `<p class="wiki-meta">${h(tr('noResults'))}</p>`}`;
     } else {
       const pages = visiblePages();
-      const groups = { catalog: [], impact: [], shelves: [] };
+      const groups = { catalog: [], impact: [], shelves: [], templates: [] };
       for (const shelf of state.active.shelves || []) {
+        const id = str(shelf.id || shelf.name);
         const name = str(shelf.name || shelf.id);
         const paths = new Set((shelf.pages || []).map(item => item.path));
         const rows = pages.filter(page => paths.has(page.path));
-        if (rows.length) groups[layerGroup(shelf.layer ?? rows[0].layer)].push({ name, rows });
+        if (!rows.length) continue;
+        if (id === '_templates' || rows.every(r => r.template)) { groups.templates.push({ name, rows }); continue; }
+        groups[layerGroup(shelf.layer ?? rows[0].layer)].push({ name, rows });
       }
-      const open = tree.dataset.open ? JSON.parse(tree.dataset.open) : { catalog: true, impact: true, shelves: true };
-      const html = [['catalog', 'layerCatalog'], ['impact', 'layerImpact'], ['shelves', 'layerShelves']]
+      const open = tree.dataset.open ? JSON.parse(tree.dataset.open) : { catalog: true, impact: true, shelves: true, templates: false };
+      const shelfOpen = tree.dataset.shelves ? JSON.parse(tree.dataset.shelves) : {};
+      const l3Total = groups.shelves.reduce((sum, g) => sum + g.rows.length, 0);
+      const isShelfOpen = (group, idx) => {
+        if (group.name in shelfOpen) return Boolean(shelfOpen[group.name]);
+        if (state.query || l3Total <= 24) return true;
+        if (state.view === 'page' && group.rows.some(r => r.path === state.pagePath)) return true;
+        return idx === 0;
+      };
+      const renderGroup = ([id, key]) => {
+        const list = groups[id];
+        const total = list.reduce((sum, g) => sum + g.rows.length, 0);
+        const defaultOpen = id === 'templates' ? false : true;
+        const inner = id === 'shelves'
+          ? list.map((group, idx) => `<details class="wiki-shelf-group" data-shelf="${h(group.name)}"${isShelfOpen(group, idx) ? ' open' : ''}>
+              <summary><span>${h(group.name)}</span><span class="wiki-count">${group.rows.length}</span></summary>
+              <ul class="wiki-rows">${group.rows.map(pageRow).join('')}</ul>
+            </details>`).join('')
+          : list.map(group => `${list.length > 1 ? `<h3 class="wiki-shelf">${h(group.name)}</h3>` : ''}<ul class="wiki-rows">${group.rows.map(pageRow).join('')}</ul>`).join('');
+        return `<details class="wiki-group" data-group="${id}"${(open[id] ?? defaultOpen) ? ' open' : ''}>
+          <summary><span>${h(tr(key))}</span><span class="wiki-count">${total}</span></summary>
+          ${inner}
+        </details>`;
+      };
+      const html = [['catalog', 'layerCatalog'], ['impact', 'layerImpact'], ['shelves', 'layerShelves'], ['templates', 'layerTemplates']]
         .filter(([id]) => groups[id].length)
-        .map(([id, key]) => `<details class="wiki-group" data-group="${id}"${open[id] !== false ? ' open' : ''}>
-          <summary><span>${h(tr(key))}</span><span class="wiki-count">${groups[id].reduce((sum, group) => sum + group.rows.length, 0)}</span></summary>
-          ${groups[id].map(group => `${groups[id].length > 1 || id === 'shelves' ? `<h3 class="wiki-shelf">${h(group.name)}</h3>` : ''}<ul class="wiki-rows">${group.rows.map(pageRow).join('')}</ul>`).join('')}
-        </details>`).join('');
+        .map(renderGroup).join('');
       tree.innerHTML = `<button type="button" class="wiki-row wiki-row-home" data-wiki-act="overview"${state.view === 'overview' ? ' aria-current="page"' : ''}>${icon('board', 16)}<span class="wiki-row-title">${h(tr('overview'))}</span></button>${html || `<p class="wiki-meta">${h(tr('noPages'))}</p>`}`;
     }
     paintLint();
@@ -843,11 +943,15 @@ export function createWikiView(panel, deps) {
     }).join('') : `<li class="wiki-meta">${h(tr('noProjects'))}</li>`;
   }
 
+  function skeleton(label) {
+    return `<div class="wiki-skeleton" role="status"><span class="vh">${h(label)}</span><span class="wiki-skel-bar wiki-skel-title"></span><span class="wiki-skel-bar wiki-skel-sub"></span><span class="wiki-skel-bar"></span><span class="wiki-skel-bar wiki-skel-short"></span></div>`;
+  }
+
   function paintBody() {
     const body = $('body');
     body.hidden = state.editing;
     if (state.editing) return;
-    if (!state.loaded || (state.loading && !state.active)) { body.innerHTML = `<p class="wiki-meta" role="status">${h(tr('loading'))}</p>`; return; }
+    if (!state.loaded || (state.loading && !state.active)) { body.innerHTML = skeleton(tr('loading')); return; }
     if (state.error && !state.active) {
       body.innerHTML = `<div class="wiki-empty"><p class="field-error" role="alert">${h(tr('loadError'))} (${h(state.error)})</p><button type="button" class="btn" data-wiki-act="refresh">${icon('rotate', 16)}<span>${h(tr('retry'))}</span></button></div>`;
       return;
@@ -884,14 +988,26 @@ export function createWikiView(panel, deps) {
     const active = state.active;
     const core = Array.isArray(active.core) ? active.core : [];
     const pages = allPages();
+    const lint = active.lint || {};
+    const dream = active.dream || {};
     body.innerHTML = `
+      <div class="wiki-overview-bar">
+        <span class="wiki-status" data-tone="${lint.passedWalkTest ? 'live' : 'risk'}"><span class="wiki-dot" aria-hidden="true"></span>${h(tr(lint.passedWalkTest ? 'walkPass' : 'walkFail'))} · ${h(tr('lintScore', { score: lint.score ?? '–' }))}</span>
+        <span class="dream-state" data-due="${dream.due ? 'true' : 'false'}">${h(tr(dream.due ? 'dreamDue' : 'dreamFresh'))}</span>
+        ${active.projectPath ? `<span class="wiki-meta wiki-path wiki-overview-path">${h(active.projectPath)}</span>` : ''}
+      </div>
+      ${budgetStrip(active)}
       <section class="wiki-section" aria-labelledby="wiki-core-title">
-        <h2 class="wiki-title" id="wiki-core-title">${h(tr('coreTitle'))}</h2>
-        <p class="wiki-meta">${h(tr('coreHint'))}</p>
+        <div class="wiki-section-head">
+          <div>
+            <h2 class="wiki-title" id="wiki-core-title">${h(tr('coreTitle'))}</h2>
+            <p class="wiki-meta">${h(tr('coreHint'))}</p>
+          </div>
+        </div>
         ${core.length ? `<ol class="wiki-core">${core.map(rule => `<li>
-          <span class="wiki-core-text">${h(rule.text || rule.raw)}</span>
+          <span class="wiki-core-text">${formatInline(rule.text || rule.raw, h)}</span>
           ${rule.resolvedPath || rule.link ? rule.exists !== false && rule.resolvedPath
-            ? `<button type="button" class="wiki-link" data-wiki-open="${h(rule.resolvedPath)}">${h(rule.linkLabel || pageTitle(rule.resolvedPath))}</button>`
+            ? `<button type="button" class="wiki-core-proof" data-wiki-open="${h(rule.resolvedPath)}">${h(rule.linkLabel || pageTitle(rule.resolvedPath))}<span aria-hidden="true"> →</span></button>`
             : `<span class="wiki-broken">${icon('alert', 14)}${h(rule.linkLabel || rule.link)} · ${h(tr('brokenLink'))}</span>` : ''}
         </li>`).join('')}</ol>` : `<p class="wiki-meta">${h(tr('noCore'))}</p>`}
         <details class="wiki-disclosure">
@@ -904,7 +1020,6 @@ export function createWikiView(panel, deps) {
           </form>
         </details>
       </section>
-      ${budgetStrip(active)}
       ${linkMap(active, pages)}`;
   }
 
@@ -980,29 +1095,62 @@ export function createWikiView(panel, deps) {
 
   // Pure SVG: positions are attributes, so the strict CSP still holds. The lists above stay the accessible path.
   function miniMap(nodes, edges) {
-    const shown = nodes.slice(0, 60);
+    const shown = nodes.filter(n => !n.id.startsWith('_templates/')).slice(0, 60);
     if (shown.length < 2) return '';
     const shelves = [...new Set(shown.map(node => node.shelf || ''))];
-    const ordered = shown.slice().sort((a, b) => shelves.indexOf(a.shelf || '') - shelves.indexOf(b.shelf || '') || a.id.localeCompare(b.id));
-    const at = new Map(ordered.map((node, index) => {
-      const angle = (index / ordered.length) * Math.PI * 2 - Math.PI / 2;
-      return [node.id, [Math.round(160 + Math.cos(angle) * 130), Math.round(150 + Math.sin(angle) * 120)]];
-    }));
+    const hubs = shown.filter(n => n.in + n.out >= 4).sort((a, b) => (b.in + b.out) - (a.in + a.out)).slice(0, 8);
+    const hubIds = new Set(hubs.map(n => n.id));
+    const outer = shown.filter(n => !hubIds.has(n.id))
+      .sort((a, b) => shelves.indexOf(a.shelf || '') - shelves.indexOf(b.shelf || '') || a.id.localeCompare(b.id));
+    const at = new Map();
+    const placeRing = (ring, rx, ry, offset = -Math.PI / 2) => {
+      ring.forEach((node, index) => {
+        const angle = (index / Math.max(1, ring.length)) * Math.PI * 2 + offset;
+        at.set(node.id, [Math.round(340 + Math.cos(angle) * rx), Math.round(160 + Math.sin(angle) * ry), angle]);
+      });
+    };
+    if (hubs.length && outer.length) {
+      placeRing(hubs, hubs.length === 1 ? 0 : hubs.length === 2 ? 96 : 126, hubs.length <= 2 ? 0 : 72, hubs.length === 2 ? Math.PI : -Math.PI / 2);
+      placeRing(outer, 288, 134, -Math.PI / 2 + 0.14);
+    } else {
+      placeRing(shown, 260, 120);
+    }
     const lines = edges.filter(([from, to]) => at.has(from) && at.has(to)).map(([from, to]) => {
       const [x1, y1] = at.get(from), [x2, y2] = at.get(to);
       return `<line class="wiki-map-edge" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
     }).join('');
-    const dots = ordered.map(node => {
-      const [cx, cy] = at.get(node.id);
-      const r = Math.min(9, 3 + node.in + node.out);
-      const kind = node.in === 0 ? 'orphan' : node.in + node.out >= 4 ? 'hub' : 'page';
-      return `<g class="wiki-map-node" data-kind="${kind}" data-wiki-open="${h(node.id)}"><title>${h(node.title)}</title><circle cx="${cx}" cy="${cy}" r="${r}"/></g>`;
+    const dots = [...outer, ...hubs].map(node => {
+      const [cx, cy, angle] = at.get(node.id);
+      const deg = node.in + node.out;
+      const r = Math.min(8, Math.max(3.5, 3 + Math.sqrt(deg) * 1.4));
+      const kind = node.in === 0 && !/^(index|context)\.md$/i.test(node.id.split('/').pop()) ? 'orphan' : hubIds.has(node.id) ? 'hub' : 'page';
+      let label = '';
+      if (hubIds.has(node.id)) {
+        const cos = Math.cos(angle), sin = Math.sin(angle);
+        let anchor = 'middle', lx = cx, ly = sin <= 0 ? cy - r - 7 : cy + r + 14;
+        if (hubs.length > 1 && Math.abs(cos) >= 0.35) {
+          anchor = cos > 0 ? 'start' : 'end';
+          lx = cos > 0 ? cx + r + 7 : cx - r - 7;
+          ly = cy + (sin < -0.25 ? -3 : sin > 0.25 ? 10 : 4);
+        }
+        lx = Math.min(670, Math.max(10, Math.round(lx)));
+        ly = Math.min(308, Math.max(14, Math.round(ly)));
+        label = `<text class="wiki-map-label" x="${lx}" y="${ly}" text-anchor="${anchor}">${h(truncateMapLabel(node.title))}</text>`;
+      }
+      return `<g class="wiki-map-node" data-kind="${kind}" data-wiki-open="${h(node.id)}"><title>${h(node.title)}</title><circle cx="${cx}" cy="${cy}" r="${r.toFixed(1)}"/>${label}</g>`;
     }).join('');
-    return `<figure class="wiki-map"><svg viewBox="0 0 320 300" role="img" aria-label="${h(tr('mapAlt', { n: ordered.length }))}" focusable="false">${lines}${dots}</svg></figure>`;
+    return `<figure class="wiki-map">
+      <svg viewBox="0 0 680 320" role="img" aria-label="${h(tr('mapAlt', { n: shown.length }))}" focusable="false">${lines}${dots}</svg>
+      <figcaption class="wiki-map-legend">
+        <span class="wiki-legend-item" data-kind="hub"><span class="wiki-dot" aria-hidden="true"></span>${h(tr('legendHub'))}</span>
+        <span class="wiki-legend-item" data-kind="page"><span class="wiki-dot" aria-hidden="true"></span>${h(tr('legendPage'))}</span>
+        <span class="wiki-legend-item" data-kind="orphan"><span class="wiki-dot" aria-hidden="true"></span>${h(tr('legendOrphan'))}</span>
+      </figcaption>
+    </figure>`;
   }
 
   function paintPage(body) {
-    if (state.pageLoading) { body.innerHTML = `<p class="wiki-meta" role="status">${h(tr('loadingPage'))}</p>`; return; }
+    if (state.pageLoading) { body.innerHTML = skeleton(tr('loadingPage')); return; }
     if (!state.page) {
       body.innerHTML = `<div class="wiki-empty"><p class="field-error" role="alert">${h(tr('pageError'))}${state.pageError ? ` (${h(state.pageError)})` : ''}</p>
         <button type="button" class="btn" data-wiki-open="${h(state.pagePath)}">${icon('rotate', 16)}<span>${h(tr('retry'))}</span></button></div>`;
@@ -1013,7 +1161,9 @@ export function createWikiView(panel, deps) {
     const tone = statusTone(page.status);
     const bundleMax = num(state.active?.budgets?.loadTokens) || LOAD_BUDGET;
     const bundle = num(page.contextBundleTokens);
+    const tags = Array.isArray(page.tags) ? page.tags.filter(Boolean) : [];
     const metaItem = (key, value) => str(value) ? `<div><dt>${h(tr(key))}</dt><dd>${h(value)}</dd></div>` : '';
+    const articleSource = stripLeadingTitleAndSummary(page.body ?? page.markdown, page.title, page.summary);
     body.innerHTML = `
       <nav class="wiki-crumbs" aria-label="${h(tr('title'))}">
         <button type="button" class="wiki-link" data-wiki-act="overview">${h(tr('overview'))}</button>
@@ -1026,15 +1176,18 @@ export function createWikiView(panel, deps) {
           <button type="button" class="btn" data-wiki-act="edit"${state.busy || streaming() ? ' disabled' : ''}>${icon('edit', 16)}<span>${h(tr('edit'))}</span></button>
         </div>
       </header>
-      ${page.summary ? `<p class="wiki-lede">${h(page.summary)}</p>` : ''}
+      ${page.summary ? `<p class="wiki-lede">${formatInline(page.summary, h)}</p>` : ''}
       <dl class="wiki-metabar">
         ${metaItem('type', page.type)}${metaItem('layer', page.layer)}
         ${page.status ? `<div><dt>${h(tr('status'))}</dt><dd><span class="wiki-status" data-tone="${tone}"><span class="wiki-dot" aria-hidden="true"></span>${h(page.status)}</span></dd></div>` : ''}
         ${metaItem('universe', page.universe)}${metaItem('updated', page.updated)}
-        <div class="wiki-metabar-wide"><dt class="vh">${h(tr('evidence'))}</dt><dd>${h(tr('verified', { n: num(page.verified) }))} · ${h(tr('sources', { n: num(page.source) }))} · <span${num(page.unconfirmed) ? ' class="wiki-warn"' : ''}>${h(tr('unconfirmed', { n: num(page.unconfirmed) }))}</span></dd></div>
-        <div class="wiki-metabar-wide"><dt class="vh">${h(tr('contextSize'))}</dt><dd>${h(tr('pageTokens', { n: fmtTokens(page.estTokens) }))}${bundle ? ` · <span class="wiki-status" data-tone="${bundle > bundleMax ? 'risk' : 'mute'}">${h(tr('bundle', { n: fmtTokens(bundle), max: bundleMax.toLocaleString(state.lang), pages: num(Array.isArray(page.contextBundlePages) ? page.contextBundlePages.length : page.contextBundlePages) }))}${bundle > bundleMax ? ` · ${h(tr('over'))}` : ''}</span>` : ''}</dd></div>
+        ${tags.length ? `<div class="wiki-metabar-tags"><dt class="vh">${h(tr('tagsLabel'))}</dt><dd>${tags.map(tag => `<span class="wiki-tag">${h(tag)}</span>`).join('')}</dd></div>` : ''}
+        <div class="wiki-metabar-wide wiki-metabar-foot">
+          <dt class="vh">${h(tr('evidence'))}</dt>
+          <dd><span>${h(tr('verified', { n: num(page.verified) }))} · ${h(tr('sources', { n: num(page.source) }))} · <span${num(page.unconfirmed) ? ' class="wiki-warn"' : ''}>${h(tr('unconfirmed', { n: num(page.unconfirmed) }))}</span></span><span class="wiki-meta-sep" aria-hidden="true">·</span><span>${h(tr('pageTokens', { n: fmtTokens(page.estTokens) }))}${bundle ? ` · <span class="wiki-status" data-tone="${bundle > bundleMax ? 'risk' : 'mute'}">${h(tr('bundle', { n: fmtTokens(bundle), max: bundleMax.toLocaleString(state.lang), pages: num(Array.isArray(page.contextBundlePages) ? page.contextBundlePages.length : page.contextBundlePages) }))}${bundle > bundleMax ? ` · ${h(tr('over'))}` : ''}</span>` : ''}</span></dd>
+        </div>
       </dl>
-      <article class="doc wiki-doc" id="wiki-article">${md(page.body ?? page.markdown, page.path)}</article>`;
+      <article class="doc wiki-doc" id="wiki-article">${md(articleSource, page.path)}</article>`;
     addCopyButtons?.($('article'), copyOpts);
   }
 
@@ -1044,10 +1197,16 @@ export function createWikiView(panel, deps) {
     if (!state.editing) return;
     editor.dataset.mode = state.editMode;
     for (const button of $('mode').querySelectorAll('[data-mode]')) button.setAttribute('aria-pressed', String(button.dataset.mode === state.editMode));
+    $('editor-path').textContent = state.pagePath || '';
+    const dirty = $('editor-dirty');
+    dirty.hidden = !unsaved();
+    dirty.title = tr('unsavedDot');
+    dirty.setAttribute('aria-label', tr('unsavedDot'));
     $('conflict').hidden = !state.conflict;
     $('conflict').tabIndex = -1;
     const saveButton = $('save');
     saveButton.textContent = tr(state.busy === 'save' ? 'saving' : 'save');
+    saveButton.title = tr('saveShortcut');
     saveButton.disabled = Boolean(state.busy) || state.conflict || !unsaved();
   }
 
@@ -1282,9 +1441,16 @@ export function createWikiView(panel, deps) {
   }
 
   panel.addEventListener('toggle', event => {
+    const tree = $('tree');
+    const shelf = event.target.closest?.('.wiki-shelf-group');
+    if (shelf) {
+      const open = tree.dataset.shelves ? JSON.parse(tree.dataset.shelves) : {};
+      open[shelf.dataset.shelf] = shelf.open;
+      tree.dataset.shelves = JSON.stringify(open);
+      return;
+    }
     const group = event.target.closest?.('.wiki-group');
     if (!group) return;
-    const tree = $('tree');
     const open = tree.dataset.open ? JSON.parse(tree.dataset.open) : {};
     open[group.dataset.group] = group.open;
     tree.dataset.open = JSON.stringify(open);
