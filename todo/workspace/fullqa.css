@@ -904,3 +904,219 @@
   opacity: 1;
   transform: translateX(-50%) translateY(0);
 }
+
+/* Preconditions list inside repro card */
+.fqa-repro-preconds {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--plate);
+}
+.fqa-repro-preconds ul {
+  margin: 0;
+  padding-inline-start: 16px;
+  list-style: disc;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--ink);
+  font-size: 12px;
+}
+
+/* AI Validity Verdict card */
+.fqa-verdict {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--hair);
+  background: var(--plate);
+}
+.fqa-verdict.is-fail {
+  border-color: color-mix(in oklab, var(--risk) 45%, var(--hair));
+  background: var(--card-blocked-bg);
+}
+.fqa-verdict.is-ok {
+  border-color: color-mix(in oklab, var(--ph-build) 40%, var(--hair));
+}
+.fqa-verdict-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.fqa-verdict-badges,
+.fqa-verdict-acts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.fqa-verdict-summary {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+/* Artifact Modal Lightbox (CSP-safe blob: image + DOM viewer) */
+.fqa-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgb(0 0 0 / 0.56);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.fqa-modal {
+  width: min(1040px, 94vw);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--r);
+  border: 1px solid var(--hair);
+  background: var(--raised);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.fqa-modal-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--hair);
+  background: var(--plate);
+}
+.fqa-modal-title-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.fqa-modal-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.fqa-modal-body {
+  padding: 16px;
+  overflow: auto;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.fqa-modal-img {
+  max-width: 100%;
+  max-height: 74vh;
+  height: auto;
+  border-radius: 6px;
+  border: 1px solid var(--hair);
+  background: var(--bg);
+}
+.fqa-modal-img.is-zoomed {
+  max-width: none;
+  max-height: none;
+}
+.fqa-modal-pre {
+  width: 100%;
+  margin: 0;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--hair);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 5-run stability trend dots (calm static dots, zero glow) */
+.fqa-trend-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--plate);
+  flex: none;
+}
+.fqa-trend-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--hair);
+}
+.fqa-trend-dot.ok { background: var(--ph-build); }
+.fqa-trend-dot.resolved { background: color-mix(in oklab, var(--ph-build) 65%, var(--ink-2)); }
+.fqa-trend-dot.fail { background: var(--risk); }
+.fqa-trend-dot.skip { background: var(--ph-evidence); }
+
+/* Inline ignore button inside failed request list & ignore rules manager */
+.fqa-repro-err-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.fqa-repro-err-text {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.fqa-ignore-btn {
+  flex: none;
+  font-size: 11px;
+  padding: 2px 7px;
+}
+.fqa-ignore-mgr {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--hair);
+  background: var(--plate);
+  font-size: 12px;
+}
+.fqa-ignore-mgr > summary {
+  cursor: pointer;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+.fqa-ignore-mgr[open] > summary {
+  margin-bottom: 8px;
+  color: var(--ink);
+}
+.fqa-ignore-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fqa-ignore-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--bg);
+  border: 1px solid var(--hair);
+}
+.fqa-ignore-pat {
+  min-width: 0;
+  flex: 1 1 auto;
+  word-break: break-all;
+  color: var(--ink);
+}

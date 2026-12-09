@@ -50,6 +50,16 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
     selectedEnv: '',
     runFilter: 'all',
     runs: [],
+    verifications: {},
+    resolutions: {},
+    ignoreRules: { console: [], pageerror: [], network: [], business: [] },
+    verifyingKey: '',
+    resolvingKey: '',
+    recheckingKey: '',
+    batchVerifying: null,
+    batchResolving: false,
+    ignoringKey: '',
+    promotingKey: '',
     proposals: [],
     creds: null,
     schedules: null,
@@ -59,6 +69,10 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
     selectedRunId: '',
     focusedCheckId: '',
     artifactPreview: null,
+    artifactLoading: false,
+    artifactError: '',
+    artifactObjectUrl: '',
+    artifactBlob: null,
   };
 
   const t = (key, fallback = key, vars = null) => {
@@ -97,7 +111,46 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
     return t('fullqa.fieldUnset', 'Not set');
   };
 
+  const resolutionFor = (runId, checkId) => {
+    if (!runId || !checkId) return null;
+    return state.resolutions[`${runId}:${checkId}`] || null;
+  };
+
+  const effectiveStatus = (check, run) => {
+    if (!check) return 'idle';
+    if (check.status === 'failed' && resolutionFor(run?.runId, check.id)) return 'passed';
+    return check.status || 'idle';
+  };
+
+  const effectiveRunStatus = r => {
+    if (!r) return 'idle';
+    if (Array.isArray(r.checks) && r.checks.length > 0) {
+      const hasFail = r.checks.some(c => effectiveStatus(c, r) === 'failed');
+      if (!hasFail && r.status === 'failed' && (!r.leakScan || r.leakScan.ok !== false)) {
+        return 'passed';
+      }
+    }
+    return r.status || 'idle';
+  };
+
   const formatRunSummary = r => {
+    if (Array.isArray(r?.checks) && r.checks.length > 0) {
+      let passed = 0;
+      let failed = 0;
+      let skipped = 0;
+      for (const c of r.checks) {
+        const st = effectiveStatus(c, r);
+        if (st === 'passed') passed += 1;
+        else if (st === 'failed') failed += 1;
+        else if (st === 'skipped') skipped += 1;
+      }
+      const parts = [
+        `${t('fullqa.stPassed', 'Passed')} ${passed}`,
+        ...(failed ? [`${t('fullqa.stFailed', 'Failed')} ${failed}`] : []),
+        ...(skipped ? [`${t('fullqa.stSkipped', 'Skipped')} ${skipped}`] : []),
+      ];
+      return parts.join(' · ');
+    }
     if (r?.counts && typeof r.counts.total === 'number' && r.counts.total > 0) {
       const parts = [
         `${t('fullqa.stPassed', 'Passed')} ${r.counts.passed || 0}`,
@@ -133,6 +186,9 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
   async function loadProjectDetails(projectId, envName) {
     if (!projectId) {
       state.runs = [];
+      state.verifications = {};
+      state.resolutions = {};
+      state.ignoreRules = { console: [], pageerror: [], network: [], business: [] };
       state.proposals = [];
       state.creds = null;
       state.schedules = null;
@@ -140,6 +196,11 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
     }
     const data = await post({ op: 'runs', project: projectId, env: envName || undefined, limit: 30 });
     state.runs = Array.isArray(data.runs) ? data.runs : [];
+    state.verifications = data.verifications && typeof data.verifications === 'object' ? data.verifications : {};
+    state.resolutions = data.resolutions && typeof data.resolutions === 'object' ? data.resolutions : {};
+    state.ignoreRules = data.ignoreRules && typeof data.ignoreRules === 'object'
+      ? data.ignoreRules
+      : { console: [], pageerror: [], network: [], business: [] };
     state.proposals = Array.isArray(data.proposals) ? data.proposals : [];
     state.creds = data.creds || null;
     state.schedules = data.schedules || null;
@@ -147,7 +208,7 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
     state.schedDailyTime = data.schedules?.tier4?.time || '08:00';
     if (state.selectedRunId && !state.runs.some(r => r.runId === state.selectedRunId)) {
       state.selectedRunId = '';
-      state.artifactPreview = null;
+      clearArtifactPreview();
     }
   }
 
@@ -271,17 +332,384 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
     }
   }
 
-  async function loadArtifact(runId, filePath) {
+  function clearArtifactPreview() {
+    if (state.artifactObjectUrl && typeof globalThis.URL?.revokeObjectURL === 'function') {
+      try { globalThis.URL.revokeObjectURL(state.artifactObjectUrl); } catch { /* ignore */ }
+    }
+    state.artifactObjectUrl = '';
+    state.artifactBlob = null;
+    state.artifactPreview = null;
+    state.artifactLoading = false;
+    state.artifactError = '';
+  }
+
+  function artifactToBlob(art) {
+    if (!art) return { blob: null, url: '' };
+    let b64 = typeof art.base64 === 'string' ? art.base64 : '';
+    let mime = art.mime || art.kind || 'image/png';
+    if (!b64 && typeof art.dataUrl === 'string' && art.dataUrl.startsWith('data:')) {
+      const m = art.dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+      if (m) {
+        mime = m[1];
+        b64 = m[2];
+      }
+    }
+    if (!b64) return { blob: null, url: '' };
+    try {
+      let bytes;
+      if (typeof globalThis.atob === 'function') {
+        const bin = globalThis.atob(b64);
+        bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+      } else if (typeof globalThis.Buffer === 'function') {
+        bytes = Uint8Array.from(globalThis.Buffer.from(b64, 'base64'));
+      } else {
+        return { blob: null, url: '' };
+      }
+      if (typeof globalThis.Blob === 'function' && typeof globalThis.URL?.createObjectURL === 'function') {
+        const blob = new globalThis.Blob([bytes], { type: mime });
+        return { blob, url: globalThis.URL.createObjectURL(blob) };
+      }
+    } catch { /* fall through */ }
+    return { blob: null, url: '' };
+  }
+
+  async function copyArtifactImage() {
+    if (!state.artifactBlob) return;
+    try {
+      if (typeof globalThis.ClipboardItem === 'function' && typeof globalThis.navigator?.clipboard?.write === 'function') {
+        await globalThis.navigator.clipboard.write([new globalThis.ClipboardItem({ 'image/png': state.artifactBlob })]);
+        toast?.(t('fullqa.artImgCopied', 'Screenshot image copied to clipboard'));
+        return;
+      }
+    } catch { /* fall through */ }
+    toast?.(t('fullqa.artImgCopyUnsupported', 'Image clipboard copy is not supported in this browser.'));
+  }
+
+  async function loadArtifact(runId, filePath, checkTitle = '') {
     const proj = currentProject();
     if (!proj || !filePath) return;
     const fileName = String(filePath).split('/').pop();
+    clearArtifactPreview();
+    state.artifactLoading = true;
+    state.artifactPreview = { fileName, checkTitle, kind: '', blobUrl: '', text: '', zoom: false };
+    draw();
     try {
-      state.artifactPreview = await post({ op: 'artifact', project: proj.id, runId, file: fileName });
+      const res = await post({ op: 'artifact', project: proj.id, runId, file: fileName });
+      const { blob, url: blobUrl } = (res.kind === 'image/png' || res.base64 || res.dataUrl) ? artifactToBlob(res) : { blob: null, url: '' };
+      state.artifactBlob = blob;
+      state.artifactObjectUrl = blobUrl;
+      state.artifactPreview = {
+        fileName: res.fileName || fileName,
+        checkTitle,
+        kind: res.kind || 'text/plain',
+        blobUrl,
+        text: res.text || '',
+        zoom: false,
+      };
+      state.artifactLoading = false;
+      state.artifactError = (res.kind === 'image/png' && !blobUrl)
+        ? t('fullqa.artDecodeErr', 'Could not decode screenshot image.')
+        : '';
       draw();
     } catch (err) {
-      state.error = err?.message || 'Failed to open artifact';
+      state.artifactLoading = false;
+      state.artifactError = err?.message || t('fullqa.artLoadErr', 'Failed to open artifact');
       draw();
     }
+  }
+
+  function verificationFor(runId, checkId) {
+    if (!runId || !checkId) return null;
+    return state.verifications[`${runId}:${checkId}`] || null;
+  }
+
+  async function verifyCheckAction(runId, checkId) {
+    const proj = currentProject();
+    if (!proj || !runId || !checkId || state.verifyingKey) return;
+    const key = `${runId}:${checkId}`;
+    state.verifyingKey = key;
+    state.error = '';
+    draw();
+    try {
+      const res = await post({ op: 'verify', project: proj.id, runId, checkId });
+      if (res?.verification) {
+        state.verifications[key] = res.verification;
+        toast?.(`${t('fullqa.verifyDone', 'AI verification complete')}: ${verdictLabel(res.verification.verdict)}`);
+      }
+    } catch (err) {
+      state.error = err?.message || t('fullqa.verifyErr', 'AI verification failed');
+    } finally {
+      state.verifyingKey = '';
+      draw();
+    }
+  }
+
+  async function promoteCheckAction(runId, checkId) {
+    const proj = currentProject();
+    if (!proj || !runId || !checkId || state.promotingKey) return;
+    const run = state.runs.find(r => r.runId === runId);
+    const check = run?.checks?.find(c => (c.id || '') === checkId);
+    if (!run || !check) return;
+    const key = `${runId}:${checkId}`;
+    state.promotingKey = key;
+    draw();
+    try {
+      const v = verificationFor(runId, checkId);
+      const verdictSummary = v
+        ? `${verdictLabel(v.verdict)} (${v.confidence}%) — ${v.summary}${v.rootCause ? `\n원인 추정: ${v.rootCause}` : ''}`
+        : '';
+      const reproText = formatReproPlainText(check, run, proj.name || proj.id);
+      const res = await post({
+        op: 'promote-check',
+        project: proj.id,
+        env: run.env || state.selectedEnv || 'dev',
+        runId,
+        checkId,
+        title: check.title || checkId,
+        reproText,
+        verdictSummary,
+      });
+      toast?.(`${t('fullqa.promoted', 'Sent to Inbox')}: ${res.createdId}`);
+    } catch (err) {
+      state.error = err?.message || 'Failed to send issue to Inbox';
+    } finally {
+      state.promotingKey = '';
+      draw();
+    }
+  }
+
+  function verdictLabel(verdict) {
+    if (verdict === 'valid_bug') return t('fullqa.verdictValid', 'Valid Issue');
+    if (verdict === 'transient') return t('fullqa.verdictTransient', 'Transient Glitch');
+    if (verdict === 'test_issue') return t('fullqa.verdictTest', 'Test / Env Issue');
+    return t('fullqa.verdictHuman', 'Needs Review');
+  }
+
+  function verdictTone(verdict) {
+    if (verdict === 'valid_bug') return 'fail';
+    if (verdict === 'transient') return 'ok';
+    if (verdict === 'test_issue') return 'skip';
+    return 'idle';
+  }
+
+  async function resolveCheckAction(runId, checkId, { undo = false } = {}) {
+    const proj = currentProject();
+    if (!proj || !runId || !checkId || state.resolvingKey) return;
+    const key = `${runId}:${checkId}`;
+    state.resolvingKey = key;
+    state.error = '';
+    draw();
+    try {
+      const v = verificationFor(runId, checkId);
+      const res = await post({
+        op: 'resolve',
+        project: proj.id,
+        runId,
+        checkId,
+        undo,
+        ...(undo ? {} : { verdict: v?.verdict || '', note: v?.summary ? v.summary.slice(0, 160) : 'confirmed normal by user' }),
+      });
+      if (res?.resolutions && typeof res.resolutions === 'object') {
+        state.resolutions = res.resolutions;
+      } else if (undo) {
+        delete state.resolutions[key];
+      } else if (res?.resolution) {
+        state.resolutions[key] = res.resolution;
+      }
+      toast?.(undo
+        ? t('fullqa.unresolvedToast', 'Reopened as failed')
+        : t('fullqa.resolvedToast', 'Marked as normal'));
+    } catch (err) {
+      state.error = err?.message || 'Failed to update resolution';
+    } finally {
+      state.resolvingKey = '';
+      draw();
+    }
+  }
+
+  async function recheckCheckAction(runId, checkId) {
+    const proj = currentProject();
+    if (!proj || !runId || !checkId || state.recheckingKey) return;
+    const key = `${runId}:${checkId}`;
+    state.recheckingKey = key;
+    state.error = '';
+    draw();
+    try {
+      const res = await post({ op: 'recheck', project: proj.id, runId, checkId });
+      const rec = res?.recheck;
+      if (rec?.resolved && rec.resolution) {
+        state.resolutions[key] = rec.resolution;
+        toast?.(t('fullqa.recheckPassToast', 'Re-check passed — switched to normal'));
+      } else {
+        toast?.(`${t('fullqa.recheckFailToast', 'Still failing on live re-check')}${rec?.detail ? `: ${rec.detail.slice(0, 120)}` : ''}`);
+      }
+    } catch (err) {
+      state.error = err?.message || 'Single-check recheck failed';
+    } finally {
+      state.recheckingKey = '';
+      draw();
+    }
+  }
+
+  async function verifyAllFailedAction(items) {
+    const proj = currentProject();
+    const targets = (items || []).filter(it => it.runId && it.checkId && !verificationFor(it.runId, it.checkId));
+    if (!proj || targets.length === 0 || state.batchVerifying || state.verifyingKey) return;
+    state.batchVerifying = { done: 0, total: targets.length };
+    state.error = '';
+    draw();
+    try {
+      for (let i = 0; i < targets.length; i += 1) {
+        const it = targets[i];
+        state.batchVerifying = { done: i, total: targets.length };
+        draw();
+        const res = await post({ op: 'verify', project: proj.id, runId: it.runId, checkId: it.checkId });
+        if (res?.verification) {
+          state.verifications[`${it.runId}:${it.checkId}`] = res.verification;
+        }
+      }
+      toast?.(`${t('fullqa.verifyDone', 'AI verification complete')} (${targets.length})`);
+    } catch (err) {
+      state.error = err?.message || t('fullqa.verifyErr', 'AI verification failed');
+    } finally {
+      state.batchVerifying = null;
+      draw();
+    }
+  }
+
+  async function resolveTransientBatchAction(items) {
+    const proj = currentProject();
+    if (!proj || !Array.isArray(items) || items.length === 0 || state.batchResolving) return;
+    state.batchResolving = true;
+    state.error = '';
+    draw();
+    try {
+      const payloadItems = items.map(it => {
+        const v = verificationFor(it.runId, it.checkId);
+        return { runId: it.runId, checkId: it.checkId, verdict: v?.verdict || 'transient', note: v?.summary ? v.summary.slice(0, 160) : 'batch transient resolve' };
+      });
+      const res = await post({ op: 'resolve-batch', project: proj.id, items: payloadItems });
+      if (res?.resolutions && typeof res.resolutions === 'object') {
+        state.resolutions = res.resolutions;
+      } else {
+        for (const it of payloadItems) {
+          state.resolutions[`${it.runId}:${it.checkId}`] = { key: `${it.runId}:${it.checkId}`, status: 'resolved_ok', by: 'user' };
+        }
+      }
+      toast?.(t('fullqa.batchResolvedToast', `Marked ${payloadItems.length} transient item(s) as normal`, { n: payloadItems.length }));
+    } catch (err) {
+      state.error = err?.message || 'Batch resolve failed';
+    } finally {
+      state.batchResolving = false;
+      draw();
+    }
+  }
+
+  function parseSideEffectLine(line) {
+    const raw = String(line || '').trim();
+    const m = raw.match(/^\[([^\]]+)\]\s*(.+)$/);
+    const rawKind = (m ? m[1] : '').toLowerCase();
+    const msg = (m ? m[2] : raw).trim();
+    let kind = 'console';
+    if (rawKind === 'pageerror') kind = 'pageerror';
+    else if (rawKind === 'business') kind = 'business';
+    else if (rawKind === 'network' || rawKind.includes('http') || rawKind.includes('5xx') || /^https?:\/\//i.test(msg)) kind = 'network';
+    // Strip volatile query strings before regex-escaping so the ignore rule stays reusable
+    const cleaned = msg.replace(/\?[^\s)]+/g, '').slice(0, 140).trim();
+    const pattern = cleaned.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return { kind, pattern };
+  }
+
+  async function addIgnoreRuleAction(kind, pattern) {
+    const proj = currentProject();
+    if (!proj || !kind || !pattern || state.ignoringKey) return;
+    state.ignoringKey = `${kind}:${pattern}`;
+    state.error = '';
+    draw();
+    try {
+      const res = await post({ op: 'ignore-add', project: proj.id, kind, pattern });
+      if (res?.ignoreRules) state.ignoreRules = res.ignoreRules;
+      toast?.(t('fullqa.ignoreAddedToast', 'Added pattern to ignore.yaml'));
+    } catch (err) {
+      state.error = err?.message || 'Failed to add ignore rule';
+    } finally {
+      state.ignoringKey = '';
+      draw();
+    }
+  }
+
+  async function removeIgnoreRuleAction(kind, pattern) {
+    const proj = currentProject();
+    if (!proj || !kind || !pattern || state.ignoringKey) return;
+    state.ignoringKey = `${kind}:${pattern}`;
+    state.error = '';
+    draw();
+    try {
+      const res = await post({ op: 'ignore-remove', project: proj.id, kind, pattern });
+      if (res?.ignoreRules) state.ignoreRules = res.ignoreRules;
+      toast?.(t('fullqa.ignoreRemovedToast', 'Removed pattern from ignore.yaml'));
+    } catch (err) {
+      state.error = err?.message || 'Failed to remove ignore rule';
+    } finally {
+      state.ignoringKey = '';
+      draw();
+    }
+  }
+
+  function renderTrendDots(checkId, envName) {
+    if (!checkId) return '';
+    const points = [];
+    for (const r of state.runs) {
+      if (envName && r.env !== envName) continue;
+      const found = (r.checks || []).find(c => c.id === checkId);
+      if (!found) continue;
+      const eff = effectiveStatus(found, r);
+      const isResolved = found.status === 'failed' && eff === 'passed';
+      points.push({
+        tone: isResolved ? 'resolved' : (eff === 'passed' ? 'ok' : eff === 'failed' ? 'fail' : 'skip'),
+        ok: eff === 'passed',
+        fail: eff === 'failed',
+      });
+      if (points.length >= 5) break;
+    }
+    if (points.length < 2) return '';
+    const chrono = [...points].reverse();
+    const okCount = chrono.filter(p => p.ok).length;
+    const failCount = chrono.filter(p => p.fail).length;
+    const latest = chrono[chrono.length - 1];
+    const prev = chrono[chrono.length - 2];
+    let tag = t('fullqa.trendStable', 'Stable');
+    if (latest.fail && prev.ok && failCount === 1) tag = t('fullqa.trendNewFail', 'New failure (previously passing)');
+    else if (latest.fail && prev.fail) tag = t('fullqa.trendRecurring', 'Recurring failure');
+    else if (failCount > 0 && okCount > 0) tag = t('fullqa.trendFlaky', 'Intermittent');
+    const tip = t('fullqa.trendTip', `Last ${chrono.length} runs: ${okCount} passed · ${failCount} failed (${tag})`, {
+      n: chrono.length,
+      ok: okCount,
+      fail: failCount,
+      tag,
+    });
+    return `<span class="fqa-trend-dots" data-tip="${h(tip)}" title="${h(tip)}" aria-label="${h(tip)}">${chrono.map(p => `<span class="fqa-trend-dot ${p.tone}"></span>`).join('')}</span>`;
+  }
+
+  function renderIgnoreManager() {
+    const entries = [];
+    for (const kind of ['console', 'pageerror', 'network', 'business']) {
+      for (const pat of state.ignoreRules?.[kind] || []) {
+        entries.push({ kind, pat });
+      }
+    }
+    return `<details class="fqa-ignore-mgr">
+      <summary>${h(t('fullqa.ignoreMgrTitle', `Ignored noise rules (${entries.length})`, { n: entries.length }))}</summary>
+      ${entries.length === 0
+        ? `<p class="fqa-muted">${h(t('fullqa.ignoreMgrEmpty', 'No custom ignore rules configured.'))}</p>`
+        : `<ul class="fqa-ignore-list">${entries.map(e => `
+          <li class="fqa-ignore-row">
+            <span class="fqa-mini-pill">${h(e.kind)}</span>
+            <code class="fqa-ignore-pat mono">${h(e.pat)}</code>
+            <button type="button" class="fqa-btn-ghost fqa-ignore-btn" data-fqa-unignore-kind="${h(e.kind)}" data-fqa-unignore-pat="${h(e.pat)}" ${state.ignoringKey ? 'disabled' : ''}>${h(t('fullqa.ignoreRemoveBtn', 'Remove'))}</button>
+          </li>`).join('')}</ul>`}
+    </details>`;
   }
 
   function filteredRuns() {
@@ -309,40 +737,79 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
     const failedReqs = Array.isArray(base.failedRequests) && base.failedRequests.length > 0
       ? base.failedRequests
       : (Array.isArray(check?.sideEffects) ? check.sideEffects.map(s => `[${s.kind}] ${s.message}`) : []);
-    const targetUrl = base.targetUrl || check?.url || '';
+    const envName = base.env || run?.env || state.selectedEnv || '';
+    const baseUrl = base.baseUrl || '';
+    const entryUrl = base.entryUrl || '';
+    const targetUrl = base.targetUrl || check?.url || baseUrl || '';
+    const target = base.target || base.course || check?.course || '';
+    const targetLabel = base.targetLabel || '';
+    const browser = base.browser || '';
+    const checkedAt = base.checkedAt || run?.finishedAt || '';
+    const context = Array.isArray(base.context)
+      ? base.context.filter(x => x && typeof x === 'object' && x.label && x.value)
+      : [];
+    const preconditions = Array.isArray(base.preconditions)
+      ? base.preconditions.map(s => String(s || '').trim()).filter(Boolean)
+      : [];
     const steps = Array.isArray(base.steps) && base.steps.length > 0
       ? base.steps
       : (check?.status === 'failed' && targetUrl
         ? [t('fullqa.reproFallbackStep', `Open ${targetUrl} and check for the observed error below.`, { url: targetUrl })]
         : []);
     const out = {
+      env: envName,
+      baseUrl,
+      entryUrl,
       role: base.role || '',
       account: base.account || '',
-      course: base.course || check?.course || '',
+      target,
+      targetLabel,
+      course: target,
       targetUrl,
       entryHint: base.entryHint || '',
+      browser,
+      checkedAt,
+      context,
+      preconditions,
       steps,
       expected: base.expected || '',
       observed: base.observed || (check?.status === 'failed' ? (check.detail || '') : ''),
       failedRequests: failedReqs,
     };
     const hasData = Boolean(
-      out.role || out.account || out.course || out.entryHint || out.steps.length > 0 || out.failedRequests.length > 0 || (check?.status === 'failed' && (out.targetUrl || out.observed)),
+      out.role || out.account || out.target || out.entryHint || out.context.length > 0 || out.preconditions.length > 0
+      || out.steps.length > 0 || out.failedRequests.length > 0
+      || (check?.status === 'failed' && (out.env || out.targetUrl || out.observed)),
     );
     return hasData ? out : null;
   }
 
   function formatReproPlainText(check, run, projectName) {
     const r = resolveRepro(check, run);
+    const v = verificationFor(run?.runId, check?.id);
     const lines = [
-      `[FullQA ${t('fullqa.reproTitle', 'How to Reproduce')}] ${projectName || run?.project || ''}/${run?.env || ''} · ${check?.title || check?.id || ''}`,
+      `[FullQA ${t('fullqa.reproTitle', 'How to Reproduce')}] ${projectName || run?.project || ''}/${r?.env || run?.env || ''} · ${check?.title || check?.id || ''}`,
     ];
+    if (r?.env) lines.push(`${t('fullqa.reproEnv', 'Environment')}: ${r.env}${r.checkedAt ? ` (${fmtAt(r.checkedAt)})` : ''}`);
     if (r?.role || r?.account) {
       lines.push(`${t('fullqa.reproRole', 'Role')} / ${t('fullqa.reproAccount', 'Account')}: ${[r.role, r.account].filter(Boolean).join(' · ')}`);
     }
-    if (r?.course) lines.push(`${t('fullqa.reproCourse', 'Course / Target')}: ${r.course}`);
-    if (r?.entryHint || r?.targetUrl) {
-      lines.push(`${t('fullqa.reproUrl', 'Page / Entry')}: ${r.entryHint || r.targetUrl}`);
+    if (r?.target) lines.push(`${r.targetLabel || t('fullqa.reproTarget', 'Target / Scope')}: ${r.target}`);
+    for (const item of r?.context || []) {
+      lines.push(`${item.label}: ${item.value}`);
+    }
+    if (r?.browser) lines.push(`${t('fullqa.reproBrowser', 'Runtime')}: ${r.browser}`);
+    if (r?.entryHint || r?.entryUrl) {
+      lines.push(`${t('fullqa.reproEntry', 'Entry')}: ${r.entryHint || r.entryUrl}`);
+    }
+    if (r?.targetUrl && r.targetUrl !== r.entryUrl) {
+      lines.push(`${t('fullqa.reproUrl', 'Page / URL')}: ${r.targetUrl}`);
+    } else if (!r?.entryHint && !r?.entryUrl && r?.targetUrl) {
+      lines.push(`${t('fullqa.reproUrl', 'Page / URL')}: ${r.targetUrl}`);
+    }
+    if (r?.preconditions?.length) {
+      lines.push(`${t('fullqa.reproPreconds', 'Preconditions')}:`);
+      for (const p of r.preconditions) lines.push(`- ${p}`);
     }
     if (r?.steps?.length) {
       lines.push(`${t('fullqa.reproSteps', 'Steps to reproduce')}:`);
@@ -353,6 +820,11 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
     if (r?.failedRequests?.length) {
       lines.push(`${t('fullqa.reproFailedReqs', 'Failed requests / errors')}:`);
       for (const req of r.failedRequests) lines.push(`- ${req}`);
+    }
+    if (v) {
+      lines.push(`${t('fullqa.verifyTitle', 'AI Validity Check')}: ${verdictLabel(v.verdict)} (${v.confidence}%) — ${v.summary}`);
+      if (v.rootCause) lines.push(`${t('fullqa.verifyCause', 'Root cause')}: ${v.rootCause}`);
+      if (v.nextAction) lines.push(`${t('fullqa.verifyNext', 'Recommended action')}: ${v.nextAction}`);
     }
     return lines.join('\n');
   }
@@ -380,42 +852,107 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
     } catch { /* ignore copy failure */ }
   }
 
+  function renderVerdictCard(check, run) {
+    const v = verificationFor(run?.runId, check?.id);
+    if (!v) return '';
+    const key = `${run.runId}:${check.id}`;
+    const busy = state.verifyingKey === key;
+    const promoting = state.promotingKey === key;
+    const resolving = state.resolvingKey === key;
+    const resolved = resolutionFor(run?.runId, check?.id);
+    const preferNormal = v.verdict === 'transient' || v.rechecked?.stillFailing === false;
+    const recheckText = v.rechecked?.ran
+      ? (v.rechecked.stillFailing
+        ? t('fullqa.verifyStillFail', 'Live re-check: still failing')
+        : t('fullqa.verifyNowPass', 'Live re-check: passed now'))
+      : t('fullqa.verifyNoRecheck', 'Analyzed from saved evidence');
+    const engineLabel = v.engine === 'heuristic'
+      ? t('fullqa.verifyEngineHeuristic', 'Rule-based fallback')
+      : `${v.engine || 'AI'}${v.model ? ` (${v.model})` : ''}`;
+    return `<div class="fqa-verdict is-${verdictTone(v.verdict)}" data-testid="fqa-verdict">
+      <div class="fqa-verdict-head">
+        <div class="fqa-verdict-badges">
+          <span class="fqa-badge ${verdictTone(v.verdict)}">${h(verdictLabel(v.verdict))} · ${h(v.confidence)}%</span>
+          <span class="fqa-mini-pill ${v.rechecked?.ran ? (v.rechecked.stillFailing ? 'warn' : 'ok') : ''}">${h(recheckText)}</span>
+          <span class="fqa-muted mono">${h(engineLabel)} · ${h(fmtAt(v.verifiedAt))}</span>
+        </div>
+        <div class="fqa-verdict-acts">
+          ${!resolved && check.status === 'failed' ? `<button type="button" class="${preferNormal ? 'fqa-btn-primary' : 'fqa-btn-secondary'}" data-fqa-resolve-run="${h(run.runId)}" data-fqa-resolve-check="${h(check.id || '')}" ${resolving ? 'disabled' : ''}>${h(preferNormal ? t('fullqa.resolvePassedBtn', 'Re-check Passed · Mark Normal') : t('fullqa.resolveBtn', 'Mark as Normal'))}</button>` : ''}
+          ${resolved ? `<button type="button" class="fqa-btn-ghost" data-fqa-unresolve-run="${h(run.runId)}" data-fqa-unresolve-check="${h(check.id || '')}" ${resolving ? 'disabled' : ''}>${h(t('fullqa.unresolveBtn', 'Reopen as Failed'))}</button>` : ''}
+          ${(v.verdict === 'valid_bug' || v.verdict === 'needs_human') ? `<button type="button" class="fqa-btn-secondary" data-fqa-promote-check="${h(run.runId)}" data-fqa-promote-id="${h(check.id || '')}" ${promoting ? 'disabled' : ''}>${h(t('fullqa.verifyPromoteBtn', 'Send to Decisions'))}</button>` : ''}
+          <button type="button" class="fqa-btn-ghost" data-fqa-verify-run="${h(run.runId)}" data-fqa-verify-check="${h(check.id || '')}" ${busy ? 'disabled' : ''}>${busy ? h(t('fullqa.verifying', 'Verifying…')) : h(t('fullqa.verifyRetry', 'Re-verify'))}</button>
+        </div>
+      </div>
+      <p class="fqa-verdict-summary">${h(v.summary)}</p>
+      ${v.rootCause ? `<p class="fqa-muted"><strong>${h(t('fullqa.verifyCause', 'Root cause'))}:</strong> ${h(v.rootCause)}</p>` : ''}
+      ${v.nextAction ? `<p class="fqa-muted"><strong>${h(t('fullqa.verifyNext', 'Recommended action'))}:</strong> ${h(v.nextAction)}</p>` : ''}
+    </div>`;
+  }
+
   function renderReproBlock(check, run, { expanded = false } = {}) {
     const r = resolveRepro(check, run);
     if (!r) return '';
-    const openUrl = safeHttpUrl(r.targetUrl);
+    const openUrl = safeHttpUrl(r.targetUrl) || safeHttpUrl(r.entryUrl);
     const metaCells = [];
+    if (r.env) {
+      metaCells.push(`<div class="fqa-repro-kv"><span class="fqa-repro-kv-label">${h(t('fullqa.reproEnv', 'Environment'))}</span><span class="fqa-repro-kv-val"><code class="mono">${h(r.env)}</code>${r.checkedAt ? `<span class="fqa-muted">${h(fmtAt(r.checkedAt))}</span>` : ''}</span></div>`);
+    }
     if (r.role) {
       metaCells.push(`<div class="fqa-repro-kv"><span class="fqa-repro-kv-label">${h(t('fullqa.reproRole', 'Role'))}</span><span class="fqa-repro-kv-val">${h(r.role)}</span></div>`);
     }
     if (r.account) {
       metaCells.push(`<div class="fqa-repro-kv"><span class="fqa-repro-kv-label">${h(t('fullqa.reproAccount', 'Account'))}</span><span class="fqa-repro-kv-val"><code class="mono">${h(r.account)}</code><button type="button" class="fqa-btn-ghost" data-fqa-copy-text="${h(r.account)}">${h(t('fullqa.reproCopyAccount', 'Copy'))}</button></span></div>`);
     }
-    if (r.course) {
-      metaCells.push(`<div class="fqa-repro-kv"><span class="fqa-repro-kv-label">${h(t('fullqa.reproCourse', 'Course / Target'))}</span><span class="fqa-repro-kv-val">${h(r.course)}</span></div>`);
+    if (r.target) {
+      metaCells.push(`<div class="fqa-repro-kv"><span class="fqa-repro-kv-label">${h(r.targetLabel || t('fullqa.reproTarget', 'Target / Scope'))}</span><span class="fqa-repro-kv-val">${h(r.target)}</span></div>`);
+    }
+    for (const item of r.context || []) {
+      metaCells.push(`<div class="fqa-repro-kv"><span class="fqa-repro-kv-label">${h(item.label)}</span><span class="fqa-repro-kv-val">${h(item.value)}</span></div>`);
     }
     if (r.entryHint || r.targetUrl) {
       const urlDisp = r.entryHint || r.targetUrl;
-      metaCells.push(`<div class="fqa-repro-kv"><span class="fqa-repro-kv-label">${h(t('fullqa.reproUrl', 'Page / Entry'))}</span><span class="fqa-repro-kv-val">${openUrl ? `<a href="${h(openUrl)}" target="_blank" rel="noopener noreferrer">${h(urlDisp)}</a>` : h(urlDisp)}</span></div>`);
+      metaCells.push(`<div class="fqa-repro-kv"><span class="fqa-repro-kv-label">${h(t('fullqa.reproUrl', 'Page / Entry'))}</span><span class="fqa-repro-kv-val">${openUrl ? `<a href="${h(openUrl)}" target="_blank" rel="noopener noreferrer" data-fqa-open-url="${h(openUrl)}">${h(urlDisp)}</a>` : h(urlDisp)}</span></div>`);
+    }
+    if (r.browser) {
+      metaCells.push(`<div class="fqa-repro-kv"><span class="fqa-repro-kv-label">${h(t('fullqa.reproBrowser', 'Runtime'))}</span><span class="fqa-repro-kv-val">${h(r.browser)}</span></div>`);
     }
 
-    const inner = `<div class="fqa-repro-box ${check.status === 'failed' ? 'is-fail' : ''}">
+    const key = `${run.runId}:${check.id || ''}`;
+    const verifying = state.verifyingKey === key;
+    const rechecking = state.recheckingKey === key;
+    const resolving = state.resolvingKey === key;
+    const resolved = resolutionFor(run.runId, check.id);
+    const effStatus = effectiveStatus(check, run);
+    const verdictHtml = renderVerdictCard(check, run);
+
+    const inner = `<div class="fqa-repro-box ${effStatus === 'failed' ? 'is-fail' : ''}">
       <div class="fqa-repro-head">
         <strong>${h(t('fullqa.reproTitle', 'How to Reproduce'))}</strong>
         <div class="fqa-repro-head-acts">
+          ${effStatus === 'failed' && check.id ? `<button type="button" class="fqa-btn-primary" data-fqa-verify-run="${h(run.runId)}" data-fqa-verify-check="${h(check.id)}" ${state.verifyingKey || state.batchVerifying ? 'disabled' : ''}>${verifying ? h(t('fullqa.verifying', 'Verifying…')) : h(t('fullqa.verifyBtn', 'Verify with AI'))}</button>` : ''}
+          ${effStatus === 'failed' && check.id ? `<button type="button" class="fqa-btn-secondary" data-fqa-recheck-run="${h(run.runId)}" data-fqa-recheck-check="${h(check.id)}" ${state.recheckingKey ? 'disabled' : ''}>${rechecking ? h(t('fullqa.rechecking', 'Re-checking…')) : h(t('fullqa.recheckBtn', 'Re-check this item'))}</button>` : ''}
+          ${effStatus === 'failed' && check.id ? `<button type="button" class="fqa-btn-secondary" data-fqa-resolve-run="${h(run.runId)}" data-fqa-resolve-check="${h(check.id)}" ${resolving ? 'disabled' : ''}>${h(t('fullqa.resolveBtn', 'Mark as Normal'))}</button>` : ''}
+          ${resolved && check.id ? `<button type="button" class="fqa-btn-ghost" data-fqa-unresolve-run="${h(run.runId)}" data-fqa-unresolve-check="${h(check.id)}" ${resolving ? 'disabled' : ''}>${h(t('fullqa.unresolveBtn', 'Reopen as Failed'))}</button>` : ''}
           <button type="button" class="fqa-btn-secondary" data-fqa-copy-repro="${h(run.runId)}" data-fqa-copy-check="${h(check.id || '')}">${h(t('fullqa.reproCopyAll', 'Copy repro guide'))}</button>
-          ${openUrl ? `<a class="fqa-btn-ghost" href="${h(openUrl)}" target="_blank" rel="noopener noreferrer">${h(t('fullqa.reproOpenUrl', 'Open page'))}</a>` : ''}
+          ${check.evidence?.screenshot ? `<button type="button" class="fqa-btn-ghost" data-fqa-art="${h(run.runId)}" data-fqa-file="${h(check.evidence.screenshot)}" data-fqa-title="${h(check.title || check.id || '')}">${h(t('fullqa.viewShot', 'Screenshot'))}</button>` : ''}
+          ${check.evidence?.snapshot ? `<button type="button" class="fqa-btn-ghost" data-fqa-art="${h(run.runId)}" data-fqa-file="${h(check.evidence.snapshot)}" data-fqa-title="${h(check.title || check.id || '')}">${h(t('fullqa.viewDom', 'DOM'))}</button>` : ''}
+          ${openUrl ? `<a class="fqa-btn-ghost" href="${h(openUrl)}" target="_blank" rel="noopener noreferrer" data-fqa-open-url="${h(openUrl)}">${h(t('fullqa.reproOpenUrl', 'Open page'))}</a>` : ''}
         </div>
       </div>
+      ${verdictHtml}
       ${metaCells.length > 0 ? `<div class="fqa-repro-meta">${metaCells.join('')}</div>` : ''}
+      ${r.preconditions.length > 0 ? `<div class="fqa-repro-preconds"><span class="fqa-repro-kv-label">${h(t('fullqa.reproPreconds', 'Preconditions'))}</span><ul>${r.preconditions.map(p => `<li>${h(p)}</li>`).join('')}</ul></div>` : ''}
       ${r.steps.length > 0 ? `<div class="fqa-repro-steps-wrap"><span class="fqa-repro-kv-label">${h(t('fullqa.reproSteps', 'Steps to reproduce'))}</span><ol class="fqa-repro-steps">${r.steps.map(s => `<li>${h(s)}</li>`).join('')}</ol></div>` : ''}
       ${(r.expected || r.observed) ? `<div class="fqa-repro-compare">
         ${r.expected ? `<div class="fqa-repro-compare-item"><span class="fqa-repro-kv-label">${h(t('fullqa.reproExpected', 'Expected'))}</span><span>${h(r.expected)}</span></div>` : ''}
-        ${r.observed ? `<div class="fqa-repro-compare-item ${check.status === 'failed' ? 'is-observed' : ''}"><span class="fqa-repro-kv-label">${h(t('fullqa.reproObserved', 'Observed'))}</span><span>${h(r.observed)}</span></div>` : ''}
+        ${r.observed ? `<div class="fqa-repro-compare-item ${effStatus === 'failed' ? 'is-observed' : ''}"><span class="fqa-repro-kv-label">${h(t('fullqa.reproObserved', 'Observed'))}</span><span>${h(r.observed)}</span></div>` : ''}
       </div>` : ''}
       ${r.failedRequests.length > 0 ? `<div class="fqa-repro-errs">
         <strong>${h(t('fullqa.reproFailedReqs', 'Failed requests / errors'))} (${r.failedRequests.length})</strong>
-        <ul class="mono">${r.failedRequests.map(req => `<li>${h(req)}</li>`).join('')}</ul>
+        <ul class="mono">${r.failedRequests.map(req => {
+          const parsed = parseSideEffectLine(req);
+          return `<li class="fqa-repro-err-row"><span class="fqa-repro-err-text">${h(req)}</span><button type="button" class="fqa-btn-ghost fqa-ignore-btn" data-fqa-ignore-kind="${h(parsed.kind)}" data-fqa-ignore-pat="${h(parsed.pattern)}" ${state.ignoringKey ? 'disabled' : ''}>${h(t('fullqa.ignoreAddBtn', 'Ignore future'))}</button></li>`;
+        }).join('')}</ul>
       </div>` : ''}
     </div>`;
 
@@ -423,10 +960,38 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
     return `<details class="fqa-repro-details"><summary>${h(t('fullqa.reproToggle', 'Show account & repro steps'))}${r.account ? ` · ${h([r.role, r.account].filter(Boolean).join(' '))}` : ''}</summary>${inner}</details>`;
   }
 
-  function sortChecksFailureFirst(checks) {
+  function renderArtifactModal() {
+    if (!state.artifactLoading && !state.artifactPreview && !state.artifactError) return '';
+    const art = state.artifactPreview;
+    const isImage = Boolean(art?.kind === 'image/png' || art?.blobUrl);
+    return `<div class="fqa-modal-backdrop" id="fqa-art-modal" role="dialog" aria-modal="true" aria-label="${h(art?.fileName || t('fullqa.viewShot', 'Screenshot'))}">
+      <div class="fqa-modal">
+        <div class="fqa-modal-head">
+          <div class="fqa-modal-title-wrap">
+            ${art?.checkTitle ? `<strong>${h(art.checkTitle)}</strong>` : ''}
+            <span class="mono fqa-muted">${h(art?.fileName || '')}</span>
+          </div>
+          <div class="fqa-modal-acts">
+            ${isImage && art?.blobUrl ? `<button type="button" class="fqa-btn-secondary" id="fqa-art-copy-img">${h(t('fullqa.artCopyImg', 'Copy image'))}</button>` : ''}
+            ${isImage && art?.blobUrl ? `<button type="button" class="fqa-btn-secondary" id="fqa-art-zoom">${h(art.zoom ? t('fullqa.artFit', 'Fit') : t('fullqa.artZoom', '100%'))}</button>` : ''}
+            ${!isImage && art?.text ? `<button type="button" class="fqa-btn-secondary" id="fqa-art-copy">${h(t('fullqa.artCopy', 'Copy text'))}</button>` : ''}
+            <button type="button" class="fqa-btn-ghost" id="fqa-close-art">${h(t('fullqa.close', 'Close'))}</button>
+          </div>
+        </div>
+        <div class="fqa-modal-body">
+          ${state.artifactLoading ? `<p class="fqa-muted fqa-empty-inline">${h(t('fullqa.loading', 'Loading…'))}</p>` : ''}
+          ${!state.artifactLoading && state.artifactError ? `<div class="fqa-repro-errs"><strong>${h(state.artifactError)}</strong></div>` : ''}
+          ${!state.artifactLoading && !state.artifactError && isImage && art?.blobUrl ? `<img class="fqa-modal-img ${art.zoom ? 'is-zoomed' : ''}" src="${h(art.blobUrl)}" alt="${h(art.fileName || 'Failure screenshot')}" />` : ''}
+          ${!state.artifactLoading && !state.artifactError && !isImage ? `<pre class="fqa-modal-pre mono">${h(art?.text || t('fullqa.artEmpty', '(Empty artifact)'))}</pre>` : ''}
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function sortChecksFailureFirst(checks, run = null) {
     return (checks || [])
       .map((c, idx) => ({ c, idx }))
-      .sort((a, b) => (statusRank(a.c.status) - statusRank(b.c.status)) || (a.idx - b.idx))
+      .sort((a, b) => (statusRank(effectiveStatus(a.c, run)) - statusRank(effectiveStatus(b.c, run))) || (a.idx - b.idx))
       .map(x => x.c);
   }
 
@@ -453,7 +1018,7 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
         addedForRun += 1;
       }
       for (const c of r.checks || []) {
-        if (c.status === 'failed') {
+        if (effectiveStatus(c, r) === 'failed') {
           items.push({
             runId: r.runId,
             tier: r.tier,
@@ -468,7 +1033,7 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
           addedForRun += 1;
         }
       }
-      if (r.status === 'failed' && addedForRun === 0) {
+      if (effectiveRunStatus(r) === 'failed' && addedForRun === 0) {
         items.push({
           runId: r.runId,
           tier: r.tier,
@@ -504,6 +1069,12 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
     const primaryTier = alerts.items[0]?.tier || 'quick';
     const shown = alerts.items.slice(0, 8);
     const hiddenCount = Math.max(0, alerts.items.length - shown.length);
+    const unverifiedAlerts = alerts.items.filter(it => it.runId && it.checkId && !verificationFor(it.runId, it.checkId));
+    const transientAlerts = alerts.items.filter(it => {
+      if (!it.runId || !it.checkId) return false;
+      const v = verificationFor(it.runId, it.checkId);
+      return Boolean(v && (v.verdict === 'transient' || v.rechecked?.stillFailing === false));
+    });
 
     return `<section id="fqa-priority-alert" class="fqa-priority-alert" role="alert" aria-live="assertive">
       <div class="fqa-alert-head">
@@ -515,27 +1086,41 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
           </div>
         </div>
         <div class="fqa-alert-actions">
+          ${transientAlerts.length > 0 ? `<button type="button" class="fqa-btn-primary" id="fqa-alert-resolve-transient" ${state.batchResolving ? 'disabled' : ''}>${h(t('fullqa.batchResolveTransientBtn', `Mark ${transientAlerts.length} Transient as Normal`, { n: transientAlerts.length }))}</button>` : ''}
+          ${unverifiedAlerts.length > 0 ? `<button type="button" class="fqa-btn-secondary" id="fqa-alert-verify-all" ${state.batchVerifying || state.verifyingKey ? 'disabled' : ''}>${state.batchVerifying ? h(t('fullqa.batchVerifying', `AI Verifying (${state.batchVerifying.done + 1}/${state.batchVerifying.total})…`, { done: state.batchVerifying.done + 1, total: state.batchVerifying.total })) : h(t('fullqa.batchVerifyBtn', 'AI Verify All Failed'))}</button>` : ''}
           ${alerts.items.length > 0 ? `<button type="button" class="fqa-btn-secondary" id="fqa-alert-filter-failed">${h(t('fullqa.alertFilterBtn', 'Show failed only'))}</button>` : ''}
           ${proj && state.selectedEnv ? `<button type="button" class="fqa-btn-danger" id="fqa-alert-rerun" data-fqa-rerun-tier="${h(primaryTier)}" ${state.runningKey ? 'disabled' : ''}>${state.runningKey ? h(t('fullqa.running', 'Running…')) : h(t('fullqa.alertRerunBtn', 'Re-run check'))}</button>` : ''}
         </div>
       </div>
       ${state.error ? `<div class="fqa-alert-list"><div class="fqa-alert-row"><span class="fqa-badge fail">${h(t('fullqa.stFailed', 'Failed'))}</span><span class="fqa-alert-row-detail">${h(state.error)}</span></div></div>` : ''}
-      ${shown.length > 0 ? `<div class="fqa-alert-list">${shown.map(item => `
+      ${shown.length > 0 ? `<div class="fqa-alert-list">${shown.map(item => {
+        const v = verificationFor(item.runId, item.checkId);
+        const verifying = state.verifyingKey === `${item.runId}:${item.checkId}`;
+        const rechecking = state.recheckingKey === `${item.runId}:${item.checkId}`;
+        const resolving = state.resolvingKey === `${item.runId}:${item.checkId}`;
+        return `
         <div class="fqa-alert-row">
           <span class="fqa-badge fail">${h(tierShort(item.tier))}</span>
           ${item.group ? `<span class="fqa-mini-pill warn">${h(item.group)}</span>` : ''}
+          ${v ? `<span class="fqa-badge ${verdictTone(v.verdict)}">${h(verdictLabel(v.verdict))}</span>` : ''}
+          ${renderTrendDots(item.checkId, item.env)}
           <span class="fqa-alert-row-title">${h(item.title)}</span>
           <span class="fqa-alert-row-detail">${h(item.detail)}</span>
           <span class="fqa-alert-row-acts">
+            ${item.checkId ? `<button type="button" class="fqa-btn-secondary" data-fqa-verify-run="${h(item.runId)}" data-fqa-verify-check="${h(item.checkId)}" ${state.verifyingKey || state.batchVerifying ? 'disabled' : ''}>${verifying ? h(t('fullqa.verifying', 'Verifying…')) : h(t('fullqa.verifyBtn', 'Verify with AI'))}</button>` : ''}
+            ${item.checkId ? `<button type="button" class="fqa-btn-ghost" data-fqa-recheck-run="${h(item.runId)}" data-fqa-recheck-check="${h(item.checkId)}" ${state.recheckingKey ? 'disabled' : ''}>${rechecking ? h(t('fullqa.rechecking', 'Re-checking…')) : h(t('fullqa.recheckBtn', 'Re-check this item'))}</button>` : ''}
+            ${item.checkId ? `<button type="button" class="fqa-btn-ghost" data-fqa-resolve-run="${h(item.runId)}" data-fqa-resolve-check="${h(item.checkId)}" ${resolving ? 'disabled' : ''}>${h(t('fullqa.resolveBtn', 'Mark as Normal'))}</button>` : ''}
             <button type="button" class="fqa-btn-ghost" data-fqa-jump-run="${h(item.runId)}" data-fqa-jump-check="${h(item.checkId)}">${h(item.repro ? t('fullqa.reproJumpBtn', 'Repro steps') : t('fullqa.alertJump', 'Inspect'))}</button>
             ${item.repro ? `<button type="button" class="fqa-btn-ghost" data-fqa-copy-repro="${h(item.runId)}" data-fqa-copy-check="${h(item.checkId)}">${h(t('fullqa.reproCopyShort', 'Copy repro'))}</button>` : ''}
-            ${item.screenshot ? `<button type="button" class="fqa-btn-ghost" data-fqa-jump-art="${h(item.runId)}" data-fqa-jump-file="${h(item.screenshot)}">${h(t('fullqa.viewShot', 'Screenshot'))}</button>` : ''}
+            ${item.screenshot ? `<button type="button" class="fqa-btn-ghost" data-fqa-jump-art="${h(item.runId)}" data-fqa-jump-file="${h(item.screenshot)}" data-fqa-title="${h(item.title)}">${h(t('fullqa.viewShot', 'Screenshot'))}</button>` : ''}
           </span>
-          ${item.repro && (item.repro.account || item.repro.course) ? `<div class="fqa-alert-repro-tags">
+          ${item.repro && (item.repro.env || item.repro.account || item.repro.target) ? `<div class="fqa-alert-repro-tags">
+            ${item.repro.env ? `<span class="fqa-mini-pill">${h(t('fullqa.reproEnv', 'Environment'))}: ${h(item.repro.env)}</span>` : ''}
             ${item.repro.account ? `<span class="fqa-mini-pill">${h(t('fullqa.reproAccount', 'Account'))}: ${h([item.repro.role, item.repro.account].filter(Boolean).join(' · '))}</span>` : ''}
-            ${item.repro.course ? `<span class="fqa-mini-pill">${h(t('fullqa.reproCourse', 'Course / Target'))}: ${h(item.repro.course)}</span>` : ''}
+            ${item.repro.target ? `<span class="fqa-mini-pill">${h(item.repro.targetLabel || t('fullqa.reproTarget', 'Target / Scope'))}: ${h(item.repro.target)}</span>` : ''}
           </div>` : ''}
-        </div>`).join('')}
+        </div>`;
+      }).join('')}
         ${hiddenCount > 0 ? `<p class="fqa-muted">${h(t('fullqa.alertMore', `+${hiddenCount} more failure(s) in run details below`, { n: hiddenCount }))}</p>` : ''}
       </div>` : ''}
       ${alerts.otherEnvs.length > 0 ? `<div class="fqa-alert-other-envs">
@@ -558,14 +1143,14 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
     const orderedGroups = [...groups.entries()]
       .map(([name, list]) => ({
         name,
-        items: sortChecksFailureFirst(list),
-        failCount: list.filter(c => c.status === 'failed').length,
+        items: sortChecksFailureFirst(list, latestT2),
+        failCount: list.filter(c => effectiveStatus(c, latestT2) === 'failed').length,
       }))
       .sort((a, b) => (b.failCount - a.failCount));
 
     const total = latestT2.checks.length;
-    const passed = latestT2.checks.filter(c => c.status === 'passed').length;
-    const failed = latestT2.checks.filter(c => c.status === 'failed').length;
+    const passed = latestT2.checks.filter(c => effectiveStatus(c, latestT2) === 'passed').length;
+    const failed = latestT2.checks.filter(c => effectiveStatus(c, latestT2) === 'failed').length;
     const summaryText = failed > 0
       ? t('fullqa.groupHasFail', `${failed} failed · ${passed}/${total} normal`, { failed, passed, total })
       : t('fullqa.groupAllOk', `${passed}/${total} normal`, { passed, total });
@@ -584,8 +1169,11 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
             <span class="fqa-group-label">${h(g.name)}</span>
             <div class="fqa-group-chips">
               ${g.items.map(c => {
-                const tip = `${c.title || c.id}: ${c.detail || statusText(c.status)} (${fmtMs(c.durationMs)})`;
-                return `<button type="button" class="fqa-group-chip ${statusTone(c.status)}" data-fqa-jump-run="${h(latestT2.runId)}" data-fqa-jump-check="${h(c.id || '')}" data-tip="${h(tip)}" title="${h(tip)}"><span class="fqa-dot"></span><span>${h(c.title || c.id || '')}</span></button>`;
+                const eff = effectiveStatus(c, latestT2);
+                const res = resolutionFor(latestT2.runId, c.id);
+                const noteTag = res ? ` · ${res.status === 'recheck_passed' ? t('fullqa.resolvedRecheckChip', 'Re-check passed') : t('fullqa.resolvedUserChip', 'Confirmed normal')}` : '';
+                const tip = `${c.title || c.id}: ${c.detail || statusText(eff)}${noteTag} (${fmtMs(c.durationMs)})`;
+                return `<button type="button" class="fqa-group-chip ${statusTone(eff)}" data-fqa-jump-run="${h(latestT2.runId)}" data-fqa-jump-check="${h(c.id || '')}" data-tip="${h(tip)}" title="${h(tip)}"><span class="fqa-dot"></span><span>${h(c.title || c.id || '')}</span></button>`;
               }).join('')}
             </div>
           </div>`).join('')}
@@ -765,15 +1353,18 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
 
     const runsHtml = visibleRuns.length === 0
       ? `<p class="fqa-muted fqa-empty-inline">${h(t('fullqa.noRuns', 'No runs recorded yet. Click Quick Check (T1+T2) above to run your first check.'))}</p>`
-      : `<ul class="fqa-runs">${visibleRuns.map(r => `
+      : `<ul class="fqa-runs">${visibleRuns.map(r => {
+        const effRun = effectiveRunStatus(r);
+        return `
         <li>
           <button type="button" class="fqa-run-row ${selectedRun?.runId === r.runId ? 'active' : ''}" data-fqa-select="${h(r.runId)}">
-            <span class="fqa-badge ${statusTone(r.status)}">${h(statusText(r.status))}</span>
+            <span class="fqa-badge ${statusTone(effRun)}">${h(statusText(effRun))}</span>
             <span class="fqa-run-id">${h(r.env)} · ${h(tierShort(r.tier))}</span>
             <span class="fqa-run-sum">${h(formatRunSummary(r))}</span>
             <span class="fqa-run-time mono">${h(fmtMs(r.durationMs))} · ${h(fmtAt(r.finishedAt))}</span>
           </button>
-        </li>`).join('')}</ul>`;
+        </li>`;
+      }).join('')}</ul>`;
 
     const detailHtml = selectedRun ? `<div class="fqa-detail">
       <div class="fqa-detail-head">
@@ -783,22 +1374,28 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
         </div>
         <div class="fqa-detail-badges">
           ${selectedRun.leakScan ? `<span class="fqa-badge ${selectedRun.leakScan.ok ? 'ok' : 'fail'}" data-tip="${h(t('fullqa.tipLeakScan', 'Post-run artifact scan verifying zero raw JWTs or secrets were saved'))}" title="${h(t('fullqa.tipLeakScan', 'Post-run artifact scan verifying zero raw JWTs or secrets were saved'))}">${selectedRun.leakScan.ok ? h(t('fullqa.leakClean', '0 leaks')) : 'LEAK'}</span>` : ''}
-          <span class="fqa-badge ${statusTone(selectedRun.status)}">${h(statusText(selectedRun.status))}</span>
+          <span class="fqa-badge ${statusTone(effectiveRunStatus(selectedRun))}">${h(statusText(effectiveRunStatus(selectedRun)))}</span>
         </div>
       </div>
-      <ul class="fqa-checks">${sortChecksFailureFirst(selectedRun.checks).map(c => `
+      <ul class="fqa-checks">${sortChecksFailureFirst(selectedRun.checks, selectedRun).map(c => {
+        const eff = effectiveStatus(c, selectedRun);
+        const res = resolutionFor(selectedRun.runId, c.id);
+        return `
         <li class="fqa-check-item" data-fqa-check-id="${h(c.id || '')}">
-          <div class="fqa-check-row ${c.status === 'failed' ? 'is-fail' : ''} ${state.focusedCheckId && c.id === state.focusedCheckId ? 'is-focus' : ''}">
-            <span class="fqa-badge ${statusTone(c.status)}">${h(statusText(c.status))}</span>
+          <div class="fqa-check-row ${eff === 'failed' ? 'is-fail' : ''} ${state.focusedCheckId && c.id === state.focusedCheckId ? 'is-focus' : ''}">
+            <span class="fqa-badge ${statusTone(eff)}">${h(statusText(eff))}</span>
+            ${res ? `<span class="fqa-mini-pill ok">${h(res.status === 'recheck_passed' ? t('fullqa.resolvedRecheckChip', 'Re-check passed') : t('fullqa.resolvedUserChip', 'Confirmed normal'))}</span>` : ''}
             ${c.group ? `<span class="fqa-mini-pill">${h(c.group)}</span>` : ''}
+            ${renderTrendDots(c.id, selectedRun.env)}
             <span class="fqa-check-title">${h(c.title || c.id || '')}</span>
             <span class="fqa-check-detail">${h(c.detail || '')}</span>
             <span class="fqa-muted mono">${h(fmtMs(c.durationMs))}</span>
-            ${c.evidence?.screenshot ? `<button type="button" class="fqa-btn-ghost" data-fqa-art="${h(selectedRun.runId)}" data-fqa-file="${h(c.evidence.screenshot)}">${h(t('fullqa.viewShot', 'Screenshot'))}</button>` : ''}
-            ${c.evidence?.snapshot ? `<button type="button" class="fqa-btn-ghost" data-fqa-art="${h(selectedRun.runId)}" data-fqa-file="${h(c.evidence.snapshot)}">${h(t('fullqa.viewDom', 'DOM'))}</button>` : ''}
+            ${c.evidence?.screenshot ? `<button type="button" class="fqa-btn-ghost" data-fqa-art="${h(selectedRun.runId)}" data-fqa-file="${h(c.evidence.screenshot)}" data-fqa-title="${h(c.title || c.id || '')}">${h(t('fullqa.viewShot', 'Screenshot'))}</button>` : ''}
+            ${c.evidence?.snapshot ? `<button type="button" class="fqa-btn-ghost" data-fqa-art="${h(selectedRun.runId)}" data-fqa-file="${h(c.evidence.snapshot)}" data-fqa-title="${h(c.title || c.id || '')}">${h(t('fullqa.viewDom', 'DOM'))}</button>` : ''}
           </div>
-          ${renderReproBlock(c, selectedRun, { expanded: c.status === 'failed' })}
-        </li>`).join('')}</ul>
+          ${renderReproBlock(c, selectedRun, { expanded: eff === 'failed' || Boolean(res) })}
+        </li>`;
+      }).join('')}</ul>
       ${(selectedRun.newSideEffects || []).length > 0 ? `<div class="fqa-warn-box">
         <strong>${h(t('fullqa.newSideEffects', 'New Side Effects'))} (${selectedRun.newSideEffects.length})</strong>
         <ul>${selectedRun.newSideEffects.map(s => `<li>[${h(s.kind)}] ${h(s.message)}</li>`).join('')}</ul>
@@ -807,13 +1404,7 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
         <summary>${h(t('fullqa.ignoredSideEffects', 'Ignored known noise'))} (${selectedRun.ignoredSideEffects.length})</summary>
         <ul>${selectedRun.ignoredSideEffects.map(s => `<li>[${h(s.kind)}] ${h(s.message)}</li>`).join('')}</ul>
       </details>` : ''}
-      ${state.artifactPreview ? `<div class="fqa-artifact">
-        <div class="fqa-detail-head">
-          <strong class="mono">${h(state.artifactPreview.fileName)}</strong>
-          <button type="button" class="fqa-btn-ghost" id="fqa-close-art">${h(t('fullqa.close', 'Close'))}</button>
-        </div>
-        ${state.artifactPreview.dataUrl ? `<img src="${h(state.artifactPreview.dataUrl)}" alt="Failure screenshot" />` : `<pre class="mono">${h(state.artifactPreview.text || '')}</pre>`}
-      </div>` : ''}
+      ${renderIgnoreManager()}
     </div>` : '';
 
     const propsHtml = state.proposals.length === 0
@@ -875,7 +1466,8 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
           <p class="fqa-muted fqa-prop-help">${h(t('fullqa.proposalsHelp', 'AI never edits your code directly.'))}</p>
           ${propsHtml}
         </section>
-      </div>`;
+      </div>
+      ${renderArtifactModal()}`;
 
     root.querySelector('#fqa-quick-run')?.addEventListener('click', () => void triggerRun('quick'));
     root.querySelector('#fqa-refresh')?.addEventListener('click', () => void refresh());
@@ -960,7 +1552,7 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
       btn.addEventListener('click', () => {
         state.selectedRunId = btn.dataset.fqaSelect;
         state.focusedCheckId = '';
-        state.artifactPreview = null;
+        clearArtifactPreview();
         draw();
       });
     }
@@ -976,6 +1568,17 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
       const raw = ev.currentTarget.dataset.fqaRerunTier;
       const tier = raw === 'quick' ? 'quick' : (Number(raw) || 'quick');
       void triggerRun(tier);
+    });
+    root.querySelector('#fqa-alert-verify-all')?.addEventListener('click', () => {
+      void verifyAllFailedAction(alerts.items);
+    });
+    root.querySelector('#fqa-alert-resolve-transient')?.addEventListener('click', () => {
+      const transient = alerts.items.filter(it => {
+        if (!it.runId || !it.checkId) return false;
+        const v = verificationFor(it.runId, it.checkId);
+        return Boolean(v && (v.verdict === 'transient' || v.rechecked?.stillFailing === false));
+      });
+      void resolveTransientBatchAction(transient);
     });
     for (const btn of root.querySelectorAll('[data-fqa-jump-run]')) {
       btn.addEventListener('click', () => {
@@ -994,8 +1597,7 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
       btn.addEventListener('click', async () => {
         state.runFilter = 'all';
         state.selectedRunId = btn.dataset.fqaJumpArt || '';
-        await loadArtifact(state.selectedRunId, btn.dataset.fqaJumpFile);
-        root.querySelector('.fqa-artifact')?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+        await loadArtifact(state.selectedRunId, btn.dataset.fqaJumpFile, btn.dataset.fqaTitle || '');
       });
     }
     for (const btn of root.querySelectorAll('[data-fqa-env-jump]')) {
@@ -1010,8 +1612,38 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
     for (const btn of root.querySelectorAll('[data-fqa-promote]')) {
       btn.addEventListener('click', () => void promoteProposal(btn.dataset.fqaPromote));
     }
+    for (const btn of root.querySelectorAll('[data-fqa-promote-check]')) {
+      btn.addEventListener('click', () => void promoteCheckAction(btn.dataset.fqaPromoteCheck, btn.dataset.fqaPromoteId));
+    }
+    for (const btn of root.querySelectorAll('[data-fqa-verify-run]')) {
+      btn.addEventListener('click', () => void verifyCheckAction(btn.dataset.fqaVerifyRun, btn.dataset.fqaVerifyCheck));
+    }
+    for (const btn of root.querySelectorAll('[data-fqa-resolve-run]')) {
+      btn.addEventListener('click', () => void resolveCheckAction(btn.dataset.fqaResolveRun, btn.dataset.fqaResolveCheck, { undo: false }));
+    }
+    for (const btn of root.querySelectorAll('[data-fqa-unresolve-run]')) {
+      btn.addEventListener('click', () => void resolveCheckAction(btn.dataset.fqaUnresolveRun, btn.dataset.fqaUnresolveCheck, { undo: true }));
+    }
+    for (const btn of root.querySelectorAll('[data-fqa-recheck-run]')) {
+      btn.addEventListener('click', () => void recheckCheckAction(btn.dataset.fqaRecheckRun, btn.dataset.fqaRecheckCheck));
+    }
+    for (const btn of root.querySelectorAll('[data-fqa-ignore-pat]')) {
+      btn.addEventListener('click', () => void addIgnoreRuleAction(btn.dataset.fqaIgnoreKind, btn.dataset.fqaIgnorePat));
+    }
+    for (const btn of root.querySelectorAll('[data-fqa-unignore-pat]')) {
+      btn.addEventListener('click', () => void removeIgnoreRuleAction(btn.dataset.fqaUnignoreKind, btn.dataset.fqaUnignorePat));
+    }
     for (const btn of root.querySelectorAll('[data-fqa-art]')) {
-      btn.addEventListener('click', () => void loadArtifact(btn.dataset.fqaArt, btn.dataset.fqaFile));
+      btn.addEventListener('click', () => void loadArtifact(btn.dataset.fqaArt, btn.dataset.fqaFile, btn.dataset.fqaTitle || ''));
+    }
+    for (const link of root.querySelectorAll('[data-fqa-open-url]')) {
+      link.addEventListener('click', ev => {
+        const url = link.dataset.fqaOpenUrl || '';
+        if (url && globalThis.window?.todoApp?.ticket) {
+          ev.preventDefault();
+          globalThis.window.todoApp.ticket(url, false).catch(() => {});
+        }
+      });
     }
     for (const btn of root.querySelectorAll('[data-fqa-copy-repro]')) {
       btn.addEventListener('click', () => {
@@ -1028,8 +1660,36 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
       });
     }
     root.querySelector('#fqa-close-art')?.addEventListener('click', () => {
-      state.artifactPreview = null;
+      clearArtifactPreview();
       draw();
+    });
+    root.querySelector('#fqa-art-modal')?.addEventListener('click', ev => {
+      if (ev.target === ev.currentTarget) {
+        clearArtifactPreview();
+        draw();
+      }
+    });
+    root.querySelector('#fqa-art-copy-img')?.addEventListener('click', () => {
+      void copyArtifactImage();
+    });
+    root.querySelector('#fqa-art-zoom')?.addEventListener('click', () => {
+      if (!state.artifactPreview) return;
+      state.artifactPreview = { ...state.artifactPreview, zoom: !state.artifactPreview.zoom };
+      draw();
+    });
+    root.querySelector('#fqa-art-copy')?.addEventListener('click', () => {
+      if (state.artifactPreview?.text) {
+        void copyText(state.artifactPreview.text, t('fullqa.artCopied', 'Copied to clipboard'));
+      }
+    });
+  }
+
+  if (typeof globalThis.document?.addEventListener === 'function') {
+    globalThis.document.addEventListener('keydown', ev => {
+      if (ev.key === 'Escape' && (state.artifactPreview || state.artifactLoading || state.artifactError)) {
+        clearArtifactPreview();
+        draw();
+      }
     });
   }
 
@@ -1040,6 +1700,6 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
       if (!state.loadedOnce && !state.loading) void refresh();
     },
     refresh,
-    isBusy: () => Boolean(state.runningKey || state.savingCreds || state.togglingSched),
+    isBusy: () => Boolean(state.runningKey || state.savingCreds || state.togglingSched || state.verifyingKey || state.resolvingKey || state.recheckingKey || state.batchVerifying || state.batchResolving || state.ignoringKey || state.promotingKey),
   };
 }
