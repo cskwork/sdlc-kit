@@ -98,14 +98,17 @@ export function readConfinedArtifact(projectId, runId, fileName) {
   if (realRel.startsWith('..') || path.isAbsolute(realRel)) throw bad(403, 'symlink escapes artifact root');
 
   const stat = fs.statSync(realTarget);
-  if (!stat.isFile() || stat.size > 2 * 1024 * 1024) throw bad(413, 'artifact too large or not a file');
+  if (!stat.isFile() || stat.size > 5 * 1024 * 1024) throw bad(413, 'artifact too large or not a file');
 
   const ext = path.extname(fileName).toLowerCase();
   if (ext === '.png') {
+    const base64 = fs.readFileSync(realTarget).toString('base64');
     return {
       kind: 'image/png',
+      mime: 'image/png',
       fileName,
-      dataUrl: `data:image/png;base64,${fs.readFileSync(realTarget).toString('base64')}`,
+      base64,
+      dataUrl: `data:image/png;base64,${base64}`,
     };
   }
   return {
@@ -156,6 +159,7 @@ export async function fullqaRequest(file, request, options = {}) {
     return {
       project,
       runs: runsRes.data.runs || [],
+      verifications: runsRes.data.verifications || {},
       proposals: propRes.data.proposals || [],
       creds,
       schedules,
@@ -220,6 +224,41 @@ export async function fullqaRequest(file, request, options = {}) {
 
   if (op === 'artifact') {
     return readConfinedArtifact(request.project, request.runId, request.file);
+  }
+
+  if (op === 'verify') {
+    const project = validId(request.project, 'project');
+    const runId = validId(request.runId, 'runId');
+    const checkId = request.checkId ? validId(request.checkId, 'checkId') : '';
+    const args = ['verify', '--project', project, '--run', runId];
+    if (checkId) args.push('--check', checkId);
+    if (request.noRecheck) args.push('--no-recheck');
+    args.push('--json');
+    const { data } = runCli(bin, args, { timeoutMs: 140000, searchPath: options.searchPath });
+    return { ok: true, verification: data };
+  }
+
+  if (op === 'promote-check') {
+    const project = validId(request.project, 'project');
+    const runId = validId(request.runId, 'runId');
+    const checkId = validId(request.checkId, 'checkId');
+    const env = request.env ? validId(request.env, 'env') : 'dev';
+    const cleanTitle = String(request.title || checkId).replace(/\s+/g, ' ').trim();
+    const title = `[QA 이슈] ${project}/${env} · ${cleanTitle}`.slice(0, 180);
+    const created = await core.add(file, title, { exactTitle: true, uniqueEvent: `fullqa-check:${project}:${runId}:${checkId}` });
+    const createdId = created.id;
+    const reproText = String(request.reproText || '').trim().slice(0, 3000);
+    const verdictSummary = String(request.verdictSummary || '').trim().slice(0, 800);
+    await core.update(file, createdId, item => {
+      item.waiting = 'QA 실패 이슈의 재현 정보와 AI 검증 결과를 확인하고 조치 방향을 정해 주세요';
+      item.notes = [
+        item.notes,
+        `FullQA check: ${project}/${env} · ${runId} · ${checkId}`,
+        verdictSummary ? `AI 검증 결과:\n${verdictSummary}` : '',
+        reproText ? `재현 방법:\n${reproText}` : '',
+      ].filter(Boolean).join('\n\n');
+    });
+    return { ok: true, createdId, runId, checkId };
   }
 
   if (op === 'promote') {

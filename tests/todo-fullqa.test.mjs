@@ -197,9 +197,54 @@ test('createFullqaView renders top-priority error alert before toolbar/tiers and
           durationMs: 4200,
           finishedAt: '2026-12-09T01:00:00Z',
           checks: [
-            { id: 'G1-OK', group: 'GroupAlpha', title: 'Alpha OK', status: 'passed', detail: 'ok', durationMs: 900 },
+            {
+              id: 'G1-OK',
+              group: 'GroupAlpha',
+              title: 'Alpha OK',
+              status: 'passed',
+              detail: 'ok',
+              durationMs: 900,
+              repro: {
+                role: 'Teacher',
+                account: 'demo_alpha_user',
+                course: 'Course Alpha',
+                targetUrl: 'https://demo.example.test',
+                steps: ['Open demo entry', 'Pick demo_alpha_user'],
+              },
+            },
             { id: 'G2-OK', group: 'GroupBeta', title: 'Beta OK', status: 'passed', detail: 'ok', durationMs: 800 },
-            { id: 'G2-FAIL', group: 'GroupBeta', title: 'Beta Broken', status: 'failed', detail: '500 Internal Server Error', durationMs: 1200, evidence: { screenshot: 'tier2-G2-FAIL.png' } },
+            {
+              id: 'G2-FAIL',
+              group: 'GroupBeta',
+              title: 'Beta Broken',
+              status: 'failed',
+              detail: '500 Internal Server Error',
+              durationMs: 1200,
+              evidence: { screenshot: 'tier2-G2-FAIL.png' },
+              repro: {
+                role: 'Teacher',
+                account: 'demo_beta_user',
+                course: 'Course Beta',
+                targetUrl: 'https://beta.example.test',
+                entryHint: 'https://beta.example.test entry',
+                steps: ['Open entry page', 'Select demo_beta_user', 'Click Enter'],
+                expected: 'Dashboard loads cleanly',
+                observed: 'HTTP 500 on /api/crs',
+                failedRequests: ['[network] HTTP 500 https://beta.example.test/api/crs'],
+              },
+            },
+            {
+              id: 'G2-XSS-URL',
+              group: 'GroupBeta',
+              title: 'Unsafe URL Check',
+              status: 'passed',
+              detail: 'ok',
+              durationMs: 200,
+              repro: {
+                targetUrl: 'javascript:alert(1)',
+                steps: ['Should not emit href'],
+              },
+            },
           ],
           leakScan: { ok: true, leakCount: 0 },
         }],
@@ -246,6 +291,167 @@ test('createFullqaView renders top-priority error alert before toolbar/tiers and
   const checksList = html.slice(html.indexOf('class="fqa-checks"'));
   assert.ok(checksList.indexOf('G2-FAIL') < checksList.indexOf('G1-OK'), 'failing check must sort first in inspector');
 
+  // Repro guide assertions: alert banner shows account + copy button; failed check expands repro box; passing check collapses into <details>; unsafe javascript: URL never emitted as href
+  assert.match(html, /demo_beta_user/);
+  assert.match(html, /data-fqa-copy-repro="dev-t2-fail"/);
+  assert.match(html, /class="fqa-repro-box is-fail"/);
+  assert.match(html, /class="fqa-repro-steps"/);
+  assert.match(html, /href="https:\/\/beta\.example\.test"/);
+  assert.match(html, /class="fqa-repro-details"/);
+  assert.doesNotMatch(html, /href="javascript:/i);
+
   assert.doesNotMatch(html, /\bonclick=/i);
   assert.doesNotMatch(html, /\bstyle=/i);
+});
+
+test('createFullqaView renders general repro environment context, AI validity verdict, and CSP-safe blob modal for screenshots', async () => {
+  const verifyCalls = [];
+  const artButtons = [];
+  const verifyButtons = [];
+  const api = async (url, opts = {}) => {
+    if (url === '/api/fullqa' && (!opts.method || opts.method === 'GET')) {
+      return {
+        installed: true,
+        projects: [{
+          id: 'shop',
+          name: 'Shop App',
+          envs: ['staging'],
+          latest: {
+            'staging:tier2': { status: 'failed', counts: { total: 1, passed: 0, failed: 1, skipped: 0 }, summary: '0 passed, 1 failed', durationMs: 2100, finishedAt: '2026-12-09T05:00:00Z' },
+          },
+        }],
+        oauth: { claude: { loggedIn: true }, codex: { loggedIn: true } },
+        budget: { runs: 0, tokens: 0 },
+      };
+    }
+    if (url === '/api/fullqa' && opts.body?.op === 'runs') {
+      return {
+        project: 'shop',
+        runs: [{
+          runId: 'staging-t2-001',
+          env: 'staging',
+          tier: 2,
+          status: 'failed',
+          counts: { total: 1, passed: 0, failed: 1, skipped: 0 },
+          summary: '0 passed, 1 failed',
+          durationMs: 2100,
+          finishedAt: '2026-12-09T05:00:00Z',
+          checks: [{
+            id: 'CHK-PAY',
+            group: 'Checkout',
+            title: 'Payment screen',
+            status: 'failed',
+            detail: 'HTTP 500 on /api/pay',
+            durationMs: 1400,
+            evidence: { screenshot: 'tier2-CHK-PAY.png', snapshot: 'tier2-CHK-PAY.aria.txt' },
+            repro: {
+              env: 'staging',
+              role: 'Buyer',
+              account: 'buyer_demo_01',
+              target: 'EU Storefront',
+              targetLabel: 'Storefront',
+              browser: 'Chromium 1280×800 (en-US)',
+              targetUrl: 'https://stg.shop.example/checkout',
+              preconditions: ['Connected to staging VPN', 'Cart has 1 item'],
+              context: [{ label: 'Currency', value: 'EUR' }, { label: 'Feature flag', value: 'v2-pay' }],
+              steps: ['Open checkout', 'Click Pay'],
+              expected: 'Order confirmation appears',
+              observed: 'HTTP 500 on /api/pay',
+            },
+          }],
+          leakScan: { ok: true, leakCount: 0 },
+        }],
+        verifications: {},
+        proposals: [],
+        creds: { project: 'shop', env: 'staging', authKind: 'none', ready: true, fields: [] },
+        schedules: { tier1: { installed: false, loaded: false }, tier4: { installed: false, loaded: false } },
+      };
+    }
+    if (url === '/api/fullqa' && opts.body?.op === 'artifact') {
+      // 1x1 transparent PNG base64
+      const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+      return { kind: 'image/png', mime: 'image/png', fileName: 'tier2-CHK-PAY.png', base64: pngBase64, dataUrl: `data:image/png;base64,${pngBase64}` };
+    }
+    if (url === '/api/fullqa' && opts.body?.op === 'verify') {
+      verifyCalls.push(opts.body);
+      return {
+        ok: true,
+        verification: {
+          key: 'staging-t2-001:CHK-PAY',
+          verdict: 'valid_bug',
+          confidence: 91,
+          summary: '실시간 재확인에서도 결제 API 500 오류가 지속됩니다.',
+          rootCause: '결제 엔드포인트 서버 오류',
+          nextAction: '백엔드 팀에 이슈를 등록하세요.',
+          rechecked: { ran: true, stillFailing: true, status: 'failed' },
+          engine: 'claude',
+          model: 'haiku',
+          verifiedAt: '2026-12-09T05:01:00Z',
+        },
+      };
+    }
+    throw new Error(`Unexpected call: ${url} ${JSON.stringify(opts.body)}`);
+  };
+
+  const root = {
+    innerHTML: '',
+    querySelector: () => null,
+    querySelectorAll: selector => {
+      if (selector === '[data-fqa-art]') {
+        artButtons.length = 0;
+        const fakeBtn = {
+          dataset: { fqaArt: 'staging-t2-001', fqaFile: 'tier2-CHK-PAY.png', fqaTitle: 'Payment screen' },
+          addEventListener: (ev, fn) => { if (ev === 'click') artButtons.push(fn); },
+        };
+        return [fakeBtn];
+      }
+      if (selector === '[data-fqa-verify-run]') {
+        verifyButtons.length = 0;
+        const fakeBtn = {
+          dataset: { fqaVerifyRun: 'staging-t2-001', fqaVerifyCheck: 'CHK-PAY' },
+          addEventListener: (ev, fn) => { if (ev === 'click') verifyButtons.push(fn); },
+        };
+        return [fakeBtn];
+      }
+      return [];
+    },
+  };
+
+  const view = createFullqaView(root, {
+    api,
+    h: s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
+    icon: name => `<svg data-icon="${name}"></svg>`,
+    viewHead: (id, title, sub, actions = '') => `<header id="h-${id}">${title}${sub}${actions}</header>`,
+    toast: () => {},
+    tr: k => wsT('ko', k),
+  });
+
+  await view.refresh();
+  // General repro context rendered without hardcoding any domain
+  assert.match(root.innerHTML, /Storefront/);
+  assert.match(root.innerHTML, /EU Storefront/);
+  assert.match(root.innerHTML, /Currency/);
+  assert.match(root.innerHTML, /EUR/);
+  assert.match(root.innerHTML, /Connected to staging VPN/);
+  assert.match(root.innerHTML, /AI로 유효성 확인/);
+
+  // Clicking Screenshot opens centered modal with CSP-safe blob: URL (never data:image/png)
+  assert.ok(artButtons.length > 0);
+  artButtons[0]();
+  await new Promise(r => setTimeout(r, 20));
+  assert.match(root.innerHTML, /id="fqa-art-modal"/);
+  assert.match(root.innerHTML, /src="blob:/);
+  assert.doesNotMatch(root.innerHTML, /src="data:image\/png/);
+
+  // Clicking Verify with AI calls op='verify' and renders verdict card + promote button
+  assert.ok(verifyButtons.length > 0);
+  verifyButtons[0]();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(verifyCalls.length, 1);
+  assert.equal(verifyCalls[0].checkId, 'CHK-PAY');
+  assert.match(root.innerHTML, /data-testid="fqa-verdict"/);
+  assert.match(root.innerHTML, /실제 이슈 \(유효\)/);
+  assert.match(root.innerHTML, /결정 탭에 이슈 올리기/);
+  assert.doesNotMatch(root.innerHTML, /\bonclick=/i);
+  assert.doesNotMatch(root.innerHTML, /\bstyle=/i);
 });

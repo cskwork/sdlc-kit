@@ -469,14 +469,30 @@ export function isFactoryFixItem(item) {
   return FACTORY_FIX_TAG_RX.test(String(item?.title || '').trim()) || /^공장 수정 필요\s*[—–:-]/.test(String(item?.waiting || '').trim());
 }
 
+/** Detect internal machine log notes (`[2026-... tt=...]`, `todo:hash:hash`) that should never be shown as user prompts. */
+export function isRawLogText(text) {
+  const s = String(text || '').trim();
+  if (!s) return false;
+  return /^(?:\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}|\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})/.test(s)
+    || /\btt=[0-9a-f]{6,}\b/i.test(s)
+    || /\btodo:[0-9a-f]{4,}:/i.test(s);
+}
+
 /** Extract concise plain-language context facts (never using `item.suggest`). */
-export function extractContextFacts(item, art, lang = 'ko') {
+export function extractContextFacts(item, art, lang = 'ko', headline = '') {
   const en = lang === 'en';
   const facts = [];
   const glance = art?.markdown ? glanceOf(art.markdown) : null;
   const fields = glance?.fields || {};
   const seen = new Set();
   const isFactoryFix = isFactoryFixItem(item);
+  const normPlain = s => String(s || '')
+    .replace(/^(?:요청|request)\s*:\s*/i, '')
+    .replace(/^[A-Z][A-Z0-9]{1,9}-\d+\s*[·—–:-]?\s*/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+  const headlineNorm = normPlain(headline);
 
   // Factory-fix facts are humanized for the card body; the exact original rides along as `raw` for Developer details.
   const pushFact = (label, raw) => {
@@ -499,7 +515,11 @@ export function extractContextFacts(item, art, lang = 'ko') {
   }
   if (background) pushFact(en ? 'Current state' : '지금 상황', background);
   if (fields['what changes']) pushFact(en ? 'What changes' : '바뀌는 것', fields['what changes']);
-  if (fields.why && fields.why !== fields['what changes']) pushFact(en ? 'Why now' : '필요한 이유', fields.why);
+  const whyClean = fields.why ? normPlain(stripFieldPrefix(fields.why)) : '';
+  const whyRepeatsHeadline = Boolean(headlineNorm && whyClean && (whyClean === headlineNorm || whyClean.endsWith(headlineNorm)));
+  if (fields.why && fields.why !== fields['what changes'] && !whyRepeatsHeadline) {
+    pushFact(en ? 'Why now' : '필요한 이유', fields.why);
+  }
   if (fields.uncertain) pushFact(en ? 'Least certain' : '불확실한 점', fields.uncertain);
 
   // Fallback when no brief is attached: extract readable summary from item.notes (stripping hashes/paths)
@@ -566,6 +586,8 @@ export function buildDecisionModel({ item, art = null, goal = null, gate = '', t
   const headline = titleInfo.text || (en ? 'Decision needed' : '확인이 필요해요');
 
   // Ask line = what the user needs to do right now (clean, jargon-free)
+  const waitCoreIsRawLog = isRawLogText(waitInfo.core);
+  const safeWaitCore = waitCoreIsRawLog ? '' : waitInfo.core;
   let askText = '';
   let askHint = waitInfo.hint || briefCall?.hint || '';
   if (kind === 'prototype') {
@@ -588,7 +610,7 @@ export function buildDecisionModel({ item, art = null, goal = null, gate = '', t
               : `아래 초안을 확인하고 ${cleanRecipient} 님께 대신 보낼지 정해 주세요.`))
         : (en ? 'Review the draft message below and decide whether to send it.' : '아래 메시지 초안을 확인하고 대신 보낼지 정해 주세요.');
     } else {
-      askText = waitInfo.core || briefCall?.core || (en ? 'Decide whether to send the prepared message.' : '준비된 메시지를 대신 보낼지 정해 주세요.');
+      askText = safeWaitCore || briefCall?.core || (en ? 'Decide whether to send the prepared message.' : '준비된 메시지를 대신 보낼지 정해 주세요.');
     }
     askHint = en ? 'Nothing is sent until you approve.' : '승인하기 전까지는 아무 메시지도 보내지 않아요.';
   } else if (kind === 'command') {
@@ -596,7 +618,7 @@ export function buildDecisionModel({ item, art = null, goal = null, gate = '', t
     const fallbackAsk = isTerminalCommand
       ? (en ? 'Run the terminal command below to unblock this task.' : '아래 터미널 명령을 실행해 작업을 이어가 주세요.')
       : (en ? 'Run the command below to unblock this task.' : '아래 명령을 실행해 작업을 이어가 주세요.');
-    askText = waitInfo.core || briefCall?.core || why || fallbackAsk;
+    askText = safeWaitCore || briefCall?.core || why || fallbackAsk;
     if (!askHint) {
       if (item?.suggest) {
         askHint = isTerminalCommand
@@ -609,11 +631,11 @@ export function buildDecisionModel({ item, art = null, goal = null, gate = '', t
       }
     }
   } else if (kind === 'delegate') {
-    askText = briefCall?.core || waitInfo.core || (en ? 'Hand this repeated automation error to the fix agent or hold it?' : '반복된 자동화 오류를 수정 에이전트에게 맡길까요, 보류할까요?');
+    askText = briefCall?.core || safeWaitCore || (en ? 'Hand this repeated automation error to the fix agent or hold it?' : '반복된 자동화 오류를 수정 에이전트에게 맡길까요, 보류할까요?');
   } else if (kind === 'blocked') {
-    askText = item?.error || waitInfo.core || briefCall?.core || item?.sdlc?.action || '';
+    askText = item?.error || safeWaitCore || briefCall?.core || item?.sdlc?.action || '';
   } else {
-    askText = waitInfo.core || briefCall?.core || item?.error || item?.sdlc?.action || '';
+    askText = safeWaitCore || briefCall?.core || item?.error || item?.sdlc?.action || '';
   }
   if (isManualChecklist && kind === 'action') {
     // The two buttons alone do not say what happens next, or where to put a value the task asks for.
@@ -631,7 +653,7 @@ export function buildDecisionModel({ item, art = null, goal = null, gate = '', t
   const manualMessage = kind !== 'message' ? detectManualMessageTask(calloutText || item?.waiting || '', lang) : null;
 
   // Context facts (exclude any fact identical to headline or askText)
-  const allFacts = extractContextFacts(item, art, lang);
+  const allFacts = extractContextFacts(item, art, lang, headline);
   const contextFacts = allFacts.filter(f => {
     const nf = norm(f.text);
     return nf !== norm(headline) && nf !== norm(askText);
@@ -640,6 +662,7 @@ export function buildDecisionModel({ item, art = null, goal = null, gate = '', t
   // Exact technical originals of anything humanized above, so engineers lose nothing in Developer details.
   const devDetails = [];
   if (titleInfo.wasHumanized) devDetails.push({ label: en ? 'Original title' : '원래 제목', text: titleInfo.rawHeadline });
+  if (waitCoreIsRawLog) devDetails.push({ label: en ? 'Raw queue note' : '원본 대기 기록', text: waitInfo.core });
   for (const f of allFacts) {
     if (f.raw && !devDetails.some(d => d.text === f.raw)) devDetails.push({ label: en ? `Original ${f.label.toLowerCase()}` : `원문 ${f.label}`, text: f.raw });
   }
@@ -689,9 +712,60 @@ export function buildDecisionModel({ item, art = null, goal = null, gate = '', t
     ? (en ? `Send "${suggestText}"` : `'${suggestText}' 보내기`)
     : '';
 
+  // Card layout variant: env-action cards stay action-first and fold background context below.
+  const isEnvCard = waitInfo.envWait || (kind === 'command' && isTerminalCommand);
+  const cardVariant = isEnvCard
+    ? 'env'
+    : (kind === 'prototype' || kind === 'gate' || kind === 'message' || kind === 'choice' || kind === 'delegate')
+      ? 'decision'
+      : (kind === 'action' || kind === 'command' || kind === 'blocked')
+        ? 'manual'
+        : 'reply';
+  const compactContext = cardVariant === 'env';
+
+  // Specific display label for env-action confirm buttons (still sends `suggestText` verbatim via `data-opt`).
+  let actionButtonLabel = suggestButtonLabel;
+  if (suggestText === '조치했어요' && cardVariant === 'env') {
+    const envBlob = `${askText} ${item?.waiting || ''} ${item?.exec?.why || ''} ${item?.run || ''}`;
+    const vpnMatch = envBlob.match(/VPN[^\n]{0,30}\b(audit|dev|stg|prod)\b/i)
+      || envBlob.match(/\b(audit|dev|stg|prod)\.command\b/i)
+      || envBlob.match(/VPN을\s+(심사계|개발계|audit|dev)/i);
+    if (vpnMatch) {
+      const prof = vpnMatch[1].toLowerCase();
+      const vpnLabels = en
+        ? { audit: 'Audit VPN connected', dev: 'Dev VPN connected', stg: 'Staging VPN connected', prod: 'Prod VPN connected', '심사계': 'Audit VPN connected', '개발계': 'Dev VPN connected' }
+        : { audit: '심사계(audit) VPN 연결했어요', dev: '개발계(dev) VPN 연결했어요', stg: '스테이징(stg) VPN 연결했어요', prod: '운영(prod) VPN 연결했어요', '심사계': '심사계 VPN 연결했어요', '개발계': '개발계 VPN 연결했어요' };
+      actionButtonLabel = vpnLabels[prof] || (en ? 'VPN connected' : 'VPN 연결했어요');
+    } else {
+      actionButtonLabel = en ? 'Environment ready — continue' : '환경 조치 완료했어요';
+    }
+  }
+
+  // Compact 5-stage progress strip from item.sdlc.phase or brief At-a-glance Phase
+  const rawPhase = String(item?.sdlc?.phase || fields.phase || '').trim().toLowerCase();
+  const stageOrder = [
+    ['intent', en ? 'Intent' : '의도'],
+    ['plan', en ? 'Plan' : '계획'],
+    ['build', en ? 'Build' : '구현'],
+    ['evidence', en ? 'Evidence' : '검증'],
+    ['deliver', en ? 'Deliver' : '전달'],
+  ];
+  const stageIdx = rawPhase === 'done' ? stageOrder.length : stageOrder.findIndex(([id]) => id === rawPhase);
+  const stageProgress = stageIdx >= 0 ? {
+    phase: rawPhase,
+    steps: stageOrder.map(([id, label], idx) => ({
+      id,
+      label,
+      state: idx < stageIdx ? 'done' : idx === stageIdx ? 'current' : 'todo',
+    })),
+  } : null;
+
   return {
     kind,
     kindLabel: kindLabels[kind] || kindLabels.reply,
+    cardVariant,
+    compactContext,
+    stageProgress,
     modeTag: waitInfo.modeTag || titleInfo.originTag,
     decisionCode: waitInfo.decisionCode || titleInfo.decisionCode,
     listTitle: titleInfo.text,
@@ -711,6 +785,7 @@ export function buildDecisionModel({ item, art = null, goal = null, gate = '', t
     choiceButtons,
     suggestText,
     suggestButtonLabel,
+    actionButtonLabel,
     rawWaiting: String(item?.waiting || '').trim(),
   };
 }
