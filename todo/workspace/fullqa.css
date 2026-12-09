@@ -251,6 +251,22 @@
   padding: 4px;
 }
 
+.fqa-sched-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fqa-int-select,
+.fqa-time-input {
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--hair);
+  background: var(--field);
+  color: var(--ink);
+  font-size: 12px;
+}
+
 /* 4-Tier Cards */
 .fqa-tiers {
   display: grid;
@@ -360,9 +376,27 @@
   background: var(--plate);
 }
 
-.fqa-check-detail {
-  flex: 1 1 180px;
+.fqa-check-title {
+  font-weight: 500;
   color: var(--ink);
+}
+
+.fqa-check-detail {
+  flex: 1 1 160px;
+  color: var(--ink-2);
+}
+
+.fqa-prop-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+
+.fqa-prop-help {
+  margin-top: 6px;
+  line-height: 1.45;
 }
 
 .fqa-warn-box {
@@ -435,6 +469,227 @@
   color: var(--risk);
   font-size: 13px;
   margin-bottom: 14px;
+}
+
+/* Top-priority Error Alert Banner */
+.fqa-priority-alert {
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  border-radius: var(--r);
+  border: 1.5px solid var(--risk);
+  border-inline-start: 5px solid var(--risk);
+  background: var(--card-blocked-bg);
+  box-shadow: 0 4px 16px color-mix(in oklab, var(--risk) 14%, transparent);
+}
+
+.fqa-alert-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.fqa-alert-title-wrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.fqa-alert-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--risk) 16%, transparent);
+  color: var(--risk);
+  flex: none;
+}
+
+.fqa-alert-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.fqa-alert-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--risk);
+  line-height: 1.3;
+}
+
+.fqa-alert-sub {
+  font-size: 12px;
+  color: var(--ink-2);
+  margin-top: 2px;
+}
+
+.fqa-alert-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.fqa-btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--r-sm);
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--risk);
+  color: #fff;
+  transition: opacity .15s var(--ease);
+}
+.fqa-btn-danger:hover:not(:disabled) { opacity: .88; }
+.fqa-btn-danger:disabled { opacity: .48; cursor: not-allowed; }
+
+.fqa-alert-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.fqa-alert-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--raised);
+  border: 1px solid color-mix(in oklab, var(--risk) 32%, var(--hair));
+  font-size: 12px;
+}
+
+.fqa-alert-row-title {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.fqa-alert-row-detail {
+  flex: 1 1 200px;
+  color: var(--risk);
+  word-break: break-word;
+}
+
+.fqa-alert-row-acts {
+  display: inline-flex;
+  gap: 4px;
+  margin-inline-start: auto;
+}
+
+.fqa-alert-other-envs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in oklab, var(--risk) 25%, var(--hair));
+}
+
+.fqa-env-alert-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--risk);
+  background: var(--raised);
+  border: 1px solid color-mix(in oklab, var(--risk) 45%, var(--hair));
+}
+.fqa-env-alert-btn:hover { background: var(--hover); }
+
+/* Grouped Status Matrix */
+.fqa-group-card {
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  border-radius: var(--r);
+  background: var(--raised);
+  border: 1px solid var(--hair);
+}
+
+.fqa-group-card.has-fail {
+  border-color: color-mix(in oklab, var(--risk) 55%, var(--hair));
+}
+
+.fqa-group-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.fqa-group-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.fqa-group-label {
+  min-width: 56px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.fqa-group-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1;
+}
+
+.fqa-group-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  border: 1px solid var(--hair);
+  background: var(--plate);
+  color: var(--ink);
+  transition: background .14s var(--ease), border-color .14s var(--ease);
+}
+.fqa-group-chip:hover { background: var(--hover); }
+.fqa-group-chip.ok { border-color: color-mix(in oklab, var(--ph-build) 30%, var(--hair)); }
+.fqa-group-chip.ok .fqa-dot { background: var(--live); }
+.fqa-group-chip.fail {
+  background: var(--card-blocked-bg);
+  border-color: var(--risk);
+  color: var(--risk);
+  font-weight: 700;
+}
+.fqa-group-chip.fail .fqa-dot { background: var(--risk); }
+.fqa-group-chip.skip .fqa-dot { background: var(--ph-evidence); }
+
+.fqa-check-row.is-fail {
+  background: var(--card-blocked-bg);
+  border: 1px solid color-mix(in oklab, var(--risk) 45%, var(--hair));
+  border-inline-start: 3px solid var(--risk);
+}
+
+.fqa-check-row.is-fail .fqa-check-detail {
+  color: var(--risk);
+  font-weight: 500;
+}
+
+.fqa-check-row.is-focus {
+  outline: 2px solid var(--accent-dot);
+  outline-offset: 1px;
 }
 
 .fqa-empty,

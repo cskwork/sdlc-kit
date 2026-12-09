@@ -77,8 +77,8 @@ test('fullqaRequest promote creates an inbox review item in todo.md', async () =
     assert.ok(res.createdId);
     const items = core.load(todoFile).items;
     assert.equal(items.length, 1);
-    assert.match(items[0].title, /FullQA tier2-candidate/);
-    assert.match(items[0].waiting, /prop-1/);
+    assert.match(items[0].title, /QA 자동 테스트 추가/);
+    assert.match(items[0].waiting, /검토/);
   } finally {
     if (prevHome === undefined) delete process.env.FULLQA_HOME;
     else process.env.FULLQA_HOME = prevHome;
@@ -126,7 +126,7 @@ test('createFullqaView calls app.js api(url, {method, body}) signature and rende
       return {
         project: 'demo',
         runs: [{ runId: 'dev-t1-001', env: 'dev', tier: 1, status: 'passed', summary: '3/3 passed', durationMs: 1200, finishedAt: '2026-12-09T00:00:00Z', checks: [{ id: 'health', status: 'passed', detail: 'ok', durationMs: 40 }], leakScan: { ok: true, leakCount: 0 } }],
-        proposals: [{ id: 'prop-1', kind: 'tier2-candidate', env: 'dev', title: 'Smoke check', createdAt: '2026-12-09T00:00:00Z' }],
+        proposals: [{ id: 'prop-1', kind: 'tier2-candidate', env: 'dev', title: '[Tier 3 blast-radius] 진입 화면 정상 표시 확인', createdAt: '2026-12-09T00:00:00Z' }],
         creds: { project: 'demo', env: 'dev', authKind: 'spring-form', ready: false, fields: [{ key: 'USER', label: 'User', secret: false, supportsAuto: false, status: 'unset' }] },
         schedules: { tier1: { installed: false, loaded: false }, tier4: { installed: false, loaded: false } },
       };
@@ -157,6 +157,95 @@ test('createFullqaView calls app.js api(url, {method, body}) signature and rende
   assert.match(root.innerHTML, /dev-t1-001/);
   assert.match(root.innerHTML, /data-tip=/);
   assert.match(root.innerHTML, /role="switch"/);
+  assert.match(root.innerHTML, /data-fqa-time="4" value="08:00"/);
+  assert.match(root.innerHTML, /자동 테스트 추가/);
+  assert.match(root.innerHTML, /연관 화면 확인/);
+  assert.doesNotMatch(root.innerHTML, /fqa-priority-alert/);
+  assert.doesNotMatch(root.innerHTML, /\[Tier 3 blast-radius\]/);
   assert.doesNotMatch(root.innerHTML, /\bonclick=/i);
   assert.doesNotMatch(root.innerHTML, /\bstyle=/i);
+});
+
+test('createFullqaView renders top-priority error alert before toolbar/tiers and sorts failing groups/checks first', async () => {
+  const api = async (url, opts = {}) => {
+    if (url === '/api/fullqa' && (!opts.method || opts.method === 'GET')) {
+      return {
+        installed: true,
+        projects: [{
+          id: 'demo',
+          name: 'demo',
+          envs: ['dev', 'staging'],
+          latest: {
+            'dev:tier2': { status: 'failed', counts: { total: 3, passed: 2, failed: 1, skipped: 0 }, summary: '2 passed, 1 failed', durationMs: 4200, finishedAt: '2026-12-09T01:00:00Z' },
+            'staging:tier2': { status: 'failed', counts: { total: 2, passed: 1, failed: 1, skipped: 0 }, summary: '1 passed, 1 failed', durationMs: 3100, finishedAt: '2026-12-09T01:00:00Z' },
+          },
+        }],
+        oauth: { claude: { loggedIn: true }, codex: { loggedIn: true } },
+        budget: { runs: 1, tokens: 1200 },
+      };
+    }
+    if (url === '/api/fullqa' && opts.method === 'POST' && opts.body?.op === 'runs') {
+      return {
+        project: 'demo',
+        runs: [{
+          runId: 'dev-t2-fail',
+          env: 'dev',
+          tier: 2,
+          status: 'failed',
+          counts: { total: 3, passed: 2, failed: 1, skipped: 0 },
+          summary: '2 passed, 1 failed, 0 skipped',
+          durationMs: 4200,
+          finishedAt: '2026-12-09T01:00:00Z',
+          checks: [
+            { id: 'G1-OK', group: 'GroupAlpha', title: 'Alpha OK', status: 'passed', detail: 'ok', durationMs: 900 },
+            { id: 'G2-OK', group: 'GroupBeta', title: 'Beta OK', status: 'passed', detail: 'ok', durationMs: 800 },
+            { id: 'G2-FAIL', group: 'GroupBeta', title: 'Beta Broken', status: 'failed', detail: '500 Internal Server Error', durationMs: 1200, evidence: { screenshot: 'tier2-G2-FAIL.png' } },
+          ],
+          leakScan: { ok: true, leakCount: 0 },
+        }],
+        proposals: [],
+        creds: { project: 'demo', env: 'dev', authKind: 'none', ready: true, fields: [] },
+        schedules: { tier1: { installed: false, loaded: false }, tier4: { installed: false, loaded: false } },
+      };
+    }
+    throw new Error(`Unexpected call: ${url}`);
+  };
+
+  const root = {
+    innerHTML: '',
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  };
+  const view = createFullqaView(root, {
+    api,
+    h: s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
+    icon: name => `<svg data-icon="${name}"></svg>`,
+    viewHead: (id, title, sub, actions = '') => `<header id="h-${id}">${title}${sub}${actions}</header>`,
+    toast: () => {},
+    tr: k => wsT('ko', k),
+  });
+
+  await view.refresh();
+  const html = root.innerHTML;
+  const alertIdx = html.indexOf('id="fqa-priority-alert"');
+  const barIdx = html.indexOf('class="fqa-bar"');
+  const tiersIdx = html.indexOf('class="fqa-tiers"');
+  assert.ok(alertIdx > 0, 'priority alert banner must render on failure');
+  assert.ok(alertIdx < barIdx && barIdx < tiersIdx, 'priority alert must render before toolbar and tier cards');
+  assert.match(html, /오류 경고/);
+  assert.match(html, /Beta Broken/);
+  assert.match(html, /500 Internal Server Error/);
+  assert.match(html, /data-fqa-jump-file="tier2-G2-FAIL\.png"/);
+  assert.match(html, /data-fqa-env-jump="staging"/);
+
+  // Failing group (GroupBeta) should render before all-pass group (GroupAlpha) in group matrix
+  const groupCard = html.slice(html.indexOf('class="fqa-group-card'));
+  assert.ok(groupCard.indexOf('GroupBeta') < groupCard.indexOf('GroupAlpha'), 'failing group must sort before passing group');
+
+  // Failing check must sort before passing checks in inspector
+  const checksList = html.slice(html.indexOf('class="fqa-checks"'));
+  assert.ok(checksList.indexOf('G2-FAIL') < checksList.indexOf('G1-OK'), 'failing check must sort first in inspector');
+
+  assert.doesNotMatch(html, /\bonclick=/i);
+  assert.doesNotMatch(html, /\bstyle=/i);
 });

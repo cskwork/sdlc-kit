@@ -278,6 +278,22 @@ export function parseWaitingText(rawWaiting, lang = 'ko') {
     s = s.slice(decMatch[0].length).trim();
   }
 
+  // A previous answer the factory could not use comes first in the factory text
+  // (`받은 답 'X'은(는) 공장이 할 수 없어요 [reason] — 할 일: ...`). Lead with the task, then explain the answer.
+  const refusedMatch = s.match(/^받은 답 '([^']*)'은\(는\) 공장이 할 수 없어요 \[([^\]]*)\]\s*—\s*/);
+  const unchangedMatch = refusedMatch ? null : s.match(/^받은 답 '([^']*)'\(으\)로는 바뀐 것이 없어요\s*—\s*/);
+  const answerMatch = refusedMatch || unchangedMatch;
+  if (answerMatch) {
+    s = s.slice(answerMatch[0].length).trim();
+    // The factory clips the quoted answer to 20 characters, so mark the cut.
+    const answer = [...answerMatch[1]].length >= 20 ? `${answerMatch[1]}…` : answerMatch[1];
+    const reason = refusedMatch ? refusedMatch[2].replace(/\s*\((?:RUNBOOK|§)[^)]*\)\s*$/, '').trim().replace(/[.。]+$/, '') : '';
+    const because = reason ? `: ${reason}` : '';
+    hints.push(refusedMatch
+      ? (en ? `Your previous answer '${answer}' could not be used${because}.` : `이전 답 '${answer}'은(는) 공장이 처리하지 못했어요${because}.`)
+      : (en ? `Your previous answer '${answer}' changed nothing.` : `이전 답 '${answer}'(으)로는 바뀐 것이 없어요.`));
+  }
+
   // Strip action-category prefixes
   if (/^병행\s*할\s*일\s*:\s*/.test(s)) {
     parallel = true;
@@ -599,6 +615,13 @@ export function buildDecisionModel({ item, art = null, goal = null, gate = '', t
   } else {
     askText = waitInfo.core || briefCall?.core || item?.error || item?.sdlc?.action || '';
   }
+  if (isManualChecklist && kind === 'action') {
+    // The two buttons alone do not say what happens next, or where to put a value the task asks for.
+    const doneHint = en
+      ? "After you finish it yourself, press 'I did it' and automation checks it on the next run. If the task asks for a value such as a name or link, type it in 'Reply directly' below instead. 'Not yet' keeps the card and asks again later."
+      : "직접 마치신 뒤 [직접 했어요]를 누르면 공장이 다음 실행에서 확인해요. 이름·링크처럼 알려 줄 값을 묻는 일이면 아래 '직접 답변' 칸에 적어 보내 주세요. [아직 못 했어요]는 카드를 그대로 두고 나중에 다시 물어요.";
+    askHint = [askHint, doneHint].filter(Boolean).join(' ');
+  }
 
   // Keep full callout text for Task Detail before deduplicating identical headline/ask in Decisions
   const calloutText = askText || headline;
@@ -654,6 +677,8 @@ export function buildDecisionModel({ item, art = null, goal = null, gate = '', t
   const choiceButtons = choices.map((opt, idx) => {
     let display = opt;
     if (kind === 'message' && opt === '승인') display = en ? 'Approve & send via agent' : '이대로 에이전트가 보내기';
+    if (isManualChecklist && opt === '했어요') display = en ? 'I did it' : '직접 했어요';
+    if (isManualChecklist && opt === '아직이에요') display = en ? 'Not yet' : '아직 못 했어요';
     const isPrimary = explicitPickIdx === idx;
     return { value: opt, label: display, isPrimary };
   });

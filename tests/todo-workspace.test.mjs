@@ -2164,3 +2164,28 @@ test('terminal card: hides Open Terminal and promotes Copy command when canOpenT
     assert.ok(!wsT(lang, 'cmd.openTerminal').includes('⌘'));
   }
 });
+
+test('manual action card leads with the task and explains both buttons after a refused answer', () => {
+  const model = buildDecisionModel({
+    item: {
+      id: 'p123aa',
+      title: '[PROJ-123] 운영 로그에 노출된 비밀값을 별도 보안 건으로 추적해요',
+      waiting: "공장 대기 — 받은 답 '접근이 제한된 보안 추적 공간 [이름'은(는) 공장이 할 수 없어요 [보안 건 등록은 공장 허용 쓰기 밖이고, 답에 등록할 공간 이름·링크가 없음(RUNBOOK §0·§0-3)] — 할 일: 이 건을 보안 추적 공간에 직접 등록하거나, 등록할 공간 이름·링크를 알려 주세요 · 하신 뒤 했다고 답해 주세요",
+      choices: ['했어요', '아직이에요'],
+      pick: null,
+    },
+    lang: 'ko',
+  });
+  assert.equal(model.kind, 'action');
+  assert.equal(model.askText, '이 건을 보안 추적 공간에 직접 등록하거나, 등록할 공간 이름·링크를 알려 주세요');
+  assert.match(model.askHint, /^이전 답 '접근이 제한된 보안 추적 공간 \[이름…'은\(는\) 공장이 처리하지 못했어요: 보안 건 등록은 공장 허용 쓰기 밖이고, 답에 등록할 공간 이름·링크가 없음\./);
+  assert.doesNotMatch(model.askHint, /RUNBOOK/);
+  assert.match(model.askHint, /'직접 답변' 칸/);
+  assert.deepEqual(model.choiceButtons.map(c => [c.value, c.label]), [['했어요', '직접 했어요'], ['아직이에요', '아직 못 했어요']]);
+
+  const terse = buildDecisionModel({
+    item: { id: 'p123ab', title: 'PROJ-124 x', waiting: "공장 대기 — 받은 답 '네'은(는) 공장이 할 수 없어요 [권한이 없어요.] — 할 일: 값을 알려 주세요", choices: ['했어요', '아직이에요'] },
+    lang: 'ko',
+  });
+  assert.match(terse.askHint, /^이전 답 '네'은\(는\) 공장이 처리하지 못했어요: 권한이 없어요\. /);
+});

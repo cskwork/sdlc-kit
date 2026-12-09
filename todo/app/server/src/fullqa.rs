@@ -31,7 +31,7 @@ impl Server {
 
     pub(super) fn fullqa_request(&self, body: &Json) -> Result<String, Fail> {
         if self.closing.load(Ordering::SeqCst) { return Fail::at(503, "server is closing"); }
-        let duration = if body.get("op").and_then(Json::text).as_deref() == Some("run") { 185 } else { 25 };
+        let duration = if body.get("op").and_then(Json::text).as_deref() == Some("run") { 220 } else { 25 };
         self.fullqa_bridge(body, duration).map(|value| value.stringify())
     }
 }
