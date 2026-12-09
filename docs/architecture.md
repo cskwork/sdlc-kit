@@ -1,9 +1,9 @@
 # sdlc-kit architecture
 
-sdlc-kit has no runtime. It is a set of Markdown prompts that an agent reads,
-one Bash script (`sdlc.sh`) that records approvals and decides what comes next,
-and an optional Node.js to-do add-on. The script never runs a model; the agent
-(or a host loop) calls it and obeys its exit codes.
+The sdlc-kit core uses Markdown prompts and one Bash script (`sdlc.sh`) with
+zero Python dependencies. The agent or host loop calls the script for approvals
+and next steps. The Node.js to-do workspace (with optional Tauri 2 Rust desktop
+app) and the Python ticket factory are optional.
 
 ## Components
 
@@ -13,9 +13,13 @@ and an optional Node.js to-do add-on. The script never runs a model; the agent
 | Phase files | `phases/1-intent.md` … `phases/4-evidence.md` | What the agent does in each phase and which artifact it writes. |
 | Role files | `roles/scout.md`, `roles/reviewer.md`, `roles/qa.md` | Prompts for subagents that run in a fresh context: read-only scouts (Plan), the adversarial reviewer (Build), and persona QA (Evidence). |
 | Templates | `templates/config.md`, `intent.md`, `PLAN.md`, `evidence.md`, `ref.md` | Skeletons the script copies and later parses. |
-| State machine | `sdlc.sh` | `init`, `new`, `status [--json]`, `next`, `check`, `approve`, `review`, `score`, `close`, `ship`, `stats`, `memory index`, `dream [--check]`. The lock, memory index, close-time memory check and log pruning, and dream live in `lib/store.sh`; the event log, `stats` and the stage ladder (`ship`, close's stage check) in `lib/ladder.sh`. `sdlc.sh` sources both. Every command that changes `.state` appends one tab-separated line to `events.log` in the feature folder (time, command, phase after, result, detail), which moves with it into the archive; a failed append only warns. Commands that write `.state` hold `.state.lock` (a noclobber-created file holding the holder's token) from read to write. Parses the Markdown artifacts with awk, keeps per-feature state in `.sdlc/work/<slug>/.state`, and derives phase, state and next action. |
-| QA adapter (optional) | `adapters/e2e/` | Templates and a vendored agent guide for writing browser/mobile scenarios as `e2e` tests when `qa_runner: e2e`. |
-| Personal to-do (optional) | `todo/todo.mjs`, `todo/core.mjs`, `todo/tui.mjs`, `todo/web.mjs`, `todo/locales/`, `todo/app/` | One Markdown to-do file (`~/.sdlc/todo.md`) shown in a tray app, a TUI and a localhost web page that share one server; syncs each item's sdlc status by calling `sdlc.sh status <slug> --json`. The app (Tauri 2) shows the web page in a window and calls the same web API, which it serves itself (`todo/app/server`) when no server runs. |
+| State machine | `sdlc.sh` | `init`, `new`, `status [--json]`, `next`, `check`, `approve`, `review`, `score`, `close [--no-change]`, `ship`, `stats`, `memory index`, `dream [--check\|--force]`. The lock, memory index, close-time memory check and log pruning, and dream live in `lib/store.sh`; the event log, `stats` and the stage ladder (`ship`, close's stage check) in `lib/ladder.sh`. `sdlc.sh` sources both. Every command that changes `.state` appends one tab-separated line to `events.log` in the feature folder (time, command, phase after, result, detail), which moves with it into the archive; a failed append only warns. Commands that write `.state` hold `.state.lock` (a noclobber-created file holding the holder's token) from read to write. Parses the Markdown artifacts with awk, keeps per-feature state in `.sdlc/work/<slug>/.state`, and derives phase, state and next action. |
+| QA adapters (optional) | `adapters/e2e/`, `adapters/fullqa/` | `adapters/e2e/` provides templates and a vendored agent guide when `qa_runner: e2e`. `adapters/fullqa/` documents `qa_runner: fullqa` for portable 4-tier QA (Tiers 1–2 deterministic + Tiers 3–4 isolated OAuth LLM). |
+| Personal to-do & workspace (optional) | `todo/todo.mjs`, `todo/core.mjs`, `todo/tui.mjs`, `todo/web.mjs`, `todo/workspace/`, `todo/locales/`, `todo/app/` | One Markdown to-do file (`~/.sdlc/todo.md`) shown in a tray app, a TUI, and a localhost unified workspace that share one server; syncs each item's sdlc status via batched `sdlc.sh status --json`. The app (Tauri 2) embeds its own Rust server (`todo/app/server`) when no Node server runs. |
+| Proactive advisors (optional) | `todo/advisor-brief.mjs`, `todo/advisor-chat.mjs` | Scheduled read-only advisor briefings stored in `todo-advisors/briefs.json` (Split Desk Reader with inline evidence and 1-click Add to to-do) plus on-demand `#roundtable` / 1:1 CLI chat and `#goals` (`todo/autopilot.mjs`), with Node + Rust `/api/advisor-briefs` parity. |
+| Project Wiki (optional) | `todo/wiki.mjs`, `todo/workspace/wiki.js`, `todo/app/server/src/wiki.rs` | ICM (interpretable context memory) reader, optimistic-SHA Markdown editor, `## Core` pinboard, context budget meters, pure-SVG link map, walk-test lint, and NDJSON-streaming `Update Wiki` / `Ask wiki` over `.sdlc/memory/` (including verified symlinked `.sdlc` stores), with Node + Rust `/api/wiki` parity. |
+| FullQA dashboard (optional) | `todo/fullqa-bridge.mjs`, `todo/workspace/fullqa.js`, `todo/app/server/src/fullqa.rs` | 4-tier automated QA workspace menu backed by the standalone `fullqa` CLI: priority error alerts, grouped status matrix, 5-run stability dots, app-agnostic Repro Guide cards, CSP-safe `blob:` screenshot/DOM modal, AI validity triage, fail→pass resolution with undo, single-check re-check, and 1-click ignore rules, with Node + Rust `/api/fullqa` parity. |
+| Ticket factory (optional) | `factory/` | Optional Python 3.11+ ticket factory running project-supplied adapters, Judge automation policy, self-discovery scans, and exporting additive `todo-feed.json` v1 (`jobs`, `runs`, `health`, `judge`, `discoveries`). |
 | Prototype workflow (optional) | `todo/workspace/prototypes.js`, `todo/prototype-service.mjs`, `todo/prototype-html.mjs`, `todo/prototype-worker.mjs` | The workspace uses the same local prototype service through its web and desktop servers. It stores drafts beside the active board file in `todo-prototypes/` and renders each draft in a sandboxed iframe. Review binds the saved revision, and implementation requests and retries reuse the linked board task. The Sol worker continues through the selected project's SDLC gates. |
 | Tests | `tests/selftest.sh`, `tests/todo*.test.mjs`, `tests/fixture/` | Bash selftest of the script and prompt budgets, plus `node --test` suites for the to-do. |
 | Site | `docs/index.html` | The GitHub Pages landing page (published from `main:/docs`). |
@@ -102,8 +106,8 @@ checks in order and returns the first thing that is missing as the next action.
   --path-format=absolute`; older git falls back to the relative common dir), and one of `sha256sum`, `shasum` or `openssl`
   (`sha()` in `sdlc.sh` tries them in that order). On Windows, Git Bash or WSL.
 - **To-do add-on:** Node.js 18+, standard library only (no `package.json`). The optional tray app needs Rust 1.88+ to build (`todo/app/Cargo.toml`).
-- **QA adapter:** the `e2e` npm package, pinned by `adapters/e2e/VERSION`, only
-  when a project opts in.
+- **Factory add-on:** Python 3.11+, Bash and Git. To-do decisions and shadow discovery cards use Node.js 18+. See [factory/README.md](../factory/README.md).
+- **QA adapters:** the `e2e` npm package (pinned by `adapters/e2e/VERSION`) when `qa_runner: e2e`, or the standalone `fullqa` CLI (`adapters/fullqa/README.md`) when `qa_runner: fullqa`, only when a project opts in.
 - **Agent harness:** any that can read a skill folder or an instruction file
   (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) and spawn subagents.
 

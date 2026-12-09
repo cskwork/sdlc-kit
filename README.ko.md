@@ -121,6 +121,7 @@ memory를 grep합니다. `close <slug> shipped`에는 evidence.md Shipping의 `M
 
 `sdlc.sh dream --check`는 마지막 정리 뒤 기능 3개가 닫혔거나(shipped·dropped 모두), 하나 이상
 닫힌 채 14일이 지나면 10으로 끝나고(닫힌 것이 없으면 하지 않음, 예: `due: 3/3 closes since <시각>`),
+닫힘이 적은 주에는 `sdlc.sh dream --force`로 언제든 정리 지시를 출력할 수 있습니다.
 `sdlc.sh dream`은 새 에이전트에게 줄 지시(`roles/dreamer.md`)를 출력할 뿐 아무것도 기록하지
 않습니다. 그 에이전트는 memory를 HEAD 코드와, 세션에서 일어난 일은 그 기능의 대화 기록과 `logs/`와
 대조해 낡은 내용을 고치거나(대체됨·충돌 표시) 지우고, 중복을 합치고, 여러 세션에서 되풀이된 실수를
@@ -167,6 +168,8 @@ git이 추적하는 폴더로 지정하세요.
 모델 없음)과, 다음 라운드부터 모델 호출 없이 재생되는 선택 agent 층으로 나뉩니다.
 키트는 e2e의 에이전트 가이드를 버전 고정으로 들고 있어(Apache-2.0) 오프라인에서도
 쓸 수 있고, `adapters/e2e/update.sh [버전]`으로 갱신합니다.
+
+`adapters/fullqa/`는 `qa_runner: fullqa`용 4단계 자동 QA 어댑터입니다. 무료 결정적 점검(1단계 접속·화면 생존 확인, 2단계 로그인·핵심 메뉴 회귀 점검)과 구독 OAuth 기반 격리 AI 검증(3단계 변경 영향 점검, 4단계 비운영 아침 순찰·깨진 버튼 복구)을 분리합니다. 자세한 설정은 [`adapters/fullqa/README.md`](adapters/fullqa/README.md)에 있습니다.
 
 ## 단계별 반영
 
@@ -249,6 +252,8 @@ UTC 시각, 명령, 바뀐 뒤 단계, 결과, 내용을 한 줄씩 덧붙이는
 `events.log`가 없는 기능은 legacy로, 기록이 `new`로 시작하지 않는 기능(기록을 시작할 때 이미
 진행 중이던 것)은 partial로 세고 둘 다 시간 계산에서 뺍니다. `events.log` 덧붙이기가 실패하면
 경고만 하고 명령은 그대로 끝납니다.
+변경이 필요 없는 깔끔한 티켓이나 중복 티켓은 `sdlc.sh close <slug> shipped --no-change "<이유>"`로 가짜 diff 없이 명시적으로 닫습니다.
+
 `sdlc.sh next <slug>`는 `0` 진행 가능, `10` 사람 필요, `20` 막힘, `30` 완료로
 끝납니다. 스크립트는 기록하고 보고할 뿐 모델을 돌리지 않습니다. 무인 실행은
 기록된 사람의 허락만큼만 반영합니다. 따로 허락하지 않았다면 로컬 커밋까지입니다.
@@ -269,20 +274,27 @@ node ~/sdlc-kit/todo/todo.mjs --ui tui,web        # tui, web, app 중 원하는 
 node ~/sdlc-kit/todo/todo.mjs web --open          # 웹 페이지만 열기 (기본 / 통합 워크스페이스, 기존 보드는 /legacy)
 node ~/sdlc-kit/todo/todo.mjs add "Fix login ~/code/web https://acme.atlassian.net/browse/WEB-123" --by jira
 node ~/sdlc-kit/todo/todo.mjs next                # 첫 Open 항목
+node ~/sdlc-kit/todo/todo.mjs list --json --no-sync # sdlc.sh sync 없이 100ms 미만으로 빠르게 목록 조회
 node ~/sdlc-kit/todo/todo.mjs take <id> --json    # 작업자가 맡은 항목 하나와 그 답
 ```
 
-**v3.16.0**부터 `/`는 **Quiet Monolith 통합 워크스페이스**로 **기본 영어**로 열리며, 설정에서 **English / 한국어**를 즉시 전환해 저장할 수 있습니다(Bone 라이트 · Obsidian 다크 · 시스템 테마, 4방향 메뉴 도킹, 상세 열기 방식 사이드바·팝업·독립 새 창, `workspace.json`(`0600`) 원자적 저장). 기존 보드는 `/legacy`에 그대로 남아 있습니다.
+**v3.24.14** 기준 `/`는 **Quiet Monolith 통합 워크스페이스**로 **기본 영어**로 열리며, 설정에서 **English / 한국어**를 즉시 전환해 저장할 수 있습니다(Bone 라이트 · Obsidian 다크 · 시스템 테마, 4방향 메뉴 도킹, 상세 열기 방식 사이드바·팝업·독립 새 창, `workspace.json`(`0600`) 원자적 저장). 기존 보드는 `/legacy`에 그대로 남아 있습니다.
 
-| 결정 | 할 일 (칸반 보드) | 조언자 (`#경영-라운드테이블`) |
+| 결정 | 할 일 (칸반 보드) | 조언자 (분할 브리핑 리더) |
 | :---: | :---: | :---: |
-| ![결정 화면](docs/assets/workspace-decisions-ko.webp) | ![할 일 칸반 보드](docs/assets/workspace-kanban-ko.webp) | ![조언자 라운드테이블](docs/assets/workspace-advisors-ko.webp) |
+| ![결정 화면](docs/assets/workspace-decisions-ko.webp) | ![할 일 칸반 보드](docs/assets/workspace-kanban-ko.webp) | ![조언자 분할 브리핑 리더](docs/assets/workspace-advisors-ko.webp) |
 
-- **결정**: 승인·선택·프로토타입 게이트·막힘 항목을 맨 먼저 모아 AI 권장안, 문서 줄별 의견(Plannotator), 증거 이미지, 클릭 가능한 티켓 팝업 링크(`KEY ↗`), 읽기 전용 AI 질문 스트리밍, **터미널 열기**·**명령 복사** 버튼을 한 화면에서 처리합니다(할 일 상세 서랍에도 동일 제공, 단축키 `X` 및 대기 문구 속 백틱 명령용 읽기 전용 복사 버튼 포함).
-- **할 일**: 기본 **칸반 보드**(목록 전환 및 **상태별 / 단계별** `의도 · 계획 · 구현 · 근거 · 전달` 전환 지원)로 열립니다. 지금 실행 중인 에이전트(`todo-working.json`, 세부 작업, `#목표` 단계 기록)는 초록 강조 카드와 경과 시간 배지로 상단에 고정되고, 상단 단계 필터와 5칸 진행 레일로 상태를 한눈에 봅니다.
-- **조언자 · `#목표` 단계 추적**: 채널과 1:1 DM이 설치·로그인된 로컬 `claude` / `codex` CLI에 `/api/advisor-chat`으로 직접 연결됩니다(NDJSON 실시간 스트리밍, 읽기 전용 샌드박스, 조언자별 Claude `--resume` 세션 유지, Codex 롤링 요약 압축, `todo-advisor-chat/` 영구 기록). `#경영-라운드테이블`에는 11명 조언자 전원이 참여해 `@멘션` 없이 물으면 주제에 맞는 2~3명이 자동으로 번갈아 답하며, `@rnd`·`@proto` 기본 모델은 `Claude Opus 5.5 medium`입니다. `#목표`(`todo/autopilot.mjs`)는 `workspace.json`에서 계획된 마일스톤(전략·조사 → 프로토타입)을 단계별로 추적하고 `prototype_gate`에서 정확히 멈춘 뒤(UI 틱은 `workspace.json`에 `prototype_gate`를 기록해 `/` 결정 화면에 띄우며, `node todo/autopilot.mjs tick`으로 진행할 때는 `todo.md`의 대기 게이트와 승인 후 완료도 함께 동기화합니다) 승인 후 전달 단계 완료까지 기록합니다(워크플로 상태와 게이트를 추적하며, AI 모델·빌드·배포를 직접 실행하지 않습니다).
+| 프로젝트 위키 (ICM) | FullQA (4단계 자동 QA) | 자동화 (24시간 타임라인) |
+| :---: | :---: | :---: |
+| ![프로젝트 위키 화면](docs/assets/workspace-wiki-ko.webp) | ![FullQA 대시보드](docs/assets/workspace-fullqa-ko.webp) | ![자동화 24시간 타임라인](docs/assets/workspace-automation-ko.webp) |
+
+- **결정**: 승인·선택·환경 조치·프로토타입 게이트·막힘 항목을 맨 먼저 모읍니다. 상단 **5단계 진행 표시**(`의도 · 계획 · 구현 · 검증 · 전달`), 복잡한 자동화 로그를 개발자 상세로 감춘 행동 우선 환경 조치 카드, 접힌 영역 밖으로 **항상 표시되는 판정 에이전트 "사람 확인이 필요한 이유"**, 클릭해 확대하는 **AS-IS/TO-BE 증빙 스크린샷 라이트박스**, AI 권장안, 문서 줄별 의견(Plannotator), 클릭 가능한 티켓 팝업 링크(`KEY ↗`), 읽기 전용 AI 질문 스트리밍, **터미널 열기**·**명령 복사** 버튼(`X` 단축키)을 한 화면에서 처리합니다.
+- **할 일**: 기본 **상태별 우선순위 정렬 칸반 보드**(원클릭 **단계별** 및 **목록** 전환 지원)로 열립니다. 지금 실행 중인 에이전트(`todo-working.json`)는 초록 강조 카드와 경과 시간 배지로 상단에 고정되며, **설정 → 병렬 에이전트**에서 실시간 호스트 CPU·메모리 권장값을 보며 동시 작업 상한(`1–8` 레인)을 바로 조정할 수 있습니다.
+- **조언자 · `#목표` 단계 추적**: **먼저 살피는 조언자 분할 브리핑 리더**(`todo/advisor-brief.mjs`)로 열리며, `.sdlc/memory`·열린 티켓·활성 저장소·요약된 공장 지표를 바탕으로 정기 읽기 전용 점검(`평일`·`4시간마다`·`아침`·`수동`)을 돌립니다. 근거 코드·메모리 카드와 함께 우선순위별 제안을 보여 주고 버튼 한 번으로 **할 일에 추가**합니다(**Node + Rust `/api/advisor-briefs` 동등 지원**). 직접 묻는 `#라운드테이블`·1:1 CLI 대화(`/api/advisor-chat`)와 `#목표`(`todo/autopilot.mjs --mode real|simulate`)도 바로 열 수 있습니다.
 - **프로토타입**에서는 구현을 요청하기 전에 조작할 수 있는 HTML 초안으로 변경 사항을 확인합니다. [프로토타입 검토 방법](#구현-전에-프로토타입-검토하기)
-- **자동화 · 스킬**: `todo-feed.json`의 실시간 실행기 상태·실행 이력·알림·운영 지표/래칫(`health`)을 보여 주며, `workspace.json`에 저장되는 예약 실행 목록(실행 클릭 시 요청 시각 기록), 로컬 구독 한도(표시 전용), Hermes 프로필 감지, 조언자별 공통/역할 스킬 토글을 함께 제공합니다.
+- **프로젝트 위키 (`위키`)**: `.sdlc/memory/`(검증된 외부 심볼릭 링크 `.sdlc` 저장소 포함)를 다루는 ICM(해석 가능한 컨텍스트 기억) 리더·편집기·지속 업데이트 데스크입니다(**Node + Rust `/api/wiki` 동등 지원**). L0/L1/L2/L3 서가 탐색, 항상 읽는 `## Core` 핵심 규칙 핀보드, 컨텍스트 예산 게이지, 순수 SVG 지식 연결 지도, 워크 테스트·린트 점수, 백링크, 낙관적 SHA 마크다운 편집기, 스트리밍 **위키 업데이트**·**위키에 묻기**를 제공합니다.
+- **FullQA (`FullQA`)**: 독립 `fullqa` CLI와 연동되는 범용 4단계 자동 QA 대시보드입니다(`todo/fullqa-bridge.mjs`, **Node + Rust `/api/fullqa` 동등 지원**). 무료 1·2단계(서버·화면 생존 확인, 핵심 기능·로그인 점검)와 구독 OAuth 3·4단계(최근 수정 AI 점검, 매일 아침 순찰 기본 `08:00`·시각/주기 커스텀)를 분리합니다. 최우선 오류 경고 배너, 그룹별 정상 여부 매트릭스, 5회 추세 도트, 최근 실행 인라인 아코디언, 어떤 웹 앱에서도 쓸 수 있는 **직접 재현하기** 카드, CSP 안전 `blob:` 스크린샷·DOM 확대 모달(이미지 복사 포함), 1클릭 **AI로 유효성 확인**, 오탐을 **정상으로 전환**(되돌리기 가능), 단일 항목 재점검, 일괄 확인/전환, 1클릭 무시 규칙, 결정 탭 승격을 지원합니다.
+- **자동화 · 공장 · 스킬**: 선택형 Python 3.11+ `factory/` 서브시스템([`factory/README.md`](factory/README.md)), **오늘의 24시간 실행 타임라인**(`00:00–24:00` · 현재 시각 기준선), 쉬운 이름의 예약 실행 상태 보드와 실시간 **6개 기준 일일 품질 기준선 툴팁**, 실행 기록 서랍, **판정 에이전트** 투명성·정책/확신도 튜닝, **자가 탐지**, 피드 최신성 표시, 로컬 구독 한도, Hermes 프로필 감지, 조언자별 공통/역할 스킬 토글을 제공합니다.
 
 ### 구현 전에 프로토타입 검토하기
 
@@ -430,6 +442,8 @@ bash tests/selftest.sh
 모든 프롬프트의 단어 예산, 게이트·라우팅 규칙, 작은 CLI fixture에서 실제 기능
 하나를 4단계 끝까지 돌리는 검사가 들어 있습니다. CI는 Linux, macOS, Windows에서
 돌립니다.
+
+최근 확인 (2026-12-09, v3.24.14 CI · [PR #149](https://github.com/cskwork/sdlc-kit/pull/149) — Linux·macOS·Windows 5개 검사 전부 통과: `selftest` + `app` 빌드 및 Rust/Node 동등성 스위트, [run 48243766272](https://github.com/cskwork/sdlc-kit/actions/runs/48243766272)).
 
 ## 라이선스
 

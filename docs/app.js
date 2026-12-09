@@ -64,19 +64,28 @@
     "d-person": "사람",
     "loopnote": ["점수는 위에서부터 차례로 따집니다. 같은 종류의 되돌아가기는 ", ["b", null, "최대 세 번"], "이며, 그 뒤에는 사람이 정합니다. 실행하지 못한 시나리오는 실패로 치고, 시나리오를 지우는 것은 사람만 할 수 있습니다."],
     "ws-h": "기다리는 결정과 진행 중인 작업을 한 창에 모으는 앱",
-    "ws-lede": "터미널 기록을 뒤지지 않아도 됩니다. 하나의 차분한 창에서 기다리는 결정을 먼저 처리하고, 어떤 AI가 어느 단계를 진행 중인지 한눈에 보며, 필요할 때 분야별 조언자에게 바로 물을 수 있습니다. macOS·Windows 트레이 앱이나 브라우저로 열리며 영어와 한국어를 바로 전환합니다.",
+    "ws-lede": "터미널 기록을 뒤지지 않아도 됩니다. 하나의 차분한 창에서 기다리는 결정, 실시간 작업 진행, 먼저 살피는 조언자 브리핑, 인터랙티브 프로토타입, 프로젝트 공용 위키, 4단계 자동 QA, 24시간 자동화 타임라인을 한눈에 봅니다. macOS·Windows 트레이 앱이나 브라우저로 열리며 영어와 한국어를 바로 전환합니다.",
     "ws-t-decisions": "결정",
     "ws-t-kanban": "할 일 보드",
     "ws-t-advisors": "조언자",
-    "ws-t-prototype-before": "프로토타입 변경 전",
-    "ws-t-prototype-after": "프로토타입 변경 후",
+    "ws-t-prototype-before": "프로토타입 전",
+    "ws-t-prototype-after": "프로토타입 후",
+    "ws-t-wiki": "위키",
+    "ws-t-fullqa": "FullQA",
+    "ws-t-automation": "자동화",
     "ws-prototype-guide": ["HTML 초안을 직접 조작하고, 전체 화면으로 보거나 파일로 다운로드할 수 있습니다. 검토 완료 후 구현을 요청하면 연결된 할 일 한 건을 보드에서 열고 프로젝트의 승인 절차를 따릅니다. ", ["a", { href: "https://github.com/cskwork/sdlc-kit/blob/main/README.ko.md#구현-전에-프로토타입-검토하기" }, "프로토타입 사용 방법"]],
     "ws-c1-t": "트레이 앱 또는 브라우저",
-    "ws-c1-p": "메뉴 막대에 조용히 상주하며 기다리는 건수를 알려 주고, 누르면 전체 화면이 열립니다. 설정에서 영어·한국어와 밝은·어두운 테마를 바로 바꿉니다.",
-    "ws-c2-t": "진행 상황을 한눈에",
-    "ws-c2-p": "지금 일하는 AI 작업은 초록색 카드와 경과 시간, 5단계 진행 막대로 맨 위에 고정되어 누구 차례인지 바로 알 수 있습니다.",
-    "ws-c3-t": "로컬 파일과 내 AI 도구",
-    "ws-c3-p": "보드 기록과 초안은 로컬 파일로 저장합니다. 조언자 대화는 로그인한 AI 도구를 읽기 전용으로 호출합니다. 프로토타입 기능은 GPT-6.2 Sol을 사용할 수 있는 계정으로 Codex CLI에 로그인해야 쓸 수 있습니다.",
+    "ws-c1-p": "메뉴 막대에 조용히 상주하며 기다리는 건수를 알려 주고, 누르면 전체 화면이 열립니다. 설정에서 영어·한국어, 밝은·어두운 테마, 병렬 작업 상한을 바로 바꿉니다.",
+    "ws-c2-t": "이유가 바로 보이는 결정",
+    "ws-c2-p": "결정 카드마다 5단계 진행 상태, 지금 해야 할 일, 클릭해 확대하는 전·후 화면, 사람 확인이 필요한 이유를 복잡한 로그보다 먼저 보여 줍니다.",
+    "ws-c3-t": "먼저 살피는 조언자와 프로토타입",
+    "ws-c3-p": "정기 읽기 전용 조언자 브리핑이 근거와 함께 핵심 제안을 정리해 주고, 만들기 전에 변경 전·후를 눌러 볼 수 있는 HTML 초안을 바로 열어 봅니다.",
+    "ws-c4-t": "프로젝트 공용 위키",
+    "ws-c4-p": "항상 읽는 핵심 규칙, 서로 연결된 지식 지도, 컨텍스트 크기 표시를 프로젝트 옆에 두어 사람과 AI가 같은 검증된 사실에서 출발합니다.",
+    "ws-c5-t": "4단계 자동 QA",
+    "ws-c5-p": "무료 접속·로그인 점검에 AI 변경 점검과 아침 순찰을 결합했습니다. 재현 안내 카드, 스크린샷 확대 보기, AI 오류 판별, 오탐 즉시 해제까지 한 화면에서 처리합니다.",
+    "ws-c6-t": "실시간 자동화 타임라인",
+    "ws-c6-p": "24시간 실행 타임라인, 쉬운 말로 설명하는 일일 품질 기준선, 맞춤형 검토 규칙을 제공합니다. 모든 기록은 로컬 파일에 남고 로그인된 내 AI 도구로 동작합니다.",
     "why-h": "달라지는 점",
     "why-lede": "AI는 모든 단계에서 같은 규칙을 따릅니다. 그래서 다음이 달라집니다.",
     "g1-t": "중요한 것은 사람이 확인합니다",
@@ -89,10 +98,10 @@
     "g4-d": "모든 통과에는 무엇을 실행하거나 보았는지 기록이 붙습니다. 시험해 볼 곳이 없으면 통과가 아니라 \"막힘\"으로 표시합니다. 오류 수정에는 고치기 전에는 실패하고 고친 뒤에는 통과하는 테스트가 있어야 하고, 새 동작의 테스트는 그 동작 없이 한 번 실패하는 것을 확인합니다. 시나리오 목록은 그대로 담당자의 확인 목록이 됩니다.",
     "g5-t": "검증한 것만 납품합니다",
     "g5-d": "납품한 결과가 검사한 버전과 다르면 작업을 닫을 수 없습니다. 위험한 작업은 어떤 설정에서든 사람의 허락이 먼저 필요합니다. 데이터 삭제, 저장된 데이터의 구조 변경, 다른 시스템이 기대는 약속의 변경, 보안, 인프라, 이 컴퓨터 밖으로 작업을 내보내는 일이 여기에 해당합니다. 작업 중에 읽은 글은 참고 자료로만 다루고, 지시는 사람에게서만 받습니다.",
-    "g6-t": "결정·할 일·조언자를 한 화면에",
-    "g6-d": "선택 기능인 워크스페이스와 데스크톱 앱은 결정, 실시간 작업 보드, 조언자 대화, 조작할 수 있는 프로토타입을 한 창에 모읍니다. 화면 언어는 한국어와 영어를 지원합니다. 결정 화면은 AI 권장안과 터미널 명령 버튼을 먼저 보여 주고, 할 일 보드는 칸반이나 목록에서 실행 중인 AI를 보여 줍니다. 라운드테이블은 질문에 맞는 조언자를 읽기 전용으로 호출하며, 단계별 목표는 프로토타입 승인 지점에서 확인을 기다립니다.",
+    "g6-t": "결정·위키·자동 QA·자동화를 한 화면에",
+    "g6-d": "선택 기능인 워크스페이스와 데스크톱 앱은 기다리는 결정, 우선순위 작업 보드, 먼저 살피는 조언자 브리핑, 인터랙티브 프로토타입, 프로젝트 공용 위키, 4단계 자동 QA, 24시간 자동화 타임라인을 한 창에 모읍니다. 영어와 한국어를 지원하며 모든 기록은 로컬 파일에 보관하고 로그인된 내 AI 도구를 사용합니다.",
     "lim-h": "할 수 없는 일",
-    "lim-p": "핵심 키트는 작업의 승인과 검증 결과를 기록합니다. 선택 기능인 워크스페이스는 질문, 조언자 대화, 프로토타입 초안 생성과 구현 인계에 설치된 AI 도구를 사용합니다. 작업의 품질은 어떤 AI 도구를 쓰는지에 따라 달라집니다. 키트는 승인 문구를 저장하지만 승인한 사람의 신원을 증명하지는 못합니다. 실행할 환경이 없는 시나리오는 통과할 수 없어 작업이 멈출 수 있습니다. 기록은 작업한 컴퓨터에 저장되므로 따로 백업해 두세요.",
+    "lim-p": "핵심 키트는 작업의 승인과 검증 결과를 기록합니다. 선택 기능인 워크스페이스는 질문, 조언자 브리핑과 대화, 프로토타입 초안, 위키 업데이트, 자동 QA 판별에 설치된 AI 도구를 사용합니다. 작업의 품질은 어떤 AI 도구를 쓰는지에 따라 달라집니다. 키트는 승인 문구를 저장하지만 승인한 사람의 신원을 증명하지는 못합니다. 실행할 환경이 없는 시나리오는 통과할 수 없어 작업이 멈출 수 있습니다. 기록은 작업한 컴퓨터에 저장되므로 따로 백업해 두세요.",
     "inst-h": "설치하는 분께",
     "inst-lede": ["여기부터는 명령어를 씁니다. 세 단계면 프로젝트에 설치되며, 자세한 내용은 ", ["a", { href: "https://github.com/cskwork/sdlc-kit/blob/main/README.ko.md#빠른-시작" }, "GitHub의 README"], "에 있습니다. 그다음에는 평소 말로 변경을 요청하면 됩니다."],
     "st1-n": ["컴퓨터마다 한 번. 두 번째 줄은 Claude Code 기준이며, 쓰는 도구의 스킬 폴더에 연결하세요. 스킬 폴더가 없으면 ", code("AGENTS.md"), ", ", code("CLAUDE.md"), ", ", code("GEMINI.md"), " 중 해당 파일에 ", code("For SDLC work, read ~/sdlc-kit/SKILL.md and follow it."), "을 넣으세요."],
@@ -119,42 +128,42 @@
       en: {
         title: "sdlc-kit · Decisions",
         src: "./assets/workspace-decisions-en.webp",
-        alt: "sdlc-kit Decisions view showing an awaiting decision, AI recommendation, terminal command action, and one-click choice buttons.",
-        cap: "Waiting approvals, choices, and AI recommendations appear first. When a step requires running a command yourself, one button opens Terminal with it typed in or copies it cleanly."
+        alt: "sdlc-kit Decisions view showing a five-step progress bar, action-first environment steps, why human confirmation is needed, terminal command button, and one-click choice buttons.",
+        cap: "Waiting approvals, environment steps, and why a person needs to confirm appear up front alongside a five-step progress bar and one-click terminal or choice actions."
       },
       ko: {
         title: "sdlc-kit · 결정",
         src: "./assets/workspace-decisions-ko.webp",
-        alt: "대기 중인 결정, AI 권장안, 터미널 열기·명령 복사 버튼, 선택지 버튼이 한 화면에 보이는 sdlc-kit 결정 화면.",
-        cap: "기다리는 승인과 선택, AI 권장안이 맨 앞에 모입니다. 사람이 직접 터미널 명령을 실행해야 할 때는 버튼 하나로 명령이 입력된 터미널을 열거나 바로 복사합니다."
+        alt: "5단계 진행 표시, 환경 조치 안내, 사람 확인이 필요한 이유, 터미널 명령 복사 버튼, 선택지 버튼이 한 화면에 보이는 sdlc-kit 결정 화면.",
+        cap: "기다리는 승인과 환경 조치, 사람 확인이 필요한 이유가 5단계 진행 표시와 함께 맨 앞에 보입니다. 터미널 명령 실행과 선택지 응답도 버튼 한 번으로 끝납니다."
       }
     },
     kanban: {
       en: {
         title: "sdlc-kit · Task board",
         src: "./assets/workspace-kanban-en.webp",
-        alt: "sdlc-kit Tasks Kanban board showing live active AI helpers pinned at the top in green with elapsed time and five-step progress bars across four columns.",
-        cap: "Active AI helpers pin to the top in green with elapsed time and a five-step progress bar. Switch between Kanban and list view, or group by status and work stage."
+        alt: "sdlc-kit Tasks Kanban board sorted by status and priority with five-step progress bars and stage filter chips across four columns.",
+        cap: "Status-first priority sorting keeps the most urgent work at the top with five-step progress bars, stage filter chips, and one-click switching between Kanban, list, and stage grouping."
       },
       ko: {
         title: "sdlc-kit · 할 일 보드",
         src: "./assets/workspace-kanban-ko.webp",
-        alt: "실행 중인 AI 카드가 초록색으로 상단에 고정되고 경과 시간과 5단계 진행 막대가 표시된 sdlc-kit 칸반 보드 화면.",
-        cap: "지금 실행 중인 AI 작업이 초록 카드와 경과 시간, 5단계 진행 막대로 맨 위에 고정됩니다. 칸반과 목록 보기를 오가고, 상태별·5단계별로 묶어 볼 수 있습니다."
+        alt: "상태별 우선순위 정렬, 5단계 진행 막대, 단계 필터가 한 화면에 보이는 sdlc-kit 칸반 보드 화면.",
+        cap: "상태별 우선순위 정렬로 급한 작업이 항상 맨 위에 올라옵니다. 5단계 진행 막대와 단계 필터를 보며 칸반·목록·단계별 보기를 바로 오갑니다."
       }
     },
     advisors: {
       en: {
         title: "sdlc-kit · Advisors",
         src: "./assets/workspace-advisors-en.webp",
-        alt: "sdlc-kit Advisors roundtable showing Product, Engineering, and QA specialists responding to a release question via signed-in Claude and Codex tools.",
-        cap: "Ask a question in the roundtable and topic-relevant specialists join automatically using your own signed-in AI tools — read-only, with saved history and separate sessions per advisor."
+        alt: "sdlc-kit proactive Advisors split desk reader showing priority-grouped briefings on the left and a detailed recommendation with inline code and memory evidence on the right.",
+        cap: "Scheduled read-only advisor briefings inspect your project memory, open tasks, and code, surfacing grounded findings in a split desk reader with one-click Add to to-do."
       },
       ko: {
         title: "sdlc-kit · 조언자",
         src: "./assets/workspace-advisors-ko.webp",
-        alt: "출시 질문에 기획, 개발·인프라, QA 조언자가 로그인된 Claude와 Codex로 차례로 답하는 sdlc-kit 라운드테이블 화면.",
-        cap: "라운드테이블에 물으면 주제에 맞는 분야별 조언자 2~3명이 로그인된 내 AI 도구로 읽기 전용 답변을 남깁니다. 대화 기록은 저장되고 조언자별 세션이 따로 이어집니다."
+        alt: "왼쪽 우선순위별 조언 목록과 오른쪽 핵심 결론·확인한 근거·할 일에 추가 버튼이 나란히 보이는 sdlc-kit 조언자 브리핑 화면.",
+        cap: "정기 읽기 전용 조언자 점검이 프로젝트 기억, 열린 할 일, 코드를 살펴 근거가 있는 제안만 정리해 줍니다. 필요한 제안은 버튼 한 번으로 할 일에 추가합니다."
       }
     },
     "prototype-before": {
@@ -183,6 +192,48 @@
         src: "./assets/workspace-prototype-after-ko.webp",
         alt: "미납만 보기를 선택한 월별 청구서의 변경 후 미리보기. 11월 미납 항목 한 건이 표시됩니다.",
         cap: "변경 후 화면에서 미납만 보기를 선택하자 11월 미납 청구서 한 건이 표시됩니다."
+      }
+    },
+    wiki: {
+      en: {
+        title: "sdlc-kit · Project Wiki",
+        src: "./assets/workspace-wiki-en.webp",
+        alt: "sdlc-kit Project Wiki showing layered shelves on the left, context budget meters, always-load core rules, and a knowledge link map on the right.",
+        cap: "Shared project memory lives in small linked Markdown pages with always-load core rules, context budget meters, walk-test lint scoring, and a visual link map."
+      },
+      ko: {
+        title: "sdlc-kit · 프로젝트 위키",
+        src: "./assets/workspace-wiki-ko.webp",
+        alt: "왼쪽 계층별 서가 탐색과 오른쪽 컨텍스트 예산, 항상 읽는 핵심 규칙, 지식 연결 지도가 보이는 sdlc-kit 프로젝트 위키 화면.",
+        cap: "사람과 AI가 함께 읽는 프로젝트 기억을 작은 마크다운 페이지로 관리합니다. 항상 읽는 핵심 규칙, 컨텍스트 예산, 워크 테스트 점수, 지식 연결 지도를 한 화면에서 봅니다."
+      }
+    },
+    fullqa: {
+      en: {
+        title: "sdlc-kit · FullQA",
+        src: "./assets/workspace-fullqa-en.webp",
+        alt: "sdlc-kit FullQA dashboard showing a top-priority error alert banner, grouped status matrix, ready sign-in accounts, auto schedule switches, and four QA tiers.",
+        cap: "Four-tier automated QA pairs free uptime and sign-in checks with AI change checks and scheduled morning patrols, pinning failures at the top with reproduction steps and AI triage."
+      },
+      ko: {
+        title: "sdlc-kit · FullQA",
+        src: "./assets/workspace-fullqa-ko.webp",
+        alt: "상단 오류 경고 배너, 그룹별 정상 여부, 로그인 계정 준비 상태, 자동 예약 스위치, 4단계 자동 점검 카드가 보이는 sdlc-kit FullQA 화면.",
+        cap: "무료 접속·로그인 점검에 AI 변경 점검과 아침 순찰을 결합한 4단계 자동 QA입니다. 실패 항목은 재현 안내와 AI 유효성 확인 버튼과 함께 맨 위에 고정됩니다."
+      }
+    },
+    automation: {
+      en: {
+        title: "sdlc-kit · Automation",
+        src: "./assets/workspace-automation-en.webp",
+        alt: "sdlc-kit Automation view showing Today's 24-hour execution timeline with a live Now line, active worker lanes, and plain-language scheduled jobs.",
+        cap: "A 24-hour execution timeline tracks every scheduled job against a live Now hairline, alongside plain-language quality baselines, run history, and customizable review rules."
+      },
+      ko: {
+        title: "sdlc-kit · 자동화",
+        src: "./assets/workspace-automation-ko.webp",
+        alt: "오늘의 24시간 실행 타임라인, 현재 시각 기준선, 병렬 작업 레인, 쉬운 이름의 예약 실행 목록이 보이는 sdlc-kit 자동화 화면.",
+        cap: "오늘의 24시간 실행 타임라인에서 모든 예약 작업의 실행 시각과 상태를 한눈에 봅니다. 쉬운 이름의 일일 품질 기준선 점검과 판정 규칙 설정도 함께 제공합니다."
       }
     }
   };

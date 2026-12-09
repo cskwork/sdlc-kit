@@ -155,7 +155,9 @@ feature settled.
 
 `sdlc.sh dream --check` exits 10 once 3 slugs closed (shipped or dropped)
 since the last dream, or 14 days passed with at least one close — never with
-none — and prints the count, e.g. `due: 3/3 closes since <time>`.
+none — and prints the count, e.g. `due: 3/3 closes since <time>`. Run
+`sdlc.sh dream --force` to print a consolidation brief on demand during
+low-close weeks.
 `sdlc.sh dream` then prints a brief (`roles/dreamer.md`) for a fresh agent,
 recording nothing: it verifies memory against the code at HEAD and, for what
 happened in a session, against the slug's transcripts and `logs/`; fixes,
@@ -220,6 +222,12 @@ test with a deterministic layer (the evidence, no model) and an optional
 agent layer that replays without model calls on later rounds. The kit
 vendors e2e's agent guide (Apache-2.0, pinned) so it works offline;
 `adapters/e2e/update.sh [version]` refreshes it.
+
+`adapters/fullqa/` adds `qa_runner: fullqa` for portable 4-tier automated QA:
+free deterministic checks (Tier 1 uptime & page load, Tier 2 login & core
+menus) paired with budgeted, isolated OAuth LLM verification (Tier 3 diff-aware
+impact checks, Tier 4 scheduled non-prod morning patrol and locator healer).
+See [`adapters/fullqa/README.md`](adapters/fullqa/README.md).
 
 ## Shipping in stages
 
@@ -316,6 +324,9 @@ or archive. Its intent records `Follows:` and the parent's `Source:` when
 present. Status shows the links in text and in JSON as `parent` (slug or
 null) and `follow_ups` (array of slugs), including archived follow-ups.
 
+`sdlc.sh close <slug> shipped --no-change "<reason>"` closes a clean or
+duplicate ticket explicitly without requiring a synthetic diff.
+
 `sdlc.sh next <slug>` exits `0` ready, `10` needs a human, `20`
 blocked, `30` done. The scripts record and report; they never run a model. An
 unattended run ships no further than your recorded words allow — a local
@@ -338,20 +349,27 @@ node ~/sdlc-kit/todo/todo.mjs --ui tui,web        # any of tui, web, app
 node ~/sdlc-kit/todo/todo.mjs web --open          # web page only (unified workspace at /, classic board at /legacy)
 node ~/sdlc-kit/todo/todo.mjs add "Fix login ~/code/web https://acme.atlassian.net/browse/WEB-123" --by jira
 node ~/sdlc-kit/todo/todo.mjs next                # first Open item
+node ~/sdlc-kit/todo/todo.mjs list --json --no-sync # fast (<100ms) queue read without running sdlc.sh sync
 node ~/sdlc-kit/todo/todo.mjs take <id> --json    # one item a worker owns, with its replies
 ```
 
-As of **v3.16.0**, `/` opens the **Quiet Monolith unified workspace** in **English by default** with a **Language (`English` | `한국어`)** switcher in Settings (Bone Light / Obsidian Dark / System themes, 4-edge navigation dock, customizable detail open modes: sidebar, popup, or native Tauri new window, persisted atomically in `workspace.json` (`0600`)). The classic board remains available at `/legacy`.
+As of **v3.24.14**, `/` opens the **Quiet Monolith unified workspace** in **English by default** with a **Language (`English` | `한국어`)** switcher in Settings (Bone Light / Obsidian Dark / System themes, 4-edge navigation dock, customizable detail open modes: sidebar, popup, or native Tauri new window, persisted atomically in `workspace.json` (`0600`)). The classic board remains available at `/legacy`.
 
-| Decisions | Tasks (Kanban) | Advisors (`#roundtable`) |
+| Decisions | Tasks (Kanban) | Advisors (Split Desk Reader) |
 | :---: | :---: | :---: |
-| ![Decisions view](docs/assets/workspace-decisions-en.webp) | ![Tasks Kanban board](docs/assets/workspace-kanban-en.webp) | ![Advisors roundtable](docs/assets/workspace-advisors-en.webp) |
+| ![Decisions view](docs/assets/workspace-decisions-en.webp) | ![Tasks Kanban board](docs/assets/workspace-kanban-en.webp) | ![Advisors split desk reader](docs/assets/workspace-advisors-en.webp) |
 
-- **Decisions** opens first: triages approvals, choices, prototype gates, and blocks with AI recommendations, line-by-line document annotations (Plannotator), evidence screenshots, clickable ticket popup links (`KEY ↗`), read-only AI Ask streaming, and **Open Terminal** / **Copy command** actions (also available inside the Task Detail drawer, plus the `X` shortcut and a read-only copy chip for backticked commands inside waiting notes).
-- **Tasks** defaults to a **color-coded Kanban board** (with a one-click **List** switcher and **By status / By stage** `Intent · Plan · Build · Evidence · Deliver` grouping). Live working agents (`todo-working.json` heartbeats, active subtasks, or `#goals` stage records) pin to the top of columns with emerald cards, pulsing status badges, elapsed time, 5-segment stage rails, and an interactive stage filter bar.
-- **Advisors & Staged Goals (`#goals`)**: connects channels and 1:1 advisor DMs directly to your installed, signed-in `claude` and `codex` CLIs via `/api/advisor-chat` (streaming NDJSON, read-only project sandbox, per-advisor Claude `--resume` sessions, Codex rolling context summary compaction, and persistent per-thread history under `todo-advisor-chat/`). `#roundtable` seats all 11 advisors and automatically convenes 2–3 topic-relevant specialists when no `@mention` is used (`@rnd` and `@proto` default to `Claude Opus 5.5 medium`). `#goals` (`todo/autopilot.mjs`) is a staged goal tracker in `workspace.json` that steps through planned milestones (strategy/research → prototype), pauses strictly at the human `prototype_gate` (surfaced in the `/` Decisions inbox when stepped in the UI; running `node todo/autopilot.mjs tick` also syncs a `wait` gate—and post-approval completion—to `todo.md`), and tracks post-approval handoffs to completion (it tracks workflow state and gates; it does not run models, builds, or releases itself).
+| Project Wiki (ICM) | FullQA (4-Tier QA) | Automation (24h Timeline) |
+| :---: | :---: | :---: |
+| ![Project Wiki view](docs/assets/workspace-wiki-en.webp) | ![FullQA dashboard](docs/assets/workspace-fullqa-en.webp) | ![Automation 24-hour timeline](docs/assets/workspace-automation-en.webp) |
+
+- **Decisions** opens first: triages approvals, choices, environment actions, prototype gates, and blocks with a **5-stage progress strip** (`Intent · Plan · Build · Evidence · Deliver`), action-first environment/manual cards (tucking raw automation trace logs into Dev details), an **always-visible Judge "Why you are needed" callout**, clickable **AS-IS/TO-BE evidence screenshot lightbox**, AI recommendations, line-by-line document annotations (Plannotator), clickable ticket popup links (`KEY ↗`), read-only AI Ask streaming, and **Open Terminal** / **Copy command** actions (`X` shortcut).
+- **Tasks** defaults to a **status-first, priority-sorted Kanban board** (`By status` default, with one-click **By stage** and **List** switches). Live working agents (`todo-working.json` heartbeats) pin to the top of columns with emerald cards, elapsed time, and 5-segment stage rails. Under **Settings → Parallel agents**, tune live factory concurrency (`1–8` lanes) with real-time host CPU/RAM hardware-aware recommendations.
+- **Advisors & Staged Goals (`#goals`)**: opens on the **Proactive Advisors Split Desk Reader** (`todo/advisor-brief.mjs`), running scheduled read-only briefings (`weekday`, `every4h`, `morning`, `manual`) grounded in `.sdlc/memory`, open tickets, active repos, and redacted factory telemetry — surfacing priority-grouped findings with inline code/memory evidence and one-click **Add to to-do** (`Node + Rust /api/advisor-briefs` parity). On-demand `#roundtable` / 1:1 advisor CLI chats (`/api/advisor-chat`, `claude` / `codex`) and `#goals` (`todo/autopilot.mjs --mode real|simulate`) stay one click away.
 - **Prototypes** lets you try a proposed change in an interactive HTML draft before requesting implementation. [Review a prototype](#review-a-prototype-before-implementation)
-- **Automation & Skills**: displays live runner status, runs, alerts, and operational/ratchet health metrics from `todo-feed.json` (`health`), alongside workspace-stored schedule entries (`workspace.json`, where clicking run records a request timestamp), display-only local subscription quotas, Hermes profile discovery, and per-advisor common/role skill toggles.
+- **Project Wiki (`Wiki`)**: an ICM (interpretable context memory) reader, optimistic-SHA Markdown editor, and continuous-update desk for `.sdlc/memory/` (supporting verified symlinked `.sdlc` stores) with **Node + Rust `/api/wiki` parity**. Includes an L0/L1/L2/L3 shelf navigator, `## Core` always-load rule pinboard, context budget meters, pure-SVG hub/cluster/orphan link map, walk-test lint scoring, backlinks, and NDJSON-streaming **Update Wiki** / **Ask wiki**.
+- **FullQA (`FullQA`)**: a portable 4-tier automated QA dashboard (`todo/fullqa-bridge.mjs` + `fullqa` CLI, **Node + Rust `/api/fullqa` parity**) pairing free deterministic checks (Tier 1 Uptime & Page Load, Tier 2 Login & Core Menus) with subscription-OAuth AI checks (Tier 3 AI Change Check, Tier 4 Morning AI Patrol, default `08:00` with custom time & interval). Includes a top-priority error alert banner, grouped status matrix, 5-run stability trend dots, inline-accordion recent runs, app-agnostic **How to Reproduce** cards, CSP-safe `blob:` screenshot/DOM lightbox with 1-click image copy, 1-click **Verify with AI** validity triage, **Mark as Normal** fail→pass override with undo, single-check re-check, batch verify/resolve, 1-click noise ignore rules, and 1-click promotion to Decisions.
+- **Automation, Factory & Skills**: integrates the optional portable Python 3.11+ `factory/` subsystem ([`factory/README.md`](factory/README.md)), **Today's 24-hour execution timeline** (`00:00–24:00` with live `Now` hairline), plain-language Scheduled Jobs status board with a live **6-criterion Daily Quality Baseline tooltip**, native run-history drawer, **Judge** transparency & tunable policy/confidence thresholds, **Discoveries**, feed freshness indicator, display-only local quotas, Hermes profile discovery, and per-advisor common/role skill toggles.
 
 ### Review a prototype before implementation
 
@@ -509,7 +527,7 @@ feature driven through all four phases on a small CLI fixture. CI runs it on
 Linux, macOS and Windows. When `node` is on `PATH`, the selftest also runs the
 to-do suites (`node --test tests/todo*.test.mjs`).
 
-Last observed (2026-12-04, v3.15.0 CI on PR #125 — all 5 checks passed across Linux, macOS, and Windows: `selftest` + `app` builds and Rust/Node parity suites, [run 47253317329](https://github.com/cskwork/sdlc-kit/actions/runs/47253317329)).
+Last observed (2026-12-09, v3.24.14 CI on [PR #149](https://github.com/cskwork/sdlc-kit/pull/149) — all 5 checks passed across Linux, macOS, and Windows: `selftest` + `app` builds and Rust/Node parity suites, [run 48243766272](https://github.com/cskwork/sdlc-kit/actions/runs/48243766272)).
 The full selftest takes several minutes because it creates many throwaway git
 repositories.
 
