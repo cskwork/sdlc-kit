@@ -71,6 +71,7 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
     schedDailyTime: '08:00',
     authDrawerOpen: false,
     selectedRunId: '',
+    runCollapsed: false,
     focusedCheckId: '',
     artifactPreview: null,
     artifactLoading: false,
@@ -260,7 +261,10 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
         env: state.selectedEnv,
         tier,
       });
-      if (res.run?.runId) state.selectedRunId = res.run.runId;
+      if (res.run?.runId) {
+        state.selectedRunId = res.run.runId;
+        state.runCollapsed = false;
+      }
       const tierLabel = tier === 'quick' ? t('fullqa.quickRun', 'Quick Check (T1+T2)') : `Tier ${tier}`;
       toast?.(`${proj.id}/${state.selectedEnv} ${tierLabel}: ${statusText(res.run?.status)}`);
       await refresh();
@@ -1348,7 +1352,9 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
     }).join('');
 
     const visibleRuns = filteredRuns();
-    const selectedRun = visibleRuns.find(r => r.runId === state.selectedRunId) || visibleRuns[0] || null;
+    const selectedRun = state.runCollapsed
+      ? null
+      : (visibleRuns.find(r => r.runId === state.selectedRunId) || visibleRuns[0] || null);
     const filters = [
       ['all', t('fullqa.filterAll', 'All')],
       ['1', 'T1'],
@@ -1358,35 +1364,20 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
       ['failed', t('fullqa.filterFailed', 'Failed')],
     ];
 
-    const runsHtml = visibleRuns.length === 0
-      ? `<p class="fqa-muted fqa-empty-inline">${h(t('fullqa.noRuns', 'No runs recorded yet. Click Quick Check (T1+T2) above to run your first check.'))}</p>`
-      : `<ul class="fqa-runs">${visibleRuns.map(r => {
-        const effRun = effectiveRunStatus(r);
-        return `
-        <li>
-          <button type="button" class="fqa-run-row ${selectedRun?.runId === r.runId ? 'active' : ''}" data-fqa-select="${h(r.runId)}">
-            <span class="fqa-badge ${statusTone(effRun)}">${h(statusText(effRun))}</span>
-            <span class="fqa-run-id">${h(r.env)} · ${h(tierShort(r.tier))}</span>
-            <span class="fqa-run-sum">${h(formatRunSummary(r))}</span>
-            <span class="fqa-run-time mono">${h(fmtMs(r.durationMs))} · ${h(fmtAt(r.finishedAt))}</span>
-          </button>
-        </li>`;
-      }).join('')}</ul>`;
-
-    const detailHtml = selectedRun ? `<div class="fqa-detail">
+    const renderRunDetail = run => `<div class="fqa-detail">
       <div class="fqa-detail-head">
         <div>
-          <strong class="mono">${h(selectedRun.runId)}</strong>
-          <p class="fqa-muted">${h(formatRunSummary(selectedRun))}</p>
+          <strong class="mono">${h(run.runId)}</strong>
+          <p class="fqa-muted">${h(formatRunSummary(run))}</p>
         </div>
         <div class="fqa-detail-badges">
-          ${selectedRun.leakScan ? `<span class="fqa-badge ${selectedRun.leakScan.ok ? 'ok' : 'fail'}" data-tip="${h(t('fullqa.tipLeakScan', 'Post-run artifact scan verifying zero raw JWTs or secrets were saved'))}" title="${h(t('fullqa.tipLeakScan', 'Post-run artifact scan verifying zero raw JWTs or secrets were saved'))}">${selectedRun.leakScan.ok ? h(t('fullqa.leakClean', '0 leaks')) : 'LEAK'}</span>` : ''}
-          <span class="fqa-badge ${statusTone(effectiveRunStatus(selectedRun))}">${h(statusText(effectiveRunStatus(selectedRun)))}</span>
+          ${run.leakScan ? `<span class="fqa-badge ${run.leakScan.ok ? 'ok' : 'fail'}" data-tip="${h(t('fullqa.tipLeakScan', 'Post-run artifact scan verifying zero raw JWTs or secrets were saved'))}" title="${h(t('fullqa.tipLeakScan', 'Post-run artifact scan verifying zero raw JWTs or secrets were saved'))}">${run.leakScan.ok ? h(t('fullqa.leakClean', '0 leaks')) : 'LEAK'}</span>` : ''}
+          <span class="fqa-badge ${statusTone(effectiveRunStatus(run))}">${h(statusText(effectiveRunStatus(run)))}</span>
         </div>
       </div>
-      <ul class="fqa-checks">${sortChecksFailureFirst(selectedRun.checks, selectedRun).map(c => {
-        const eff = effectiveStatus(c, selectedRun);
-        const res = resolutionFor(selectedRun.runId, c.id);
+      <ul class="fqa-checks">${sortChecksFailureFirst(run.checks, run).map(c => {
+        const eff = effectiveStatus(c, run);
+        const res = resolutionFor(run.runId, c.id);
         const cleanDetail = stripAnsi(c.detail || '').replace(/\s+/g, ' ').trim();
         return `
         <li class="fqa-check-item" data-fqa-check-id="${h(c.id || '')}">
@@ -1395,29 +1386,46 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
               <span class="fqa-badge ${statusTone(eff)}">${h(statusText(eff))}</span>
               ${res ? `<span class="fqa-mini-pill ok">${h(res.status === 'recheck_passed' ? t('fullqa.resolvedRecheckChip', 'Re-check passed') : t('fullqa.resolvedUserChip', 'Confirmed normal'))}</span>` : ''}
               ${c.group ? `<span class="fqa-mini-pill">${h(c.group)}</span>` : ''}
-              ${renderTrendDots(c.id, selectedRun.env)}
+              ${renderTrendDots(c.id, run.env)}
               <span class="fqa-check-title">${h(c.title || c.id || '')}</span>
               <span class="fqa-check-acts">
                 <span class="fqa-muted mono">${h(fmtMs(c.durationMs))}</span>
-                ${c.evidence?.screenshot ? `<button type="button" class="fqa-btn-ghost" data-fqa-art="${h(selectedRun.runId)}" data-fqa-file="${h(c.evidence.screenshot)}" data-fqa-title="${h(c.title || c.id || '')}">${h(t('fullqa.viewShot', 'Screenshot'))}</button>` : ''}
-                ${c.evidence?.snapshot ? `<button type="button" class="fqa-btn-ghost" data-fqa-art="${h(selectedRun.runId)}" data-fqa-file="${h(c.evidence.snapshot)}" data-fqa-title="${h(c.title || c.id || '')}">${h(t('fullqa.viewDom', 'DOM'))}</button>` : ''}
+                ${c.evidence?.screenshot ? `<button type="button" class="fqa-btn-ghost" data-fqa-art="${h(run.runId)}" data-fqa-file="${h(c.evidence.screenshot)}" data-fqa-title="${h(c.title || c.id || '')}">${h(t('fullqa.viewShot', 'Screenshot'))}</button>` : ''}
+                ${c.evidence?.snapshot ? `<button type="button" class="fqa-btn-ghost" data-fqa-art="${h(run.runId)}" data-fqa-file="${h(c.evidence.snapshot)}" data-fqa-title="${h(c.title || c.id || '')}">${h(t('fullqa.viewDom', 'DOM'))}</button>` : ''}
               </span>
             </div>
             ${cleanDetail ? `<p class="fqa-check-detail">${h(cleanDetail)}</p>` : ''}
           </div>
-          ${renderReproBlock(c, selectedRun, { expanded: eff === 'failed' || Boolean(res) })}
+          ${renderReproBlock(c, run, { expanded: eff === 'failed' || Boolean(res) })}
         </li>`;
       }).join('')}</ul>
-      ${(selectedRun.newSideEffects || []).length > 0 ? `<div class="fqa-warn-box">
-        <strong>${h(t('fullqa.newSideEffects', 'New Side Effects'))} (${selectedRun.newSideEffects.length})</strong>
-        <ul>${selectedRun.newSideEffects.map(s => `<li>[${h(s.kind)}] ${h(s.message)}</li>`).join('')}</ul>
+      ${(run.newSideEffects || []).length > 0 ? `<div class="fqa-warn-box">
+        <strong>${h(t('fullqa.newSideEffects', 'New Side Effects'))} (${run.newSideEffects.length})</strong>
+        <ul>${run.newSideEffects.map(s => `<li>[${h(s.kind)}] ${h(s.message)}</li>`).join('')}</ul>
       </div>` : ''}
-      ${(selectedRun.ignoredSideEffects || []).length > 0 ? `<details class="fqa-ignored">
-        <summary>${h(t('fullqa.ignoredSideEffects', 'Ignored known noise'))} (${selectedRun.ignoredSideEffects.length})</summary>
-        <ul>${selectedRun.ignoredSideEffects.map(s => `<li>[${h(s.kind)}] ${h(s.message)}</li>`).join('')}</ul>
+      ${(run.ignoredSideEffects || []).length > 0 ? `<details class="fqa-ignored">
+        <summary>${h(t('fullqa.ignoredSideEffects', 'Ignored known noise'))} (${run.ignoredSideEffects.length})</summary>
+        <ul>${run.ignoredSideEffects.map(s => `<li>[${h(s.kind)}] ${h(s.message)}</li>`).join('')}</ul>
       </details>` : ''}
-      ${renderIgnoreManager()}
-    </div>` : '';
+    </div>`;
+
+    const runsHtml = visibleRuns.length === 0
+      ? `<p class="fqa-muted fqa-empty-inline">${h(t('fullqa.noRuns', 'No runs recorded yet. Click Quick Check (T1+T2) above to run your first check.'))}</p>`
+      : `<ul class="fqa-runs">${visibleRuns.map(r => {
+        const effRun = effectiveRunStatus(r);
+        const isOpen = selectedRun?.runId === r.runId;
+        return `
+        <li class="fqa-run-item ${isOpen ? 'is-open' : ''}" data-fqa-run-item="${h(r.runId)}">
+          <button type="button" class="fqa-run-row ${isOpen ? 'active' : ''}" data-fqa-select="${h(r.runId)}" aria-expanded="${isOpen ? 'true' : 'false'}">
+            <span class="fqa-badge ${statusTone(effRun)}">${h(statusText(effRun))}</span>
+            <span class="fqa-run-id">${h(r.env)} · ${h(tierShort(r.tier))}</span>
+            <span class="fqa-run-sum">${h(formatRunSummary(r))}</span>
+            <span class="fqa-run-time mono">${h(fmtMs(r.durationMs))} · ${h(fmtAt(r.finishedAt))}</span>
+            <span class="fqa-run-chev" aria-hidden="true">▾</span>
+          </button>
+          ${isOpen ? renderRunDetail(r) : ''}
+        </li>`;
+      }).join('')}</ul>`;
 
     const propsHtml = state.proposals.length === 0
       ? `<p class="fqa-muted fqa-empty-inline">${h(t('fullqa.noProposals', 'No pending AI suggestions.'))}</p>`
@@ -1469,7 +1477,7 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
             </div>
           </div>
           ${runsHtml}
-          ${detailHtml}
+          ${renderIgnoreManager()}
         </section>
         <section class="fqa-card">
           <div class="fqa-card-head">
@@ -1488,7 +1496,8 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
       const next = currentProject();
       state.selectedEnv = next?.envs?.[0] || '';
       state.selectedRunId = '';
-      state.artifactPreview = null;
+      state.runCollapsed = false;
+      clearArtifactPreview();
       state.authDrawerOpen = false;
       await loadProjectDetails(state.selectedProject, state.selectedEnv).catch(err => { state.error = err.message; });
       draw();
@@ -1496,6 +1505,7 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
     for (const btn of root.querySelectorAll('[data-fqa-env]')) {
       btn.addEventListener('click', async () => {
         state.selectedEnv = btn.dataset.fqaEnv;
+        state.runCollapsed = false;
         state.authDrawerOpen = false;
         await loadProjectDetails(state.selectedProject, state.selectedEnv).catch(err => { state.error = err.message; });
         draw();
@@ -1557,24 +1567,45 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
     for (const btn of root.querySelectorAll('[data-fqa-filter]')) {
       btn.addEventListener('click', () => {
         state.runFilter = btn.dataset.fqaFilter;
+        state.runCollapsed = false;
         draw();
       });
     }
     for (const btn of root.querySelectorAll('[data-fqa-select]')) {
       btn.addEventListener('click', () => {
-        state.selectedRunId = btn.dataset.fqaSelect;
+        const targetId = btn.dataset.fqaSelect || '';
+        const currentlyOpenId = state.runCollapsed ? '' : (selectedRun?.runId || '');
+        if (targetId && targetId === currentlyOpenId) {
+          state.runCollapsed = true;
+          state.focusedCheckId = '';
+          clearArtifactPreview();
+          draw();
+          return;
+        }
+        state.selectedRunId = targetId;
+        state.runCollapsed = false;
         state.focusedCheckId = '';
         clearArtifactPreview();
         draw();
+        const esc = globalThis.CSS?.escape ? globalThis.CSS.escape(targetId) : targetId;
+        const itemEl = root.querySelector(`[data-fqa-run-item="${esc}"]`);
+        const rect = itemEl?.getBoundingClientRect?.();
+        const vh = globalThis.window?.innerHeight || 900;
+        if (rect && (rect.top < 12 || rect.top > vh - 120)) {
+          itemEl.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+        }
       });
     }
     root.querySelector('#fqa-alert-filter-failed')?.addEventListener('click', () => {
       state.runFilter = 'failed';
       const firstFailed = state.runs.find(r => r.status === 'failed' && (!state.selectedEnv || r.env === state.selectedEnv));
       if (firstFailed) state.selectedRunId = firstFailed.runId;
+      state.runCollapsed = false;
       state.focusedCheckId = '';
       draw();
-      root.querySelector('.fqa-detail')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      const esc = globalThis.CSS?.escape ? globalThis.CSS.escape(state.selectedRunId) : state.selectedRunId;
+      const target = (state.selectedRunId && root.querySelector(`[data-fqa-run-item="${esc}"]`)) || root.querySelector('.fqa-detail');
+      target?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
     });
     root.querySelector('#fqa-alert-rerun')?.addEventListener('click', ev => {
       const raw = ev.currentTarget.dataset.fqaRerunTier;
@@ -1596,12 +1627,15 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
       btn.addEventListener('click', () => {
         state.runFilter = 'all';
         state.selectedRunId = btn.dataset.fqaJumpRun || '';
+        state.runCollapsed = false;
         state.focusedCheckId = btn.dataset.fqaJumpCheck || '';
-        state.artifactPreview = null;
+        clearArtifactPreview();
         draw();
+        const escCheck = globalThis.CSS?.escape ? globalThis.CSS.escape(state.focusedCheckId) : state.focusedCheckId;
+        const escRun = globalThis.CSS?.escape ? globalThis.CSS.escape(state.selectedRunId) : state.selectedRunId;
         const target = state.focusedCheckId
-          ? root.querySelector(`[data-fqa-check-id="${CSS?.escape ? CSS.escape(state.focusedCheckId) : state.focusedCheckId}"]`)
-          : root.querySelector('.fqa-detail');
+          ? root.querySelector(`[data-fqa-check-id="${escCheck}"]`)
+          : ((state.selectedRunId && root.querySelector(`[data-fqa-run-item="${escRun}"]`)) || root.querySelector('.fqa-detail'));
         target?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
       });
     }
@@ -1609,12 +1643,14 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
       btn.addEventListener('click', async () => {
         state.runFilter = 'all';
         state.selectedRunId = btn.dataset.fqaJumpArt || '';
+        state.runCollapsed = false;
         await loadArtifact(state.selectedRunId, btn.dataset.fqaJumpFile, btn.dataset.fqaTitle || '');
       });
     }
     for (const btn of root.querySelectorAll('[data-fqa-env-jump]')) {
       btn.addEventListener('click', async () => {
         state.selectedEnv = btn.dataset.fqaEnvJump;
+        state.runCollapsed = false;
         state.authDrawerOpen = false;
         state.focusedCheckId = '';
         await loadProjectDetails(state.selectedProject, state.selectedEnv).catch(err => { state.error = err.message; });

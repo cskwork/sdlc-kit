@@ -290,8 +290,8 @@
   flex: none;
 }
 
-.fqa-int-select,
-.fqa-time-input {
+.fqa-sched-controls .fqa-int-select,
+.fqa-sched-controls .fqa-time-input {
   inline-size: auto;
   min-block-size: 32px;
   block-size: 32px;
@@ -303,7 +303,7 @@
   font-size: 13px;
 }
 
-.fqa-int-select {
+.fqa-sched-controls .fqa-int-select {
   padding-inline-end: 28px;
   background-position: calc(100% - 15px) 54%, calc(100% - 9px) 54%;
 }
@@ -377,23 +377,54 @@
   margin-top: 12px;
 }
 
+.fqa-run-item {
+  border: 1px solid var(--hair);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  overflow: hidden;
+  scroll-margin-top: 16px;
+  transition: border-color .15s var(--ease);
+}
+
+.fqa-run-item.is-open {
+  border-color: color-mix(in oklab, var(--accent-dot) 65%, var(--hair));
+  background: var(--raised);
+}
+
 .fqa-run-row {
   width: 100%;
   display: grid;
-  grid-template-columns: auto auto 1fr auto;
+  grid-template-columns: auto auto 1fr auto auto;
   gap: 10px;
   align-items: center;
   padding: 9px 11px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--hair);
-  background: var(--bg);
-  transition: background .15s var(--ease), border-color .15s var(--ease);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  transition: background .15s var(--ease);
 }
 
 .fqa-run-row:hover { background: var(--hover); }
+.fqa-run-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 .fqa-run-row.active {
-  border-color: var(--accent-dot);
   background: var(--accent-tint);
+  border-bottom: 1px solid var(--hair);
+}
+
+.fqa-run-chev {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1;
+  transform: rotate(-90deg);
+  transition: transform .15s var(--ease), color .15s var(--ease);
+}
+
+.fqa-run-row.active .fqa-run-chev {
+  transform: rotate(0deg);
+  color: var(--ink);
 }
 
 .fqa-run-id { font-size: 12px; font-weight: 600; color: var(--ink); }
@@ -401,9 +432,10 @@
 .fqa-run-time { font-size: 11px; color: var(--ink-2); }
 
 .fqa-detail {
-  margin-top: 14px;
-  padding-top: 14px;
-  border-top: 1px solid var(--hair);
+  margin-top: 0;
+  padding: 12px 12px 14px;
+  border-top: 0;
+  background: var(--raised);
 }
 
 .fqa-check-row {
@@ -759,6 +791,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  scroll-margin-top: 16px;
 }
 
 .fqa-alert-repro-tags {

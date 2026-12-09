@@ -1558,7 +1558,7 @@ test('job observability: real states, honest marks and counts from live inputs o
 
   const r = by.ratchet;
   assert.equal(r.status, 'fail');
-  assert.equal(r.failReason, '래칫 지표 1/2개 기준선 초과');
+  assert.equal(r.failReason, '품질 지표 1/2개 기준선 초과');
   assert.equal(r.summary, r.failReason);
   assert.equal(r.cause, 'lint warnings 12 > 10');
   assert.ok(r.rawSources.some(x => x.label === 'feed.health · 래칫'));
@@ -1637,7 +1637,7 @@ test('job observability: quota auth errors, brief states and English copy', () =
   const enBy = Object.fromEntries(en.map(j => [j.id, j]));
   assert.equal(enBy['worker-tick'].liveStep, 'PROJ-1 and 1 more running');
   assert.equal(enBy['prod-scout'].summary, 'Judge rejected · shadow mode · daily 0/1 · weekly 0/3');
-  assert.equal(enBy.ratchet.failReason, '1/2 ratchet metrics over baseline');
+  assert.equal(enBy.ratchet.failReason, '1/2 quality metrics over baseline');
   assert.equal(enBy.quota.summary, 'claude · weekly 42% · 5h 12%');
   assert.equal(enBy['advisor-brief'].summary, '2 advice · 3 all clear · 1 advice to read');
 
@@ -1900,7 +1900,7 @@ test('job observability v3.21 r2: ratchet needs positive measured evidence befor
   })).jobs.find(j => j.id === 'ratchet');
   const uninit = ratchet([{ label: 'Uninitialized', value: 'no baseline yet' }]);
   assert.equal(uninit.status, 'idle', 'Uninitialized measured nothing');
-  assert.notEqual(uninit.summary, '래칫 지표 1개 모두 기준선 안');
+  assert.notEqual(uninit.summary, '품질 지표 1개 모두 기준선 안');
   const ko = ratchet([{ label: '미초기화', value: '' }]);
   assert.equal(ko.status, 'idle');
   const failed = ratchet([{ label: 'lint warnings', value: 'Measurement failed', level: 'warn' }]);
@@ -1910,7 +1910,7 @@ test('job observability v3.21 r2: ratchet needs positive measured evidence befor
   assert.equal(failText.status, 'fail');
   const measured = ratchet([{ label: 'tsc errors', value: '0', level: 'ok' }]);
   assert.equal(measured.status, 'ok', 'a metric named "errors" with an ok level is a measurement');
-  assert.equal(measured.summary, '래칫 지표 1개 모두 기준선 안');
+  assert.equal(measured.summary, '품질 지표 1개 모두 기준선 안');
   const explicit = ratchet([{ label: 'Uninitialized', value: '' }], { ratchet: { status: 'ok', startedAt: decAt(8, 7, 40), finishedAt: decAt(8, 7, 41) } });
   assert.equal(explicit.status, 'idle', 'factory-ratchet check exits 0 on an unmeasured report: its ok never vouches for Uninitialized rows');
 });
@@ -1972,13 +1972,13 @@ test('job observability v3.21 r3: ratchet is healthy only on verified level "ok"
   });
   const unknown = ratchet([{ label: 'lint warnings', value: 'Unknown', level: null }, { label: 'tsc errors', value: 'Unknown', level: null }]);
   assert.equal(unknown.status, 'idle', 'unmeasured rows are never healthy, even when the ratchet job exited ok');
-  assert.notEqual(unknown.summary, '래칫 지표 2개 모두 기준선 안');
+  assert.notEqual(unknown.summary, '품질 지표 2개 모두 기준선 안');
   assert.equal(ratchet([{ label: 'Uninitialized', value: 'Uninitialized', level: null }]).status, 'idle');
   const mixed = ratchet([{ label: 'lint warnings', value: '3', level: 'ok' }, { label: 'tsc errors', value: 'Unknown', level: null }]);
   assert.equal(mixed.status, 'idle', 'one unknown metric keeps the verdict open');
   const all = ratchet([{ label: 'lint warnings', value: '3', level: 'ok' }, { label: 'tsc errors', value: '0', level: 'ok' }]);
   assert.equal(all.status, 'ok');
-  assert.equal(all.summary, '래칫 지표 2개 모두 기준선 안');
+  assert.equal(all.summary, '품질 지표 2개 모두 기준선 안');
   assert.equal(ratchet([{ label: 'lint warnings', value: '3', level: 'ok' }, { label: 'tsc errors', value: 'Measurement failed', level: 'warn' }]).status, 'fail');
   assert.equal(ratchet([{ label: 'lint warnings', value: '12 > 10', level: 'bad' }]).status, 'fail');
   assert.equal(ratchet(null).status, 'ok', 'no metric rows at all: the job status is the only evidence');
@@ -2228,4 +2228,31 @@ test('decision card filters raw machine log notes, compacts env-action cards, de
     model.stageProgress?.steps.map(s => [s.id, s.state]),
     [['intent', 'done'], ['plan', 'done'], ['build', 'done'], ['evidence', 'done'], ['deliver', 'current']],
   );
+});
+
+test('judge humanNeeded renders always visible outside collapsed judge-fold and verdict details', () => {
+  const app = readFileSync(new URL('../todo/workspace/app.js', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../todo/workspace/styles.css', import.meta.url), 'utf8');
+  assert.match(app, /function judgeHumanNeededHtml\(v\)[\s\S]*?data-testid="judge-human-needed"/);
+  assert.match(app, /function verdictItemHtml\(v, idx\)[\s\S]*?\$\{judgeHumanNeededHtml\(v\)\}[\s\S]*?\$\{verdictFoldHtml\(v, keepKey, \{ skipHumanNeeded: true \}\)\}/);
+  assert.match(app, /function judgeFoldHtml\(item, scope\)[\s\S]*?const humanHtml = judgeHumanNeededHtml\(v\);[\s\S]*?return humanHtml \? `<div class="judge-block" data-testid="judge-block">\$\{humanHtml\}\$\{detailsHtml\}<\/div>` : detailsHtml;/);
+  assert.match(app, /const hasJudgeHumanNeeded = Boolean\(judgeVerdictsForKey\(S\.feed, jKey\)\[0\]\?\.humanNeeded\);/);
+  assert.match(app, /\$\{!dm\.compactContext \|\| hasJudgeHumanNeeded \? jFoldHtml : ''\}/);
+  assert.match(css, /\.judge-human-needed\s*\{/);
+  assert.doesNotMatch(css, /1\.5px/);
+});
+
+test('automation schedule renames jargon defaults and migrates saved legacy names', () => {
+  const app = readFileSync(new URL('../todo/workspace/app.js', import.meta.url), 'utf8');
+  const defs = readFileSync(new URL('../todo/workspace/defaults.js', import.meta.url), 'utf8');
+  assert.match(defs, /\['worker-tick', '할 일 자동 진행'/);
+  assert.match(defs, /\['ratchet', '일일 품질 기준선 점검'/);
+  assert.match(defs, /\['quota', 'AI 사용량·한도 확인'/);
+  assert.match(defs, /\['todo-worker', '대기 작업 실행'/);
+  assert.match(app, /const LEGACY_SCHED_NAMES\s*=\s*\{[\s\S]*?'워커 틱'[\s\S]*?'일일 메트릭 래칫 점검'[\s\S]*?'구독 한도 폴링'/);
+  assert.match(defs, /하루 사람 결정 수·무진전 실행 비율/);
+  assert.match(app, /function ratchetTipLines\(rec\)/);
+  assert.match(app, /obs\.ratchetTipHead/);
+  const css = readFileSync(new URL('../todo/workspace/styles.css', import.meta.url), 'utf8');
+  assert.match(css, /\.job-tip\s*\{[\s\S]*?white-space:\s*pre-line/);
 });
