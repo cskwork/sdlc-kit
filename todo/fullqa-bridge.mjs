@@ -167,7 +167,7 @@ export async function fullqaRequest(file, request, options = {}) {
     const env = validId(request.env, 'env');
     if (request.tier === 'quick') {
       const t1 = runCli(bin, ['run', '--project', project, '--env', env, '--tier', '1', '--json'], { timeoutMs: 90000, searchPath: options.searchPath }).data;
-      const t2 = runCli(bin, ['run', '--project', project, '--env', env, '--tier', '2', '--json'], { timeoutMs: 120000, searchPath: options.searchPath }).data;
+      const t2 = runCli(bin, ['run', '--project', project, '--env', env, '--tier', '2', '--json'], { timeoutMs: 180000, searchPath: options.searchPath }).data;
       return { ok: true, runs: [t1, t2], run: t2 };
     }
     const tier = Number(request.tier);
@@ -176,7 +176,7 @@ export async function fullqaRequest(file, request, options = {}) {
     if (request.diffRef && typeof request.diffRef === 'string' && /^[a-zA-Z0-9._/~^:-]{1,80}$/.test(request.diffRef)) {
       args.push('--diff-ref', request.diffRef);
     }
-    const { data } = runCli(bin, args, { timeoutMs: 175000, searchPath: options.searchPath });
+    const { data } = runCli(bin, args, { timeoutMs: 200000, searchPath: options.searchPath });
     return { ok: true, run: data };
   }
 
@@ -200,7 +200,18 @@ export async function fullqaRequest(file, request, options = {}) {
     const tier = Number(request.tier);
     if (![1, 4].includes(tier)) throw bad(400, 'schedule tier must be 1 or 4');
     const action = request.enabled ? 'install' : 'uninstall';
-    const { data } = runCli(bin, ['schedule', action, '--project', project, '--env', env, '--tier', String(tier), '--json'], {
+    const args = ['schedule', action, '--project', project, '--env', env, '--tier', String(tier), '--json'];
+    if (request.enabled && tier === 4 && request.time !== undefined) {
+      const time = String(request.time).trim();
+      if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) throw bad(400, 'invalid time (expected HH:MM)');
+      args.push('--time', time);
+    }
+    if (request.enabled && tier === 1 && request.intervalMin !== undefined) {
+      const mins = Number(request.intervalMin);
+      if (!Number.isInteger(mins) || mins < 5 || mins > 1440) throw bad(400, 'invalid intervalMin (5..1440)');
+      args.push('--interval-min', String(mins));
+    }
+    const { data } = runCli(bin, args, {
       timeoutMs: 15000,
       searchPath: options.searchPath,
     });
@@ -217,11 +228,13 @@ export async function fullqaRequest(file, request, options = {}) {
     const propFile = path.resolve(fullqaHome(), 'projects', project, 'proposals', `${proposalId}.json`);
     if (!fs.existsSync(propFile)) throw bad(404, 'proposal not found');
     const proposal = JSON.parse(fs.readFileSync(propFile, 'utf8'));
-    const title = `[FullQA ${proposal.kind || 'proposal'}] ${project}/${proposal.env || 'dev'}: ${proposal.title || proposalId}`.slice(0, 180);
+    const kindLabel = proposal.kind === 'locator-heal' ? '화면 경로 수정' : '자동 테스트 추가';
+    const cleanTitle = String(proposal.title || proposalId).replace(/^\[Tier\s*\d+[^\]]*\]\s*/i, '').trim();
+    const title = `[QA ${kindLabel}] ${project}/${proposal.env || 'dev'} · ${cleanTitle}`.slice(0, 180);
     const created = await core.add(file, title, { exactTitle: true, uniqueEvent: `fullqa:${project}:${proposalId}` });
     const createdId = created.id;
     await core.update(file, createdId, item => {
-      item.waiting = `Review FullQA proposal ${proposalId} before applying`;
+      item.waiting = `QA 제안(${kindLabel})을 검토하고 적용 여부를 결정해 주세요`;
       item.notes = [
         item.notes,
         `FullQA proposal: ${propFile}`,
