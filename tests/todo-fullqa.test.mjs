@@ -643,3 +643,111 @@ test('createFullqaView supports fail-to-pass resolution + undo, single recheck, 
   assert.doesNotMatch(root.innerHTML, /\bonclick=/i);
   assert.doesNotMatch(root.innerHTML, /\bstyle=/i);
 });
+
+test('createFullqaView expands run detail inline directly beneath the clicked run row and toggles collapse', async () => {
+  const selectHandlers = new Map();
+  const api = async (url, opts = {}) => {
+    if (url === '/api/fullqa' && (!opts.method || opts.method === 'GET')) {
+      return {
+        installed: true,
+        projects: [{
+          id: 'app',
+          name: 'Demo App',
+          envs: ['staging'],
+          latest: {
+            'staging:tier2': { status: 'failed', counts: { total: 1, passed: 0, failed: 1, skipped: 0 }, summary: '0 passed, 1 failed', durationMs: 1200, finishedAt: '2026-12-09T05:10:00Z' },
+          },
+        }],
+        oauth: { claude: { loggedIn: true }, codex: { loggedIn: true } },
+        budget: { runs: 0, tokens: 0 },
+      };
+    }
+    if (url === '/api/fullqa' && opts.body?.op === 'runs') {
+      return {
+        project: 'app',
+        runs: [
+          {
+            runId: 'staging-t2-002',
+            env: 'staging',
+            tier: 2,
+            status: 'failed',
+            counts: { total: 1, passed: 0, failed: 1, skipped: 0 },
+            summary: '0 passed, 1 failed',
+            durationMs: 1200,
+            finishedAt: '2026-12-09T05:10:00Z',
+            checks: [{ id: 'CHK-1', group: 'Core', title: 'Dashboard', status: 'failed', detail: 'HTTP 500', durationMs: 1000 }],
+            leakScan: { ok: true, leakCount: 0 },
+          },
+          {
+            runId: 'staging-t2-001',
+            env: 'staging',
+            tier: 2,
+            status: 'passed',
+            counts: { total: 1, passed: 1, failed: 0, skipped: 0 },
+            summary: '1 passed, 0 failed',
+            durationMs: 900,
+            finishedAt: '2026-12-09T04:10:00Z',
+            checks: [{ id: 'CHK-1', group: 'Core', title: 'Dashboard', status: 'passed', detail: 'ok', durationMs: 900 }],
+            leakScan: { ok: true, leakCount: 0 },
+          },
+        ],
+        verifications: {},
+        resolutions: {},
+        ignoreRules: { console: [], pageerror: [], network: [], business: [] },
+        proposals: [],
+        creds: { project: 'app', env: 'staging', authKind: 'none', ready: true, fields: [] },
+        schedules: { tier1: { installed: false, loaded: false }, tier4: { installed: false, loaded: false } },
+      };
+    }
+    throw new Error(`Unexpected call: ${url}`);
+  };
+
+  const root = {
+    innerHTML: '',
+    querySelector: () => null,
+    querySelectorAll: sel => {
+      if (sel === '[data-fqa-select]') {
+        selectHandlers.clear();
+        return ['staging-t2-002', 'staging-t2-001'].map(runId => ({
+          dataset: { fqaSelect: runId },
+          addEventListener: (ev, fn) => { if (ev === 'click') selectHandlers.set(runId, fn); },
+        }));
+      }
+      return [];
+    },
+  };
+
+  const view = createFullqaView(root, {
+    api,
+    h: s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
+    icon: name => `<svg data-icon="${name}"></svg>`,
+    viewHead: (id, title, sub, actions = '') => `<header id="h-${id}">${title}${sub}${actions}</header>`,
+    toast: () => {},
+    tr: k => wsT('ko', k),
+  });
+
+  await view.refresh();
+  // Initially first run (staging-t2-002) expands inline BEFORE second run (staging-t2-001)
+  const firstItemIdx = root.innerHTML.indexOf('data-fqa-run-item="staging-t2-002"');
+  const detailIdx = root.innerHTML.indexOf('class="fqa-detail"');
+  const secondItemIdx = root.innerHTML.indexOf('data-fqa-run-item="staging-t2-001"');
+  assert.ok(firstItemIdx > 0 && detailIdx > firstItemIdx && detailIdx < secondItemIdx, 'detail must render inline inside the first run item before the second run item');
+  assert.match(root.innerHTML, /data-fqa-select="staging-t2-002" aria-expanded="true"/);
+  assert.match(root.innerHTML, /data-fqa-select="staging-t2-001" aria-expanded="false"/);
+
+  // Clicking second run expands detail inline inside second run item
+  selectHandlers.get('staging-t2-001')();
+  const secondItemIdx2 = root.innerHTML.indexOf('data-fqa-run-item="staging-t2-001"');
+  const detailIdx2 = root.innerHTML.indexOf('class="fqa-detail"');
+  assert.ok(detailIdx2 > secondItemIdx2, 'detail must move inline beneath the newly clicked run');
+  assert.match(root.innerHTML, /data-fqa-select="staging-t2-002" aria-expanded="false"/);
+  assert.match(root.innerHTML, /data-fqa-select="staging-t2-001" aria-expanded="true"/);
+
+  // Clicking already-open run collapses it while keeping ignore manager accessible
+  selectHandlers.get('staging-t2-001')();
+  assert.equal(root.innerHTML.indexOf('class="fqa-detail"'), -1, 'clicking active run must collapse detail');
+  assert.match(root.innerHTML, /data-fqa-select="staging-t2-001" aria-expanded="false"/);
+  assert.match(root.innerHTML, /class="fqa-ignore-mgr"/);
+  assert.doesNotMatch(root.innerHTML, /\bonclick=/i);
+  assert.doesNotMatch(root.innerHTML, /\bstyle=/i);
+});

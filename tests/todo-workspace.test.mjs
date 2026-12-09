@@ -2229,3 +2229,15 @@ test('decision card filters raw machine log notes, compacts env-action cards, de
     [['intent', 'done'], ['plan', 'done'], ['build', 'done'], ['evidence', 'done'], ['deliver', 'current']],
   );
 });
+
+test('judge humanNeeded renders always visible outside collapsed judge-fold and verdict details', () => {
+  const app = readFileSync(new URL('../todo/workspace/app.js', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../todo/workspace/styles.css', import.meta.url), 'utf8');
+  assert.match(app, /function judgeHumanNeededHtml\(v\)[\s\S]*?data-testid="judge-human-needed"/);
+  assert.match(app, /function verdictItemHtml\(v, idx\)[\s\S]*?\$\{judgeHumanNeededHtml\(v\)\}[\s\S]*?\$\{verdictFoldHtml\(v, keepKey, \{ skipHumanNeeded: true \}\)\}/);
+  assert.match(app, /function judgeFoldHtml\(item, scope\)[\s\S]*?const humanHtml = judgeHumanNeededHtml\(v\);[\s\S]*?return humanHtml \? `<div class="judge-block" data-testid="judge-block">\$\{humanHtml\}\$\{detailsHtml\}<\/div>` : detailsHtml;/);
+  assert.match(app, /const hasJudgeHumanNeeded = Boolean\(judgeVerdictsForKey\(S\.feed, jKey\)\[0\]\?\.humanNeeded\);/);
+  assert.match(app, /\$\{!dm\.compactContext \|\| hasJudgeHumanNeeded \? jFoldHtml : ''\}/);
+  assert.match(css, /\.judge-human-needed\s*\{/);
+  assert.doesNotMatch(css, /1\.5px/);
+});

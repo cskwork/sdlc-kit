@@ -1137,8 +1137,10 @@ function renderDecisionDetail(item) {
       ${dm.contextFacts.map(f => `<div class="decision-fact"><dt>${h(f.label)}</dt><dd>${h(f.text)}</dd></div>`).join('')}
     </dl>` : '';
   const evGalleryHtml = evidenceGalleryHtml(allEvImgs, { heading: tr('ev.title') });
+  const jKey = ticketOf(item) || item?.link?.label || ti?.label || '';
+  const hasJudgeHumanNeeded = Boolean(judgeVerdictsForKey(S.feed, jKey)[0]?.humanNeeded);
   const jFoldHtml = judgeFoldHtml(item, 'decision');
-  const bgBlocksHtml = [factsHtml, evGalleryHtml, jFoldHtml].filter(Boolean).join('');
+  const bgBlocksHtml = [factsHtml, evGalleryHtml, hasJudgeHumanNeeded ? '' : jFoldHtml].filter(Boolean).join('');
   const bgKey = `bg:${item.id}`;
   const askKicker = dm.cardVariant === 'env' ? tr('inbox.askKickerEnv') : tr('inbox.askKicker');
 
@@ -1187,7 +1189,7 @@ function renderDecisionDetail(item) {
             </details>` : ''}
         </div>` : ''}
 
-      ${!dm.compactContext ? jFoldHtml : ''}
+      ${!dm.compactContext || hasJudgeHumanNeeded ? jFoldHtml : ''}
 
       ${renderTerminalCard(item, { stepped: hasStep2, primary: !isGateAction })}
 
@@ -3041,11 +3043,19 @@ function judgePillHtml(feedJudge, liveJudge) {
   </button>`;
 }
 
+function judgeHumanNeededHtml(v) {
+  if (!v?.humanNeeded) return '';
+  return `<div class="judge-human-needed" data-testid="judge-human-needed">
+    <p class="judge-human-kicker">${h(tr('judge.humanNeeded'))}</p>
+    <p class="judge-human-text plain-text">${h(v.humanNeeded)}</p>
+  </div>`;
+}
+
 function verdictFoldHtml(v, keepKey, labels = {}) {
   const rows = [
     [labels.against || tr('judge.against'), v.against],
     [labels.why || tr('judge.why'), v.why],
-    [labels.humanNeeded || tr('judge.humanNeeded'), v.humanNeeded],
+    ...(labels.skipHumanNeeded ? [] : [[labels.humanNeeded || tr('judge.humanNeeded'), v.humanNeeded]]),
     ...(labels.extra || []),
   ].filter(([, text]) => text);
   if (!rows.length) return '';
@@ -3073,7 +3083,8 @@ function verdictItemHtml(v, idx) {
       ${v.title ? `<span class="verdict-title">${h(v.title)}</span>` : ''}
       <span class="verdict-badges">${verdictBadgesHtml(v)}</span>
       ${v.option ? `<span class="meta">${h(tr('judge.option', { opt: v.option }))}</span>` : ''}
-      ${verdictFoldHtml(v, keepKey)}
+      ${judgeHumanNeededHtml(v)}
+      ${verdictFoldHtml(v, keepKey, { skipHumanNeeded: true })}
     </span>
   </li>`;
 }
@@ -3460,8 +3471,9 @@ function judgeFoldHtml(item, scope) {
   const v = verdicts[0];
   const keepKey = `judge:${scope}:${key}`;
   const summary = `${tr('judge.foldSummary', { n: verdicts.length, verdict: tr(`judge.verdict.${v.decision}`) })}${v.confidencePct !== null ? ` (${v.confidencePct}%)` : ''}`;
-  const rows = [[tr('judge.against'), v.against], [tr('judge.why'), v.why], [tr('judge.humanNeeded'), v.humanNeeded]].filter(([, text]) => text);
-  return `<details class="fold judge-fold" data-testid="judge-fold" data-keep="${h(keepKey)}" ${S.open.has(keepKey) ? 'open' : ''}>
+  const humanHtml = judgeHumanNeededHtml(v);
+  const rows = [[tr('judge.against'), v.against], [tr('judge.why'), v.why]].filter(([, text]) => text);
+  const detailsHtml = `<details class="fold judge-fold" data-testid="judge-fold" data-keep="${h(keepKey)}" ${S.open.has(keepKey) ? 'open' : ''}>
     <summary><span>${h(summary)}</span>${icon('down', 18, 'chev')}</summary>
     <div class="judge-fold-body">
       <p class="meta-line"><span class="mono">${h(fmtAt(v.at))}</span><span class="sep">${h(tr(`judge.kind.${v.kind}`))}</span>${v.option ? `<span class="sep">${h(tr('judge.option', { opt: v.option }))}</span>` : ''}</p>
@@ -3470,6 +3482,7 @@ function judgeFoldHtml(item, scope) {
       ${WINDOW_KIND ? '' : `<button type="button" class="btn btn-quiet btn-inline" data-action="goto-judge">${h(tr('judge.viewAll'))}</button>`}
     </div>
   </details>`;
+  return humanHtml ? `<div class="judge-block" data-testid="judge-block">${humanHtml}${detailsHtml}</div>` : detailsHtml;
 }
 
 /** Live run state from feed.jobs: label and tone class, or null when the feed says nothing useful. */
