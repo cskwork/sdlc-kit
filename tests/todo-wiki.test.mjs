@@ -10,7 +10,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  CORE_LINES_MAX, LOAD_TOKENS, SCHEDULES, WRITE_MAX, askBundle, buildIndex, buildWikiGraph, isWikiSyncDue, loadState,
+  CORE_LINES_MAX, LOAD_TOKENS, SCHEDULES, WRITE_MAX, askBundle, buildIndex, buildWikiGraph, isAllowedSyncWrite, isWikiSyncDue, loadState,
   pageFacts, pageLinks, parseFrontmatter, wikiAction, wikiBusy, wikiDir, wikiOverview, wikiStateFile,
 } from '../todo/wiki.mjs';
 
@@ -612,5 +612,146 @@ test('memory folder configured outside the project root is refused for read and 
     assert.equal(sc.status, 403);
     const rd = wikiAction(file, { op: 'page', project: proj, path: 'secret.md' }, { kit });
     assert.equal(rd.status, 403);
+  }
+});
+
+test('symlinked external .sdlc store works while escapes out of the store stay refused', posixOnly, t => {
+  const { root, file, proj, kit } = setup(t);
+  const store = join(root, 'external-store');
+  const outside = join(root, 'outside-secret');
+  mkdirSync(join(store, 'memory', 'objects'), { recursive: true });
+  mkdirSync(outside, { recursive: true });
+  writeFileSync(join(outside, 'secret.md'), '# Secret\n\n- top secret [verified: a @ 1111111 | as-of: 2026-12-08]\n');
+  writeFileSync(join(store, 'config.md'), 'memory: .sdlc/memory\n');
+  writeFileSync(join(store, 'memory', 'INDEX.md'), '# Memory index\n\n## Core\n- rule one ([Card](<objects/card.md>))\n');
+  writeFileSync(join(store, 'memory', 'objects', 'card.md'), '# Card\n\nSummary: stored in linked .sdlc\n\n- fact [verified: src/a.js @ 1111111 | as-of: 2026-12-08]\n');
+  symlinkSync(store, join(proj, '.sdlc'));
+
+  const shown = wikiAction(file, { op: 'show', project: proj }, { kit });
+  assert.equal(shown.active.hasWiki, true);
+  assert.equal(shown.active.stats.pageCount, 1);
+
+  const page = wikiAction(file, { op: 'page', project: proj, path: 'objects/card.md' }, { kit });
+  assert.equal(page.page.path, 'objects/card.md');
+  const saved = wikiAction(file, { op: 'save', project: proj, path: 'objects/card.md', expectedSha: page.page.sha, markdown: `${page.page.markdown}\n- second [source: note]\n` }, { kit });
+  assert.equal(saved.ok, true);
+
+  const sc = wikiAction(file, { op: 'scaffold', project: proj }, { kit });
+  assert.equal(sc.ok, true);
+  assert.ok(existsSync(join(store, 'memory', 'CONTEXT.md')));
+
+  // A symlink inside memory pointing outside the store is still rejected.
+  symlinkSync(join(outside, 'secret.md'), join(store, 'memory', 'escape.md'));
+  assert.equal(wikiAction(file, { op: 'page', project: proj, path: 'escape.md' }, { kit }).status, 403);
+
+  // Config memory: escaping the project root is still rejected even when .sdlc is symlinked.
+  writeFileSync(join(store, 'config.md'), 'memory: ../outside-secret\n');
+  const escaped = wikiAction(file, { op: 'show', project: proj }, { kit });
+  assert.equal(escaped.active.hasWiki, false);
+  assert.equal(wikiAction(file, { op: 'page', project: proj, path: 'secret.md' }, { kit }).status, 403);
+});
+
+test('symlinked .sdlc rejects unverified, hidden, home and broken targets; real .sdlc keeps in-project symlinks', posixOnly, t => {
+  const { root, file, kit } = setup(t);
+  const reg = name => {
+    const dir = join(root, name);
+    mkdirSync(dir, { recursive: true });
+    assert.equal(wikiAction(file, { op: 'projects', action: 'add', path: dir }, { kit }).ok, true);
+    return dir;
+  };
+
+  // 1. Target directory without config.md marker is refused.
+  const noConfig = join(root, 'no-config-dir');
+  mkdirSync(join(noConfig, 'memory'), { recursive: true });
+  writeFileSync(join(noConfig, 'memory', 'note.md'), '# Note\n- a [source: x]\n');
+  const p1 = reg('proj-no-config');
+  symlinkSync(noConfig, join(p1, '.sdlc'));
+  assert.equal(wikiAction(file, { op: 'show', project: p1 }, { kit }).active.hasWiki, false);
+  assert.equal(wikiAction(file, { op: 'scaffold', project: p1 }, { kit }).status, 403);
+
+  // 2. Hidden non-.sdlc target directory is refused even with config.md.
+  const hidden = join(root, '.hidden-dir');
+  mkdirSync(join(hidden, 'memory'), { recursive: true });
+  writeFileSync(join(hidden, 'config.md'), 'memory: .sdlc/memory\n');
+  writeFileSync(join(hidden, 'memory', 'note.md'), '# Hidden\n- a [source: x]\n');
+  const p2 = reg('proj-hidden');
+  symlinkSync(hidden, join(p2, '.sdlc'));
+  assert.equal(wikiAction(file, { op: 'show', project: p2 }, { kit }).active.hasWiki, false);
+  assert.equal(wikiAction(file, { op: 'scaffold', project: p2 }, { kit }).status, 403);
+
+  // 3. Home directory target (tooWide) is refused.
+  const p3 = reg('proj-home');
+  symlinkSync(homedir(), join(p3, '.sdlc'));
+  assert.equal(wikiAction(file, { op: 'show', project: p3 }, { kit }).active.hasWiki, false);
+  assert.equal(wikiAction(file, { op: 'scaffold', project: p3 }, { kit }).status, 403);
+
+  // 4. Broken .sdlc symlink fails closed with 403 (not 500) on scaffold.
+  const p4 = reg('proj-broken');
+  symlinkSync(join(root, 'missing-target'), join(p4, '.sdlc'));
+  assert.equal(wikiAction(file, { op: 'show', project: p4 }, { kit }).active.hasWiki, false);
+  assert.equal(wikiAction(file, { op: 'scaffold', project: p4 }, { kit }).status, 403);
+
+  // 5. Real .sdlc directory with .sdlc/memory symlinked to an in-project folder still works.
+  const p5 = reg('proj-real-sdlc');
+  mkdirSync(join(p5, '.sdlc'), { recursive: true });
+  mkdirSync(join(p5, 'docs', 'wiki'), { recursive: true });
+  writeFileSync(join(p5, 'docs', 'wiki', 'INDEX.md'), '# Memory index\n\n## Core\n- ok ([a](<a.md>))\n');
+  writeFileSync(join(p5, 'docs', 'wiki', 'a.md'), '# A\n\nSummary: inside project\n- fact [source: repo]\n');
+  symlinkSync(join(p5, 'docs', 'wiki'), join(p5, '.sdlc', 'memory'));
+  const shown = wikiAction(file, { op: 'show', project: p5 }, { kit });
+  assert.equal(shown.active.hasWiki, true);
+  assert.equal(shown.active.stats.pageCount, 1);
+  assert.equal(wikiAction(file, { op: 'page', project: p5, path: 'a.md' }, { kit }).page.path, 'a.md');
+});
+
+test('parenthesized Core proof links strip cleanly and template placeholders fall back to stem names', t => {
+  const { file, proj, kit, mem } = setup(t);
+  ok(wikiAction(file, { op: 'scaffold', project: proj }, { kit }));
+  put(mem, 'objects/card.md', '# Card\n\nSummary: proof\n- fact [source: repo]\n');
+  const idx = readFileSync(join(mem, 'INDEX.md'), 'utf8').replace(
+    '## Core\n',
+    '## Core\n\n- Keep `jobs.py` single-statement ([Card](<objects/card.md>))\n',
+  );
+  writeFileSync(join(mem, 'INDEX.md'), idx);
+  const shown = wikiAction(file, { op: 'show', project: proj }, { kit });
+  const rule = shown.active.core.find(c => c.resolvedPath === 'objects/card.md');
+  assert.equal(rule.text, 'Keep `jobs.py` single-statement');
+  assert.equal(rule.linkLabel, 'Card');
+  const tplShelf = shown.active.shelves.find(s => s.id === '_templates');
+  assert.ok(tplShelf);
+  assert.deepEqual(tplShelf.pages.map(p => p.title).sort(), ['lesson', 'object', 'process']);
+});
+
+test('isAllowedSyncWrite permits .md pages and top-level .dream-log.md while blocking other dotfiles and escapes', t => {
+  const root = scratch(t);
+  const mem = join(root, 'memory');
+  const outside = join(root, 'outside');
+  mkdirSync(join(mem, 'objects'), { recursive: true });
+  mkdirSync(outside, { recursive: true });
+  writeFileSync(join(mem, 'INDEX.md'), '# Index\n');
+  writeFileSync(join(mem, '.dream-log.md'), '- log\n');
+  writeFileSync(join(mem, '.dream-state'), 'last: 2026-12-09T00:00:00Z\n');
+  writeFileSync(join(outside, 'secret.md'), '# Secret\n');
+
+  assert.deepEqual(isAllowedSyncWrite(mem, join(mem, 'INDEX.md')), { ok: true, rel: 'INDEX.md' });
+  assert.deepEqual(isAllowedSyncWrite(mem, join(mem, 'objects', 'fresh.md')), { ok: true, rel: 'objects/fresh.md' });
+  assert.deepEqual(isAllowedSyncWrite(mem, join(mem, 'nested', 'new', 'card.md')), { ok: true, rel: 'nested/new/card.md' });
+  assert.deepEqual(isAllowedSyncWrite(mem, join(mem, '.dream-log.md')), { ok: true, rel: '.dream-log.md' });
+
+  assert.equal(isAllowedSyncWrite(mem, join(mem, '.dream-state')).ok, false);
+  assert.equal(isAllowedSyncWrite(mem, join(mem, '.env')).ok, false);
+  assert.equal(isAllowedSyncWrite(mem, join(mem, 'objects', '.hidden.md')).ok, false);
+  assert.equal(isAllowedSyncWrite(mem, join(mem, 'objects', '.dream-log.md')).ok, false);
+  assert.equal(isAllowedSyncWrite(mem, join(mem, 'objects', 'run.js')).ok, false);
+  assert.equal(isAllowedSyncWrite(mem, '.dream-log.md').ok, false);
+  assert.equal(isAllowedSyncWrite(mem, join(outside, 'secret.md')).ok, false);
+
+  if (process.platform !== 'win32') {
+    symlinkSync(join(outside, 'secret.md'), join(mem, 'escape.md'));
+    assert.equal(isAllowedSyncWrite(mem, join(mem, 'escape.md')).ok, false);
+    symlinkSync(join(outside, 'missing.md'), join(mem, 'broken.md'));
+    assert.equal(isAllowedSyncWrite(mem, join(mem, 'broken.md')).ok, false);
+    symlinkSync(join(outside, 'missing-dir'), join(mem, 'badlink'));
+    assert.equal(isAllowedSyncWrite(mem, join(mem, 'badlink', 'new.md')).ok, false);
   }
 });

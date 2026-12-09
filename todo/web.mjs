@@ -12,6 +12,7 @@ import { evidenceLinks, glanceOf, shellWord, statusOf, visibleText } from './sta
 import { TEXT_MAX } from './ask.mjs';
 import { discoverHermesProfiles, discoverQuotas, isWorkspaceState, readWorkspaceState, workspacePath, writeWorkspaceState } from './workspace-store.mjs';
 import { prototypeRequest } from './prototype-bridge.mjs';
+import { fullqaRequest } from './fullqa-bridge.mjs';
 import { launchPrototype } from './prototype-worker.mjs';
 import { advisorBriefDir, isScheduleDue, scanBusy } from './advisor-brief.mjs';
 import { isWikiSyncDue, wikiBusy, wikiStateFile } from './wiki.mjs';
@@ -112,6 +113,8 @@ const assets = new Map([
   ['/workspace/prototype-preview.html', ['workspace/prototype-preview.html', 'text/html; charset=utf-8']],
   ['/workspace/wiki.js', ['workspace/wiki.js', js]],
   ['/workspace/wiki.css', ['workspace/wiki.css', 'text/css; charset=utf-8']],
+  ['/workspace/fullqa.js', ['workspace/fullqa.js', js]],
+  ['/workspace/fullqa.css', ['workspace/fullqa.css', 'text/css; charset=utf-8']],
   ['/workspace/markdown.js', ['page/markdown.js', js]],
   ['/app.js', ['page/app.js', js]],
   ['/app.css', ['page/app.css', 'text/css; charset=utf-8']],
@@ -668,7 +671,7 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
       if ((url.pathname === '/api' || url.pathname.startsWith('/api/')) && !authorized(req.headers['x-todo-token'])) fail(403, 'Forbidden');
       if (url.pathname === '/events' && !authorized(url.searchParams.get('t'))) fail(403, 'Forbidden');
       if (req.method !== 'GET' && (!origins.includes(req.headers.origin) ||
-        (['/api/workspace', '/api/prototypes', '/api/advisor-briefs', '/api/wiki'].includes(url.pathname) && req.headers.origin !== `http://${req.headers.host}`) ||
+        (['/api/workspace', '/api/prototypes', '/api/advisor-briefs', '/api/wiki', '/api/fullqa'].includes(url.pathname) && req.headers.origin !== `http://${req.headers.host}`) ||
           typeof req.headers['content-type'] !== 'string' || req.headers['content-type'].split(';')[0].trim().toLowerCase() !== 'application/json')) fail(403, 'Forbidden');
       if (req.method === 'GET') {
         if (assets.has(url.pathname)) {
@@ -713,6 +716,8 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
           json(200, await advisorBriefOnce('show'));
         } else if (url.pathname === '/api/wiki') {
           wikiReply(json, await wikiOnce('show', null, url.searchParams.get('project') || ''));
+        } else if (url.pathname === '/api/fullqa') {
+          json(200, await fullqaRequest(file, { op: 'overview' }, { kit, searchPath: askEnv.PATH }));
         } else if (url.pathname === '/api/evidence') {
           const { type, bytes } = evidence(itemFor(file, url.searchParams.get('id')), url.searchParams.get('src'));
           res.writeHead(200, { 'Content-Type': type });
@@ -738,6 +743,10 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
       }
       if (url.pathname === '/api/prototypes') {
         json(200, await prototypeRequest(file, body, { kit, searchPath: askEnv.PATH }));
+        return;
+      }
+      if (url.pathname === '/api/fullqa') {
+        json(200, await fullqaRequest(file, body, { kit, searchPath: askEnv.PATH }));
         return;
       }
       let launch;

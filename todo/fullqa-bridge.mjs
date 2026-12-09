@@ -1,0 +1,264 @@
+// Dual-server FullQA bridge: shared by Node (todo/web.mjs) and Rust (todo/app/server/src/fullqa.rs).
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as core from './core.mjs';
+
+const SAFE_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/;
+
+function bad(status, message) {
+  return Object.assign(new Error(message), { status });
+}
+
+function validId(value, label) {
+  if (typeof value !== 'string' || !SAFE_ID.test(value) || value.includes('..')) {
+    throw bad(400, `invalid ${label}`);
+  }
+  return value;
+}
+
+export function fullqaHome() {
+  const raw = process.env.FULLQA_HOME?.trim();
+  return raw ? path.resolve(raw) : path.join(os.homedir(), '.fullqa');
+}
+
+function buildSearchPath(searchPath = '') {
+  const parts = [
+    path.dirname(process.execPath),
+    path.join(os.homedir(), '.local', 'bin'),
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+    ...String(searchPath || '').split(path.delimiter),
+    ...String(process.env.PATH || '').split(path.delimiter),
+    '/usr/bin',
+    '/bin',
+  ].filter(Boolean);
+  return [...new Set(parts)].join(path.delimiter);
+}
+
+export function resolveFullqaBin(searchPath = process.env.PATH || '') {
+  const envBin = process.env.FULLQA_BIN?.trim();
+  if (envBin && fs.existsSync(envBin)) return envBin;
+  const localBin = path.join(os.homedir(), '.local', 'bin', 'fullqa');
+  if (fs.existsSync(localBin)) return localBin;
+  for (const dir of buildSearchPath(searchPath).split(path.delimiter).filter(Boolean)) {
+    const candidate = path.join(dir, 'fullqa');
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+function runCli(bin, args, { timeoutMs = 25000, searchPath, stdinJson = null } = {}) {
+  const env = { ...process.env, PATH: buildSearchPath(searchPath) };
+  let command = bin;
+  let finalArgs = args;
+  try {
+    const real = fs.realpathSync(bin);
+    if (/\.(?:mjs|cjs|js)$/i.test(real)) {
+      command = process.execPath;
+      finalArgs = [real, ...args];
+    }
+  } catch { /* fallback to executing bin directly */ }
+
+  const res = spawnSync(command, finalArgs, {
+    encoding: 'utf8',
+    timeout: timeoutMs,
+    env,
+    maxBuffer: 4 * 1024 * 1024,
+    ...(stdinJson !== null ? { input: JSON.stringify(stdinJson) } : {}),
+  });
+  if (res.error) throw bad(502, `fullqa failed to start: ${res.error.message}`);
+  const raw = (res.stdout || '').trim();
+  if (!raw) {
+    throw bad(res.status === 0 ? 502 : 500, (res.stderr || `fullqa exited with ${res.status}`).trim().slice(0, 300));
+  }
+  try {
+    return { status: res.status ?? 0, data: JSON.parse(raw) };
+  } catch {
+    throw bad(502, `invalid fullqa JSON output: ${raw.slice(0, 200)}`);
+  }
+}
+
+export function readConfinedArtifact(projectId, runId, fileName) {
+  const proj = validId(projectId, 'project');
+  const run = validId(runId, 'runId');
+  if (typeof fileName !== 'string' || !fileName || fileName.includes('/') || fileName.includes('\\') || fileName.includes('..')) {
+    throw bad(400, 'invalid artifact file name');
+  }
+  const root = path.resolve(fullqaHome(), 'projects', proj, 'artifacts', run);
+  const target = path.resolve(root, fileName);
+  const rel = path.relative(root, target);
+  if (rel.startsWith('..') || path.isAbsolute(rel)) throw bad(403, 'path outside artifact root');
+  if (!fs.existsSync(target)) throw bad(404, 'artifact not found');
+  const realRoot = fs.realpathSync(root);
+  const realTarget = fs.realpathSync(target);
+  const realRel = path.relative(realRoot, realTarget);
+  if (realRel.startsWith('..') || path.isAbsolute(realRel)) throw bad(403, 'symlink escapes artifact root');
+
+  const stat = fs.statSync(realTarget);
+  if (!stat.isFile() || stat.size > 2 * 1024 * 1024) throw bad(413, 'artifact too large or not a file');
+
+  const ext = path.extname(fileName).toLowerCase();
+  if (ext === '.png') {
+    return {
+      kind: 'image/png',
+      fileName,
+      dataUrl: `data:image/png;base64,${fs.readFileSync(realTarget).toString('base64')}`,
+    };
+  }
+  return {
+    kind: 'text/plain',
+    fileName,
+    text: fs.readFileSync(realTarget, 'utf8'),
+  };
+}
+
+export async function fullqaRequest(file, request, options = {}) {
+  const op = request?.op || 'overview';
+  const bin = resolveFullqaBin(options.searchPath);
+
+  if (op === 'overview') {
+    if (!bin) {
+      return {
+        installed: false,
+        projects: [],
+        oauth: null,
+        budget: null,
+        hint: 'Install fullqa CLI (or set FULLQA_BIN) and run `fullqa init <project>` to enable the FullQA panel.',
+      };
+    }
+    const { data } = runCli(bin, ['status', '--json'], { timeoutMs: 15000, searchPath: options.searchPath });
+    return { installed: true, bin: path.basename(bin), ...data };
+  }
+
+  if (!bin) {
+    throw bad(503, 'fullqa CLI is not installed');
+  }
+
+  if (op === 'runs') {
+    const project = validId(request.project, 'project');
+    const limit = Math.min(Math.max(Number(request.limit) || 25, 1), 100);
+    const runsRes = runCli(bin, ['runs', '--project', project, '--limit', String(limit), '--json'], { timeoutMs: 15000, searchPath: options.searchPath });
+    const propRes = runCli(bin, ['proposals', '--project', project, '--json'], { timeoutMs: 15000, searchPath: options.searchPath });
+    let creds = null;
+    let schedules = null;
+    if (request.env) {
+      const env = validId(request.env, 'env');
+      try {
+        creds = runCli(bin, ['creds-status', '--project', project, '--env', env, '--json'], { timeoutMs: 10000, searchPath: options.searchPath }).data;
+      } catch { /* older CLI without creds-status */ }
+      try {
+        schedules = runCli(bin, ['schedule', 'status', '--project', project, '--env', env, '--json'], { timeoutMs: 10000, searchPath: options.searchPath }).data;
+      } catch { /* older CLI without schedule status */ }
+    }
+    return {
+      project,
+      runs: runsRes.data.runs || [],
+      proposals: propRes.data.proposals || [],
+      creds,
+      schedules,
+    };
+  }
+
+  if (op === 'run') {
+    const project = validId(request.project, 'project');
+    const env = validId(request.env, 'env');
+    if (request.tier === 'quick') {
+      const t1 = runCli(bin, ['run', '--project', project, '--env', env, '--tier', '1', '--json'], { timeoutMs: 90000, searchPath: options.searchPath }).data;
+      const t2 = runCli(bin, ['run', '--project', project, '--env', env, '--tier', '2', '--json'], { timeoutMs: 120000, searchPath: options.searchPath }).data;
+      return { ok: true, runs: [t1, t2], run: t2 };
+    }
+    const tier = Number(request.tier);
+    if (![1, 2, 3, 4].includes(tier)) throw bad(400, 'tier must be 1, 2, 3, 4, or quick');
+    const args = ['run', '--project', project, '--env', env, '--tier', String(tier), '--json'];
+    if (request.diffRef && typeof request.diffRef === 'string' && /^[a-zA-Z0-9._/~^:-]{1,80}$/.test(request.diffRef)) {
+      args.push('--diff-ref', request.diffRef);
+    }
+    const { data } = runCli(bin, args, { timeoutMs: 175000, searchPath: options.searchPath });
+    return { ok: true, run: data };
+  }
+
+  if (op === 'creds-set') {
+    const project = validId(request.project, 'project');
+    const env = validId(request.env, 'env');
+    if (!request.vars || typeof request.vars !== 'object' || Array.isArray(request.vars)) {
+      throw bad(400, 'vars object is required');
+    }
+    const { data } = runCli(bin, ['creds-set', '--project', project, '--env', env, '--json'], {
+      timeoutMs: 12000,
+      searchPath: options.searchPath,
+      stdinJson: { vars: request.vars },
+    });
+    return { ok: true, creds: data };
+  }
+
+  if (op === 'schedule-toggle') {
+    const project = validId(request.project, 'project');
+    const env = validId(request.env, 'env');
+    const tier = Number(request.tier);
+    if (![1, 4].includes(tier)) throw bad(400, 'schedule tier must be 1 or 4');
+    const action = request.enabled ? 'install' : 'uninstall';
+    const { data } = runCli(bin, ['schedule', action, '--project', project, '--env', env, '--tier', String(tier), '--json'], {
+      timeoutMs: 15000,
+      searchPath: options.searchPath,
+    });
+    return { ok: true, schedules: data.status || null, detail: data };
+  }
+
+  if (op === 'artifact') {
+    return readConfinedArtifact(request.project, request.runId, request.file);
+  }
+
+  if (op === 'promote') {
+    const project = validId(request.project, 'project');
+    const proposalId = validId(request.proposalId, 'proposalId');
+    const propFile = path.resolve(fullqaHome(), 'projects', project, 'proposals', `${proposalId}.json`);
+    if (!fs.existsSync(propFile)) throw bad(404, 'proposal not found');
+    const proposal = JSON.parse(fs.readFileSync(propFile, 'utf8'));
+    const title = `[FullQA ${proposal.kind || 'proposal'}] ${project}/${proposal.env || 'dev'}: ${proposal.title || proposalId}`.slice(0, 180);
+    const created = await core.add(file, title, { exactTitle: true, uniqueEvent: `fullqa:${project}:${proposalId}` });
+    const createdId = created.id;
+    await core.update(file, createdId, item => {
+      item.waiting = `Review FullQA proposal ${proposalId} before applying`;
+      item.notes = [
+        item.notes,
+        `FullQA proposal: ${propFile}`,
+        proposal.suggestedSelector ? `Suggested selector: ${proposal.suggestedSelector}` : '',
+        proposal.urlPath ? `URL path: ${proposal.urlPath}` : '',
+      ].filter(Boolean).join('\n');
+    });
+    return { ok: true, createdId, proposalId };
+  }
+
+  throw bad(400, `unknown fullqa op: ${op}`);
+}
+
+async function main() {
+  const [action, flag, file, kit] = process.argv.slice(2);
+  if (action !== 'request' || flag !== '--file' || !file || !kit) {
+    throw bad(400, 'invalid fullqa bridge arguments');
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of process.stdin) {
+    size += chunk.length;
+    if (size > 64 * 1024) throw bad(413, 'body too large');
+    chunks.push(chunk);
+  }
+  let request = { op: 'overview' };
+  const raw = Buffer.concat(chunks).toString('utf8').trim();
+  if (raw) {
+    try { request = JSON.parse(raw); } catch { throw bad(400, 'invalid JSON object'); }
+  }
+  if (!request || typeof request !== 'object' || Array.isArray(request)) {
+    throw bad(400, 'invalid JSON object');
+  }
+  return fullqaRequest(file, request, { kit });
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const respond = value => process.stdout.write(JSON.stringify(value));
+  main().then(respond, error => respond({ status: error.status || 400, error: error.message }));
+}
