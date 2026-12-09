@@ -298,6 +298,131 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
     return 2;
   }
 
+  function safeHttpUrl(raw) {
+    const s = String(raw || '').trim();
+    if (!/^https?:\/\//i.test(s) || s.includes('[REDACTED')) return '';
+    return s;
+  }
+
+  function resolveRepro(check, run) {
+    const base = check?.repro && typeof check.repro === 'object' ? { ...check.repro } : {};
+    const failedReqs = Array.isArray(base.failedRequests) && base.failedRequests.length > 0
+      ? base.failedRequests
+      : (Array.isArray(check?.sideEffects) ? check.sideEffects.map(s => `[${s.kind}] ${s.message}`) : []);
+    const targetUrl = base.targetUrl || check?.url || '';
+    const steps = Array.isArray(base.steps) && base.steps.length > 0
+      ? base.steps
+      : (check?.status === 'failed' && targetUrl
+        ? [t('fullqa.reproFallbackStep', `Open ${targetUrl} and check for the observed error below.`, { url: targetUrl })]
+        : []);
+    const out = {
+      role: base.role || '',
+      account: base.account || '',
+      course: base.course || check?.course || '',
+      targetUrl,
+      entryHint: base.entryHint || '',
+      steps,
+      expected: base.expected || '',
+      observed: base.observed || (check?.status === 'failed' ? (check.detail || '') : ''),
+      failedRequests: failedReqs,
+    };
+    const hasData = Boolean(
+      out.role || out.account || out.course || out.entryHint || out.steps.length > 0 || out.failedRequests.length > 0 || (check?.status === 'failed' && (out.targetUrl || out.observed)),
+    );
+    return hasData ? out : null;
+  }
+
+  function formatReproPlainText(check, run, projectName) {
+    const r = resolveRepro(check, run);
+    const lines = [
+      `[FullQA ${t('fullqa.reproTitle', 'How to Reproduce')}] ${projectName || run?.project || ''}/${run?.env || ''} · ${check?.title || check?.id || ''}`,
+    ];
+    if (r?.role || r?.account) {
+      lines.push(`${t('fullqa.reproRole', 'Role')} / ${t('fullqa.reproAccount', 'Account')}: ${[r.role, r.account].filter(Boolean).join(' · ')}`);
+    }
+    if (r?.course) lines.push(`${t('fullqa.reproCourse', 'Course / Target')}: ${r.course}`);
+    if (r?.entryHint || r?.targetUrl) {
+      lines.push(`${t('fullqa.reproUrl', 'Page / Entry')}: ${r.entryHint || r.targetUrl}`);
+    }
+    if (r?.steps?.length) {
+      lines.push(`${t('fullqa.reproSteps', 'Steps to reproduce')}:`);
+      r.steps.forEach((s, i) => lines.push(`${i + 1}. ${s}`));
+    }
+    if (r?.expected) lines.push(`${t('fullqa.reproExpected', 'Expected')}: ${r.expected}`);
+    if (r?.observed) lines.push(`${t('fullqa.reproObserved', 'Observed')}: ${r.observed}`);
+    if (r?.failedRequests?.length) {
+      lines.push(`${t('fullqa.reproFailedReqs', 'Failed requests / errors')}:`);
+      for (const req of r.failedRequests) lines.push(`- ${req}`);
+    }
+    return lines.join('\n');
+  }
+
+  async function copyText(text, okMsg) {
+    if (!text) return;
+    try {
+      if (globalThis.navigator?.clipboard?.writeText) {
+        await globalThis.navigator.clipboard.writeText(text);
+        toast?.(okMsg);
+        return;
+      }
+    } catch { /* fallback below */ }
+    try {
+      const ta = globalThis.document?.createElement?.('textarea');
+      if (ta && globalThis.document?.body) {
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        globalThis.document.body.appendChild(ta);
+        ta.select();
+        globalThis.document.execCommand?.('copy');
+        ta.remove();
+        toast?.(okMsg);
+      }
+    } catch { /* ignore copy failure */ }
+  }
+
+  function renderReproBlock(check, run, { expanded = false } = {}) {
+    const r = resolveRepro(check, run);
+    if (!r) return '';
+    const openUrl = safeHttpUrl(r.targetUrl);
+    const metaCells = [];
+    if (r.role) {
+      metaCells.push(`<div class="fqa-repro-kv"><span class="fqa-repro-kv-label">${h(t('fullqa.reproRole', 'Role'))}</span><span class="fqa-repro-kv-val">${h(r.role)}</span></div>`);
+    }
+    if (r.account) {
+      metaCells.push(`<div class="fqa-repro-kv"><span class="fqa-repro-kv-label">${h(t('fullqa.reproAccount', 'Account'))}</span><span class="fqa-repro-kv-val"><code class="mono">${h(r.account)}</code><button type="button" class="fqa-btn-ghost" data-fqa-copy-text="${h(r.account)}">${h(t('fullqa.reproCopyAccount', 'Copy'))}</button></span></div>`);
+    }
+    if (r.course) {
+      metaCells.push(`<div class="fqa-repro-kv"><span class="fqa-repro-kv-label">${h(t('fullqa.reproCourse', 'Course / Target'))}</span><span class="fqa-repro-kv-val">${h(r.course)}</span></div>`);
+    }
+    if (r.entryHint || r.targetUrl) {
+      const urlDisp = r.entryHint || r.targetUrl;
+      metaCells.push(`<div class="fqa-repro-kv"><span class="fqa-repro-kv-label">${h(t('fullqa.reproUrl', 'Page / Entry'))}</span><span class="fqa-repro-kv-val">${openUrl ? `<a href="${h(openUrl)}" target="_blank" rel="noopener noreferrer">${h(urlDisp)}</a>` : h(urlDisp)}</span></div>`);
+    }
+
+    const inner = `<div class="fqa-repro-box ${check.status === 'failed' ? 'is-fail' : ''}">
+      <div class="fqa-repro-head">
+        <strong>${h(t('fullqa.reproTitle', 'How to Reproduce'))}</strong>
+        <div class="fqa-repro-head-acts">
+          <button type="button" class="fqa-btn-secondary" data-fqa-copy-repro="${h(run.runId)}" data-fqa-copy-check="${h(check.id || '')}">${h(t('fullqa.reproCopyAll', 'Copy repro guide'))}</button>
+          ${openUrl ? `<a class="fqa-btn-ghost" href="${h(openUrl)}" target="_blank" rel="noopener noreferrer">${h(t('fullqa.reproOpenUrl', 'Open page'))}</a>` : ''}
+        </div>
+      </div>
+      ${metaCells.length > 0 ? `<div class="fqa-repro-meta">${metaCells.join('')}</div>` : ''}
+      ${r.steps.length > 0 ? `<div class="fqa-repro-steps-wrap"><span class="fqa-repro-kv-label">${h(t('fullqa.reproSteps', 'Steps to reproduce'))}</span><ol class="fqa-repro-steps">${r.steps.map(s => `<li>${h(s)}</li>`).join('')}</ol></div>` : ''}
+      ${(r.expected || r.observed) ? `<div class="fqa-repro-compare">
+        ${r.expected ? `<div class="fqa-repro-compare-item"><span class="fqa-repro-kv-label">${h(t('fullqa.reproExpected', 'Expected'))}</span><span>${h(r.expected)}</span></div>` : ''}
+        ${r.observed ? `<div class="fqa-repro-compare-item ${check.status === 'failed' ? 'is-observed' : ''}"><span class="fqa-repro-kv-label">${h(t('fullqa.reproObserved', 'Observed'))}</span><span>${h(r.observed)}</span></div>` : ''}
+      </div>` : ''}
+      ${r.failedRequests.length > 0 ? `<div class="fqa-repro-errs">
+        <strong>${h(t('fullqa.reproFailedReqs', 'Failed requests / errors'))} (${r.failedRequests.length})</strong>
+        <ul class="mono">${r.failedRequests.map(req => `<li>${h(req)}</li>`).join('')}</ul>
+      </div>` : ''}
+    </div>`;
+
+    if (expanded) return inner;
+    return `<details class="fqa-repro-details"><summary>${h(t('fullqa.reproToggle', 'Show account & repro steps'))}${r.account ? ` · ${h([r.role, r.account].filter(Boolean).join(' '))}` : ''}</summary>${inner}</details>`;
+  }
+
   function sortChecksFailureFirst(checks) {
     return (checks || [])
       .map((c, idx) => ({ c, idx }))
@@ -338,6 +463,7 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
             title: c.title || c.id || tierShort(r.tier),
             detail: c.detail || statusText('failed'),
             screenshot: c.evidence?.screenshot || '',
+            repro: resolveRepro(c, r),
           });
           addedForRun += 1;
         }
@@ -401,9 +527,14 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
           <span class="fqa-alert-row-title">${h(item.title)}</span>
           <span class="fqa-alert-row-detail">${h(item.detail)}</span>
           <span class="fqa-alert-row-acts">
-            <button type="button" class="fqa-btn-ghost" data-fqa-jump-run="${h(item.runId)}" data-fqa-jump-check="${h(item.checkId)}">${h(t('fullqa.alertJump', 'Inspect'))}</button>
+            <button type="button" class="fqa-btn-ghost" data-fqa-jump-run="${h(item.runId)}" data-fqa-jump-check="${h(item.checkId)}">${h(item.repro ? t('fullqa.reproJumpBtn', 'Repro steps') : t('fullqa.alertJump', 'Inspect'))}</button>
+            ${item.repro ? `<button type="button" class="fqa-btn-ghost" data-fqa-copy-repro="${h(item.runId)}" data-fqa-copy-check="${h(item.checkId)}">${h(t('fullqa.reproCopyShort', 'Copy repro'))}</button>` : ''}
             ${item.screenshot ? `<button type="button" class="fqa-btn-ghost" data-fqa-jump-art="${h(item.runId)}" data-fqa-jump-file="${h(item.screenshot)}">${h(t('fullqa.viewShot', 'Screenshot'))}</button>` : ''}
           </span>
+          ${item.repro && (item.repro.account || item.repro.course) ? `<div class="fqa-alert-repro-tags">
+            ${item.repro.account ? `<span class="fqa-mini-pill">${h(t('fullqa.reproAccount', 'Account'))}: ${h([item.repro.role, item.repro.account].filter(Boolean).join(' · '))}</span>` : ''}
+            ${item.repro.course ? `<span class="fqa-mini-pill">${h(t('fullqa.reproCourse', 'Course / Target'))}: ${h(item.repro.course)}</span>` : ''}
+          </div>` : ''}
         </div>`).join('')}
         ${hiddenCount > 0 ? `<p class="fqa-muted">${h(t('fullqa.alertMore', `+${hiddenCount} more failure(s) in run details below`, { n: hiddenCount }))}</p>` : ''}
       </div>` : ''}
@@ -656,14 +787,17 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
         </div>
       </div>
       <ul class="fqa-checks">${sortChecksFailureFirst(selectedRun.checks).map(c => `
-        <li class="fqa-check-row ${c.status === 'failed' ? 'is-fail' : ''} ${state.focusedCheckId && c.id === state.focusedCheckId ? 'is-focus' : ''}" data-fqa-check-id="${h(c.id || '')}">
-          <span class="fqa-badge ${statusTone(c.status)}">${h(statusText(c.status))}</span>
-          ${c.group ? `<span class="fqa-mini-pill">${h(c.group)}</span>` : ''}
-          <span class="fqa-check-title">${h(c.title || c.id || '')}</span>
-          <span class="fqa-check-detail">${h(c.detail || '')}</span>
-          <span class="fqa-muted mono">${h(fmtMs(c.durationMs))}</span>
-          ${c.evidence?.screenshot ? `<button type="button" class="fqa-btn-ghost" data-fqa-art="${h(selectedRun.runId)}" data-fqa-file="${h(c.evidence.screenshot)}">${h(t('fullqa.viewShot', 'Screenshot'))}</button>` : ''}
-          ${c.evidence?.snapshot ? `<button type="button" class="fqa-btn-ghost" data-fqa-art="${h(selectedRun.runId)}" data-fqa-file="${h(c.evidence.snapshot)}">${h(t('fullqa.viewDom', 'DOM'))}</button>` : ''}
+        <li class="fqa-check-item" data-fqa-check-id="${h(c.id || '')}">
+          <div class="fqa-check-row ${c.status === 'failed' ? 'is-fail' : ''} ${state.focusedCheckId && c.id === state.focusedCheckId ? 'is-focus' : ''}">
+            <span class="fqa-badge ${statusTone(c.status)}">${h(statusText(c.status))}</span>
+            ${c.group ? `<span class="fqa-mini-pill">${h(c.group)}</span>` : ''}
+            <span class="fqa-check-title">${h(c.title || c.id || '')}</span>
+            <span class="fqa-check-detail">${h(c.detail || '')}</span>
+            <span class="fqa-muted mono">${h(fmtMs(c.durationMs))}</span>
+            ${c.evidence?.screenshot ? `<button type="button" class="fqa-btn-ghost" data-fqa-art="${h(selectedRun.runId)}" data-fqa-file="${h(c.evidence.screenshot)}">${h(t('fullqa.viewShot', 'Screenshot'))}</button>` : ''}
+            ${c.evidence?.snapshot ? `<button type="button" class="fqa-btn-ghost" data-fqa-art="${h(selectedRun.runId)}" data-fqa-file="${h(c.evidence.snapshot)}">${h(t('fullqa.viewDom', 'DOM'))}</button>` : ''}
+          </div>
+          ${renderReproBlock(c, selectedRun, { expanded: c.status === 'failed' })}
         </li>`).join('')}</ul>
       ${(selectedRun.newSideEffects || []).length > 0 ? `<div class="fqa-warn-box">
         <strong>${h(t('fullqa.newSideEffects', 'New Side Effects'))} (${selectedRun.newSideEffects.length})</strong>
@@ -878,6 +1012,20 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
     }
     for (const btn of root.querySelectorAll('[data-fqa-art]')) {
       btn.addEventListener('click', () => void loadArtifact(btn.dataset.fqaArt, btn.dataset.fqaFile));
+    }
+    for (const btn of root.querySelectorAll('[data-fqa-copy-repro]')) {
+      btn.addEventListener('click', () => {
+        const run = state.runs.find(r => r.runId === btn.dataset.fqaCopyRepro);
+        const check = run?.checks?.find(c => (c.id || '') === (btn.dataset.fqaCopyCheck || ''));
+        if (!run || !check) return;
+        const text = formatReproPlainText(check, run, currentProject()?.name || state.selectedProject);
+        void copyText(text, t('fullqa.reproCopied', 'Repro guide copied to clipboard'));
+      });
+    }
+    for (const btn of root.querySelectorAll('[data-fqa-copy-text]')) {
+      btn.addEventListener('click', () => {
+        void copyText(btn.dataset.fqaCopyText || '', t('fullqa.reproAccountCopied', 'Account name copied'));
+      });
     }
     root.querySelector('#fqa-close-art')?.addEventListener('click', () => {
       state.artifactPreview = null;

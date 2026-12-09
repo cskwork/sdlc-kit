@@ -1599,3 +1599,27 @@ progress.meter.metric-bar { inline-size: 100%; }
   .host-metric { grid-template-columns: minmax(0, 1fr) auto; }
   .host-metric progress { grid-column: 1 / -1; grid-row: 2; }
 }
+
+/* Decision card progress strip & compact env-action fold (v3.24.7) */
+.dec-progress {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px;
+  margin: 0; padding: 8px 12px; list-style: none;
+  border-radius: var(--r-sm); background: var(--plate); border: 1px solid var(--hair);
+  font-size: 13px; line-height: 1.3;
+}
+.dec-step { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); }
+.dec-step.is-done { color: var(--ink-2); }
+.dec-step.is-current { color: var(--ink); font-weight: 600; }
+.dec-step.is-todo { opacity: .55; }
+.dec-step-dot {
+  inline-size: 7px; block-size: 7px; border-radius: 50%; flex: none;
+  background: color-mix(in oklab, var(--ink) 22%, transparent);
+}
+.dec-step.is-done .dec-step-dot { background: var(--ph-done); }
+.dec-step.is-current .dec-step-dot { background: var(--live); }
+.decision-ask.is-env {
+  border-color: color-mix(in oklab, var(--live) 34%, var(--hair));
+  background: color-mix(in oklab, var(--plate), var(--live) 4%);
+}
+.dec-bg-fold { margin-block-start: 4px; }
+.dec-bg-body { display: grid; gap: 12px; padding-block-start: 10px; }
