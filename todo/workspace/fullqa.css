@@ -692,6 +692,176 @@
   outline-offset: 1px;
 }
 
+.fqa-check-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fqa-alert-repro-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  margin-top: 2px;
+}
+
+/* Repro Guide Box */
+.fqa-repro-box {
+  padding: 12px 14px;
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  border: 1px solid var(--hair);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.fqa-repro-box.is-fail {
+  border-color: color-mix(in oklab, var(--risk) 45%, var(--hair));
+  border-inline-start: 3px solid var(--risk);
+  background: color-mix(in oklab, var(--card-blocked-bg) 55%, var(--bg));
+}
+
+.fqa-repro-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.fqa-repro-head strong {
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.fqa-repro-box.is-fail .fqa-repro-head strong {
+  color: var(--risk);
+}
+
+.fqa-repro-head-acts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.fqa-repro-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 8px;
+}
+
+.fqa-repro-kv {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--plate);
+  min-width: 0;
+}
+
+.fqa-repro-kv-label {
+  font-size: 11px;
+  color: var(--ink-2);
+}
+
+.fqa-repro-kv-val {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.fqa-repro-kv-val a {
+  color: var(--accent-dot);
+  text-decoration: underline;
+  word-break: break-all;
+}
+
+.fqa-repro-steps-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fqa-repro-steps {
+  margin: 0;
+  padding-inline-start: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--ink);
+  line-height: 1.5;
+  list-style: decimal;
+}
+
+.fqa-repro-compare {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.fqa-repro-compare-item {
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--plate);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fqa-repro-compare-item.is-observed {
+  background: var(--card-blocked-bg);
+  color: var(--risk);
+}
+
+.fqa-repro-errs {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--card-blocked-bg);
+  color: var(--risk);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fqa-repro-errs ul {
+  margin: 0;
+  padding-inline-start: 16px;
+  list-style: disc;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  word-break: break-all;
+}
+
+.fqa-repro-details {
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--hair);
+  font-size: 12px;
+}
+
+.fqa-repro-details > summary {
+  cursor: pointer;
+  color: var(--ink-2);
+  font-weight: 500;
+  padding: 2px 0;
+}
+
+.fqa-repro-details[open] > summary {
+  margin-bottom: 8px;
+  color: var(--ink);
+}
+
 .fqa-empty,
 .fqa-empty-inline {
   padding: 18px;

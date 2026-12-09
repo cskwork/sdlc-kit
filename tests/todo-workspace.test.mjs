@@ -2189,3 +2189,43 @@ test('manual action card leads with the task and explains both buttons after a r
   });
   assert.match(terse.askHint, /^이전 답 '네'은\(는\) 공장이 처리하지 못했어요: 권한이 없어요\. /);
 });
+
+test('decision card filters raw machine log notes, compacts env-action cards, dedupes Why, and exposes stage progress', () => {
+  const brief = [
+    '# PROJ-201 채점 뒤 필기창을 열고 닫으면 답이 사라짐',
+    '',
+    '## At a glance',
+    '- **Your call:** VPN을 audit(으)로 연결해 주세요. 카드의 [명령 실행]을 누르면 터미널이 열려요. OTP를 입력해 주세요.',
+    '- **What changes:** 하려는 것(TO-BE): 채점 뒤 필기해도 답을 유지한다.',
+    '- **Phase:** deliver',
+    '- **Background:** 지금(AS-IS): 필기 저장이 챕터를 덮어쓴다.',
+    '- **Why:** 요청: PROJ-201 채점 뒤 필기창을 열고 닫으면 답이 사라짐',
+  ].join('\n');
+  const model = buildDecisionModel({
+    item: {
+      id: 'env201',
+      brief: '/tmp/ticket-PROJ-201.brief.md',
+      title: 'PROJ-201 채점 뒤 필기창을 열고 닫으면 답이 사라짐',
+      waiting: '공장 대기 — env-human: [2026-12-09T11:41:06+09:00 tt=0883c05b todo] 사용자 답(todo:b291d4:6849db632b) 완료 답 → sideAction 삭제',
+      suggest: '조치했어요',
+      exec: { argv: ['open', '-a', 'Terminal', '/tmp/audit.command'], cwd: '/tmp', why: 'VPN을 audit(으)로 연결' },
+      choices: [],
+    },
+    art: { markdown: brief },
+    ticketLabel: 'PROJ-201',
+    lang: 'ko',
+  });
+  assert.equal(model.cardVariant, 'env');
+  assert.equal(model.compactContext, true);
+  assert.doesNotMatch(model.askText, /tt=0883c05b|sideAction/);
+  assert.match(model.askText, /VPN을 audit\(으\)로 연결해 주세요/);
+  assert.ok(model.devDetails.some(d => /sideAction 삭제/.test(d.text)));
+  assert.equal(model.suggestButtonLabel, "'조치했어요' 보내기");
+  assert.equal(model.actionButtonLabel, '심사계(audit) VPN 연결했어요');
+  assert.ok(!model.contextFacts.some(f => f.label === '필요한 이유'));
+  assert.equal(model.stageProgress?.phase, 'deliver');
+  assert.deepEqual(
+    model.stageProgress?.steps.map(s => [s.id, s.state]),
+    [['intent', 'done'], ['plan', 'done'], ['build', 'done'], ['evidence', 'done'], ['deliver', 'current']],
+  );
+});

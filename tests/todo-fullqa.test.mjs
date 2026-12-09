@@ -197,9 +197,54 @@ test('createFullqaView renders top-priority error alert before toolbar/tiers and
           durationMs: 4200,
           finishedAt: '2026-12-09T01:00:00Z',
           checks: [
-            { id: 'G1-OK', group: 'GroupAlpha', title: 'Alpha OK', status: 'passed', detail: 'ok', durationMs: 900 },
+            {
+              id: 'G1-OK',
+              group: 'GroupAlpha',
+              title: 'Alpha OK',
+              status: 'passed',
+              detail: 'ok',
+              durationMs: 900,
+              repro: {
+                role: 'Teacher',
+                account: 'demo_alpha_user',
+                course: 'Course Alpha',
+                targetUrl: 'https://demo.example.test',
+                steps: ['Open demo entry', 'Pick demo_alpha_user'],
+              },
+            },
             { id: 'G2-OK', group: 'GroupBeta', title: 'Beta OK', status: 'passed', detail: 'ok', durationMs: 800 },
-            { id: 'G2-FAIL', group: 'GroupBeta', title: 'Beta Broken', status: 'failed', detail: '500 Internal Server Error', durationMs: 1200, evidence: { screenshot: 'tier2-G2-FAIL.png' } },
+            {
+              id: 'G2-FAIL',
+              group: 'GroupBeta',
+              title: 'Beta Broken',
+              status: 'failed',
+              detail: '500 Internal Server Error',
+              durationMs: 1200,
+              evidence: { screenshot: 'tier2-G2-FAIL.png' },
+              repro: {
+                role: 'Teacher',
+                account: 'demo_beta_user',
+                course: 'Course Beta',
+                targetUrl: 'https://beta.example.test',
+                entryHint: 'https://beta.example.test entry',
+                steps: ['Open entry page', 'Select demo_beta_user', 'Click Enter'],
+                expected: 'Dashboard loads cleanly',
+                observed: 'HTTP 500 on /api/crs',
+                failedRequests: ['[network] HTTP 500 https://beta.example.test/api/crs'],
+              },
+            },
+            {
+              id: 'G2-XSS-URL',
+              group: 'GroupBeta',
+              title: 'Unsafe URL Check',
+              status: 'passed',
+              detail: 'ok',
+              durationMs: 200,
+              repro: {
+                targetUrl: 'javascript:alert(1)',
+                steps: ['Should not emit href'],
+              },
+            },
           ],
           leakScan: { ok: true, leakCount: 0 },
         }],
@@ -245,6 +290,15 @@ test('createFullqaView renders top-priority error alert before toolbar/tiers and
   // Failing check must sort before passing checks in inspector
   const checksList = html.slice(html.indexOf('class="fqa-checks"'));
   assert.ok(checksList.indexOf('G2-FAIL') < checksList.indexOf('G1-OK'), 'failing check must sort first in inspector');
+
+  // Repro guide assertions: alert banner shows account + copy button; failed check expands repro box; passing check collapses into <details>; unsafe javascript: URL never emitted as href
+  assert.match(html, /demo_beta_user/);
+  assert.match(html, /data-fqa-copy-repro="dev-t2-fail"/);
+  assert.match(html, /class="fqa-repro-box is-fail"/);
+  assert.match(html, /class="fqa-repro-steps"/);
+  assert.match(html, /href="https:\/\/beta\.example\.test"/);
+  assert.match(html, /class="fqa-repro-details"/);
+  assert.doesNotMatch(html, /href="javascript:/i);
 
   assert.doesNotMatch(html, /\bonclick=/i);
   assert.doesNotMatch(html, /\bstyle=/i);

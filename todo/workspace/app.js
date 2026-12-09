@@ -1126,7 +1126,21 @@ function renderDecisionDetail(item) {
   const hasHigherPrimary = Boolean(isGateAction || dm.hasCommand || dm.manualMessage || dm.choiceButtons.some(c => c.isPrimary));
   const fixIsPrimary = showFixBtn && !hasHigherPrimary;
   const suggestIsPrimary = !hasHigherPrimary && !showFixBtn;
-  const evImgs = evidenceFor(item);
+  const allEvImgs = evidenceFor(item);
+  const evImgs = dm.compactContext ? [] : allEvImgs;
+  const progressHtml = dm.stageProgress ? `
+    <ol class="dec-progress" aria-label="${h(tr('inbox.progressAria'))}">
+      ${dm.stageProgress.steps.map(st => `<li class="dec-step is-${st.state}"><span class="dec-step-dot" aria-hidden="true"></span><span>${h(st.label)}</span></li>`).join('')}
+    </ol>` : '';
+  const factsHtml = dm.contextFacts.length ? `
+    <dl class="decision-facts">
+      ${dm.contextFacts.map(f => `<div class="decision-fact"><dt>${h(f.label)}</dt><dd>${h(f.text)}</dd></div>`).join('')}
+    </dl>` : '';
+  const evGalleryHtml = evidenceGalleryHtml(allEvImgs, { heading: tr('ev.title') });
+  const jFoldHtml = judgeFoldHtml(item, 'decision');
+  const bgBlocksHtml = [factsHtml, evGalleryHtml, jFoldHtml].filter(Boolean).join('');
+  const bgKey = `bg:${item.id}`;
+  const askKicker = dm.cardVariant === 'env' ? tr('inbox.askKickerEnv') : tr('inbox.askKicker');
 
   preserve(host, () => {
     host.innerHTML = `
@@ -1138,17 +1152,18 @@ function renderDecisionDetail(item) {
         ${feedEntry?.chip && feedEntry.chip !== dm.modeTag ? `<span class="sep">${h(feedEntry.chip)}</span>` : ''}
         <button type="button" class="btn btn-quiet btn-inline" data-action="open-task" data-id="${h(item.id)}">${h(tr('inbox.openTask'))}</button>
       </div>
+      ${progressHtml}
       <h2 class="question" id="decision-q" tabindex="-1"${dm.rawTitle ? ` title="${h(dm.rawTitle)}"` : ''}>${h(dm.headline)}</h2>
       ${prototypeWorkerNotice(item)}
 
       ${dm.askText || dm.askHint ? `
-        <div class="decision-ask">
-          <p class="decision-ask-kicker">${h(tr('inbox.askKicker'))}</p>
+        <div class="decision-ask${dm.cardVariant === 'env' ? ' is-env' : ''}">
+          <p class="decision-ask-kicker">${h(askKicker)}</p>
           ${dm.askText ? `<p class="decision-ask-body">${h(dm.askText)}</p>` : ''}
           ${dm.askHint ? `<p class="meta">${h(dm.askHint)}</p>` : ''}
         </div>` : ''}
 
-      ${dm.contextFacts.length ? `
+      ${!dm.compactContext && dm.contextFacts.length ? `
         <dl class="decision-facts">
           ${dm.contextFacts.map(f => `<div class="decision-fact"><dt>${h(f.label)}</dt><dd>${h(f.text)}</dd></div>`).join('')}
         </dl>` : ''}
@@ -1172,7 +1187,7 @@ function renderDecisionDetail(item) {
             </details>` : ''}
         </div>` : ''}
 
-      ${judgeFoldHtml(item, 'decision')}
+      ${!dm.compactContext ? jFoldHtml : ''}
 
       ${renderTerminalCard(item, { stepped: hasStep2, primary: !isGateAction })}
 
@@ -1195,13 +1210,19 @@ function renderDecisionDetail(item) {
           <button type="button" class="btn${fixIsPrimary ? ' btn-primary btn-lg' : ''}" data-action="fix-item" data-id="${h(item.id)}">${icon('play', 18)}<span>${h(tr('inbox.fix'))}</span></button>
         ` : ''}
         ${!isGateAction && !dm.choiceButtons.length && dm.suggestButtonLabel ? `
-          <button type="button" class="btn${suggestIsPrimary ? ' btn-primary btn-lg' : ''}" data-testid="btn-suggest-reply" data-action="pick-choice" data-id="${h(item.id)}" data-opt="${h(dm.suggestText)}">${suggestIsPrimary ? icon('check', 18) : icon('check', 16)}<span>${h(dm.suggestButtonLabel)}</span></button>
+          <button type="button" class="btn${suggestIsPrimary ? ' btn-primary btn-lg' : ''}" data-testid="btn-suggest-reply" data-action="pick-choice" data-id="${h(item.id)}" data-opt="${h(dm.suggestText)}">${suggestIsPrimary ? icon('check', 18) : icon('check', 16)}<span>${h(dm.actionButtonLabel || dm.suggestButtonLabel)}</span></button>
         ` : ''}
         ${anns.length ? `<button type="button" class="btn" data-action="send-annotations" data-id="${h(item.id)}">${h(tr('inbox.diff.sendNotes', { n: anns.length }))}</button>` : ''}
         ${heldFlag
           ? `<button type="button" class="btn btn-quiet" data-action="unhold-item" data-id="${h(item.id)}">${h(tr('inbox.unhold'))}</button>`
           : `<button type="button" class="btn btn-quiet" data-action="hold-item" data-id="${h(item.id)}">${h(tr('inbox.hold'))}</button>`}
       </div>
+
+      ${dm.compactContext && bgBlocksHtml ? `
+        <details class="fold dec-bg-fold" data-keep="${h(bgKey)}" ${S.open.has(bgKey) ? 'open' : ''}>
+          <summary><span>${h(tr('inbox.envBgToggle'))}</span>${icon('down', 16, 'chev')}</summary>
+          <div class="dec-bg-body">${bgBlocksHtml}</div>
+        </details>` : ''}
 
       ${gate && art?.sha ? `<div class="note-row"><label class="vh" for="approve-note">${h(tr('inbox.approveNote'))}</label><input id="approve-note" autocomplete="off" placeholder="${h(tr('inbox.approveNote'))}"></div>` : ''}
 
