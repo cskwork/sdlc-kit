@@ -1166,7 +1166,7 @@ const JOB_TEXT = {
     mode: { shadow: '기록만 모드', live: '실제 등록 모드', on: '실제 등록 모드', 'dry-run': '시험 실행', off: '꺼짐' },
     daily: '일일', weekly: '주간',
     activeKey: '{key} 실행 중', activeMore: '{key} 외 {n}건 실행 중',
-    ratchetBad: '래칫 지표 {bad}/{total}개 기준선 초과', ratchetOk: '래칫 지표 {total}개 모두 기준선 안',
+    ratchetBad: '품질 지표 {bad}/{total}개 기준선 초과', ratchetOk: '품질 지표 {total}개 모두 기준선 안',
     watchBad: '{names} 감시 확인 필요', watchOk: '감시 {n}곳 정상',
     quotaAuth: '{names} 인증 오류 · 한도를 읽지 못했어요', quotaRow: '{provider} · 주간 {w} · 5시간 {h}',
     briefStat: '조언 {n}건 · 이상 없음 {s}명', briefFailed: '자문 {n}명 점검 실패', briefActive: '읽을 조언 {n}건',
@@ -1180,7 +1180,7 @@ const JOB_TEXT = {
     mode: { shadow: 'shadow mode', live: 'live mode', on: 'live mode', 'dry-run': 'dry run', off: 'off' },
     daily: 'daily', weekly: 'weekly',
     activeKey: '{key} running', activeMore: '{key} and {n} more running',
-    ratchetBad: '{bad}/{total} ratchet metrics over baseline', ratchetOk: 'All {total} ratchet metrics within baseline',
+    ratchetBad: '{bad}/{total} quality metrics over baseline', ratchetOk: 'All {total} quality metrics within baseline',
     watchBad: '{names} watch needs a check', watchOk: '{n} watch sources healthy',
     quotaAuth: '{names} auth error · quota not read', quotaRow: '{provider} · weekly {w} · 5h {h}',
     briefStat: '{n} advice · {s} all clear', briefFailed: '{n} advisor checks failed', briefActive: '{n} advice to read',
@@ -1577,7 +1577,7 @@ function jobFacts(entry, ctx) {
   } else if (id === 'ratchet') {
     facts.runner = fj || feed ? 'factory' : 'none';
     facts.runs.push(...feedRunsFor(id, feedRuns, label => RUN_LABELS[id].test(label)));
-    const sec = healthSection(feed, ['래칫', 'ratchet', 'ratchets']);
+    const sec = healthSection(feed, ['래칫', '품질 기준선', 'ratchet', 'ratchets']);
     const rows = healthRows(sec);
     // `warn` rows and failure text ("Measurement failed") are problems too.
     // Failure text counts in a value (a metric named "tsc errors" is not one), or as a "measurement failed" label.
