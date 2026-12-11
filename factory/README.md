@@ -95,6 +95,9 @@ Either way the decision is appended to `decisions.jsonl` through the same single
 
 ## Judge
 
+For a write-free rehearsal, pipe a redacted JSONL copy into `python3 -m factory.judge observe --set minConfidence=0.90`. This command reads only stdin. It cannot load the live configuration, contact a tracker, post a reminder or apply an approval. It counts eligible low-risk choices with recorded options and a verdict, human decisions and insufficient evidence separately. Promotions and incomplete rows are unknown. Eligibility is a candidate count, never a grant. Existing `shadow` mode still applies the deterministic promotion rule.
+
+
 Optional. With a `[judge]` section, an independent model answers the decisions that do not need a person, so the line does not stall on them; everything else keeps the human path above. Without the section the judge is off: no model is called and nothing is posted.
 
 - **Mode**: `state_dir/judge` (`off|shadow|on`) overrides `[judge] mode`; an unreadable value is `off`. `python3 -m factory.judge --config CONFIG set on|off|shadow` writes it. On a to-do surface the watcher keeps one pinned setting item `[factory] judge: on|shadow|off` (`setting_title`) with the choices `on | shadow | off`, marked as waiting on others so it never counts as needing you; a reply switches the mode. Pinning needs sdlc-kit 2.23.0 or later; older kits keep the item unpinned. `shadow` applies only the deterministic promotion rule and logs model verdicts to `judge.jsonl` without applying them.

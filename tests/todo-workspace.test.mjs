@@ -23,7 +23,7 @@ import {
 } from '../todo/workspace/decision-view.mjs';
 import {
   LANES_RANGE, DEFAULT_JUDGE_POLICY, JUDGE_CONFIDENCE_RANGE, defaultState, DEFAULT_PREFS, PREF_CHOICES, SCHEDULES, MANUAL_RUNNABLE_JOBS,
-  ADVISORS, COMMON_SKILLS, createAutoGoalRecord, advanceGoalStep,
+  ADVISORS, COMMON_SKILLS,
 } from '../todo/workspace/defaults.js';
 import { DICT_KEYS, EN_SCHEDULES, t as wsT } from '../todo/workspace/i18n.js';
 import { discoverQuotas, readWorkspaceState, writeWorkspaceState } from '../todo/workspace-store.mjs';
@@ -656,7 +656,7 @@ test('settings and automation render the judge policy controls without spamming 
   assert.match(app, /if \(e\.target\.dataset\?\.judgeConf\) \{ updateJudgeConfLive\(e\.target\); return; \}/);
   const save = app.slice(app.indexOf('async function saveJudgePolicy('), app.indexOf('function renderJudgePanel('));
   assert.equal((save.match(/sendItemOp\(/g) || []).length, 1);
-  assert.match(save, /formatJudgePolicyCommand\(policy\)/);
+  assert.match(save, /formatJudgePolicyCommand\(policy, previous\)/);
   assert.match(app, /judgePolicy: normalizeJudgePolicy\(saved\.judgePolicy, DEFAULT_JUDGE_POLICY\)/, 'mergeWorkspace validates the saved policy');
 
   const en = new Set(DICT_KEYS.en);
@@ -821,17 +821,11 @@ test('factory schedule defaults use a feed placeholder and preserve job metadata
   assert.ok(defaultState().schedules.some(j => j.id === 'prod-scout'));
 });
 
-test('new workspace goals advance in preview mode while real and legacy goals wait for the CLI', () => {
-  const goal = createAutoGoalRecord({ title: 'Goal' });
-  assert.equal(goal.executionMode, 'simulate');
-  assert.equal(advanceGoalStep(goal).changed, true);
-  assert.equal(goal.subtasks[0].status, 'done');
-  assert.equal(goal.subtasks[0].simulated, true);
-  const real = createAutoGoalRecord({ title: 'Real goal', executionMode: 'real' });
-  assert.equal(advanceGoalStep(real).changed, false);
-  assert.equal(real.subtasks[0].status, 'working');
-  delete real.executionMode;
-  assert.equal(advanceGoalStep(real).changed, false);
+test('the default workspace has three primary destinations and no board-writing simulation', () => {
+  assert.deepEqual(DEFAULT_PREFS.menuOrder.filter(id => !DEFAULT_PREFS.menuHidden.includes(id)), ['inbox','board','automation']);
+  const app = readFileSync(new URL('../todo/workspace/app.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(app, /advanceGoalStep|stepAutoGoal|createAutoGoalRecord/);
+  assert.match(readFileSync(new URL('../todo/workspace/factory-view.mjs', import.meta.url), 'utf8'), /res\.createdId/);
 });
 
 test('kanban groups by status by default, the switch leads the bar, and the new copy is translated', () => {
@@ -1244,9 +1238,11 @@ test('advisors tab is the Variant B split desk reader wired to /api/advisor-brie
   const goals = between('function renderAdvGoals(', 'function renderAdvAsk(');
   assert.match(goals, /renderGoalsControlPanel\(\)/);
   const control = between('function renderGoalsControlPanel(', 'function renderGoalCard(');
-  for (const hook of ['full-auto-toggle', 'data-form="auto-goal"', 'data-testid="auto-goal-input"', 'data-testid="auto-goal-submit"', 'renderGoalCard']) assert.ok(control.includes(hook), hook);
+  assert.match(control, /local\.goals\(\)/);
+  const factoryUI = readFileSync(new URL('../todo/workspace/factory-view.mjs', import.meta.url), 'utf8');
+  for (const hook of ['data-form="auto-goal"', 'data-testid="auto-goal-input"', 'data-testid="auto-goal-submit"', 'data-form="factory-policy"']) assert.ok(factoryUI.includes(hook), hook);
   const card = between('function renderGoalCard(', 'function msgHtml(');
-  for (const action of ['goal-step', 'goal-pause', 'goal-approve', 'goal-revise', 'open-task']) assert.match(card, new RegExp(`data-action="${action}"`));
+  for (const action of ['goal-pause', 'goal-approve', 'goal-revise', 'open-task']) assert.match(card, new RegExp(`data-action="${action}"`));
   assert.match(app, /data-action="open-adv-goals" aria-haspopup="dialog">\$\{h\(tr\('inbox\.goAdvisors'\)\)\}/);
   // Settings keep the org chart and bot settings one click away; prototypes still list advisor rooms and DMs.
   const settings = between('function renderAdvSettings(', 'function renderAdvGoals(');
@@ -1317,7 +1313,7 @@ test('advisors tab is the Variant B split desk reader wired to /api/advisor-brie
   }
   assert.equal(wsT('ko', 'advb.statusLine', { at: '09:00', n: 3, s: 4 }), '09:00 점검 · 조언 3건 · 이상 없음 4명');
   assert.equal(wsT('ko', 'advb.paused'), '자동 조언이 멈춰 있어요. 받은 조언은 그대로 읽을 수 있고, 지금 점검으로 한 번씩 실행할 수도 있어요.');
-  assert.equal(wsT('ko', 'advb.goalsBtn'), '목표 · 풀 자동');
+  assert.equal(wsT('ko', 'advb.goalsBtn'), '자동 작업');
 });
 
 test('advisor briefs page keeps task links, saved #goals history, carried follow-up drafts, and reports a failed scan', () => {
@@ -2110,9 +2106,10 @@ test('wiki menu: shell markup and app wiring', () => {
   const read = rel => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
   const html = read('../todo/workspace/index.html');
   const app = read('../todo/workspace/app.js');
-  assert.match(html, /<link rel="stylesheet" href="\/workspace\/prototypes\.css">\s*<link rel="stylesheet" href="\/workspace\/wiki\.css">/);
+  assert.doesNotMatch(html, /\/workspace\/(?:wiki|prototypes|fullqa)\.css/);
+  for (const name of ['wiki','prototypes','fullqa']) assert.ok(app.includes("import('./" + name + ".js')"));
   assert.match(html, /<section class="panel" id="panel-wiki" role="tabpanel" aria-labelledby="h-wiki" data-view="wiki" hidden><\/section>/);
-  assert.match(app, /import \{ createWikiView \} from '\.\/wiki\.js';/);
+  assert.match(app, /readyPanels\.get\(S\.tab\)/);
   assert.match(app, /wikiUpdatedAt: null/);
   assert.match(app, /const wikiMoved = prevWikiAt !== null && S\.wikiUpdatedAt !== prevWikiAt;/);
   assert.match(app, /if \(wikiMoved && S\.tab === 'wiki' && wikiView && !wikiView\.hasUnsaved\(\) && !wikiView\.isBusy\(\)\) void wikiView\.refresh\(\{ silent: true \}\);/);
@@ -2430,4 +2427,30 @@ test('placeholder/meta-instruction reply guard, repeat-reply loop detector, and 
   assert.match(app, /'flags-open': \(\) =>/);
   const css = readFileSync(new URL('../todo/workspace/styles.css', import.meta.url), 'utf8');
   assert.match(css, /\.loop-warn\s*\{/);
+});
+
+test('an unrepresented factory setting can never appear in sync', () => {
+  const extra = { ...DEFAULT_JUDGE_POLICY, autoFactoryFix: true };
+  assert.equal(judgePoliciesMatch(DEFAULT_JUDGE_POLICY, normalizeFeedJudge({ judge: { policy: extra } }).policy), false);
+  assert.equal(formatJudgePolicyCommand({ ...DEFAULT_JUDGE_POLICY, lowRiskChoices: false }, DEFAULT_JUDGE_POLICY),
+    'policy lowRiskChoices=off');
+});
+
+test('the theme saved for first paint matches the workspace and native UI scheme', async () => {
+  const {runInNewContext} = await import('node:vm');
+  const boot = readFileSync(new URL('../todo/workspace/boot.js',import.meta.url),'utf8');
+  const choices = {bone:'light', obsidian:'dark', cyberpunk:'dark', system:'light dark'};
+  assert.deepEqual(PREF_CHOICES.theme, Object.keys(choices));
+  for (const theme of [...Object.keys(choices), 'unknown']) {
+    const root = {dataset:{}};
+    let scheme;
+    const document = {documentElement:root, querySelector:()=>({setAttribute:(_,v)=>{scheme=v;}})};
+    runInNewContext(boot, {document, location:{search:'?window=settings'}, URLSearchParams,
+      localStorage:{getItem:()=>JSON.stringify({theme})}});
+    const expected = theme === 'unknown' ? 'bone' : theme;
+    assert.equal(root.dataset.theme,expected);
+    assert.equal(scheme,choices[expected]);
+    assert.equal(root.dataset.window,'settings');
+    for (const lang of ['ko','en']) assert.ok(DICT_KEYS[lang].includes('set.theme.'+expected));
+  }
 });

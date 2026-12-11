@@ -17,12 +17,12 @@ const statePath = (file, slug) => path.resolve(file) + '.' + slug + '.worker.jso
 const ready = item => item?.project && (item.status === 'workable' || item.fixRequested);
 const prototypeItem = (model, id) => model.items.find(item => item.id === id && core.isPrototypeItem(item) && !item.done);
 
-function recordOf(file) {
+export function recordOf(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
   catch (error) { if (error.code === 'ENOENT' || error instanceof SyntaxError) return null; throw error; }
 }
 
-function saveRecord(file, record) {
+export function saveRecord(file, record) {
   const temp = file + '.' + process.pid + '.tmp';
   try {
     fs.writeFileSync(temp, JSON.stringify(record), { mode: 0o600 });
@@ -36,7 +36,7 @@ function alive(pid) {
   catch (error) { return error.code === 'EPERM'; }
 }
 
-function isRunning(record) {
+export function isRunning(record) {
   if (!record?.pid) return false;
   return alive(record.pid) || (!windows && alive(-record.pid)) || alive(record.childPid);
 }
@@ -70,7 +70,7 @@ async function writeFailure(file, item, message) {
 }
 
 // Resolve aliases and descendants of the same SDLC or Git project to one shared writer slot.
-function workspaceLease(cwd, searchPath) {
+export function workspaceLease(cwd, searchPath) {
   const selected = fs.realpathSync(cwd);
   let root = selected;
   while (!fs.existsSync(path.join(root, '.sdlc', 'config.md'))) {
@@ -198,6 +198,17 @@ export async function launchPrototype(file, id, { kit = defaultKit, searchPath =
   }
 }
 
+// Each local step starts a clean session. The prototype caller alone also needs the board directory.
+export function localCodexArgs(cwd) {
+  const disabled = ['hooks', 'plugins', 'remote_plugin', 'apps', 'multi_agent', 'multi_agent_v2', 'skill_mcp_dependency_install',
+    'in_app_browser', 'browser_use', 'browser_use_external', 'computer_use', 'network_proxy'];
+  return ['exec', '--ephemeral', '--ignore-user-config', '--skip-git-repo-check', '-C', cwd, '-m', workerModel,
+    '-c', 'model_reasoning_effort="high"', '-c', 'service_tier="default"',
+    '--sandbox', 'workspace-write', '-c', 'approval_policy="never"', '-c', 'sandbox_workspace_write.network_access=false',
+    '-c', 'web_search="disabled"', '-c', 'agents.enabled=false', '-c', 'mcp_servers={}',
+    ...disabled.flatMap(feature => ['--disable', feature])];
+}
+
 function workPrompt(item, kit) {
   return [
     'Work the approved prototype board item ' + JSON.stringify(item.id) + ' only. The selected project is your working directory.',
@@ -243,13 +254,7 @@ async function runWorker(file, slug, id, kit, cwd, program, guard, active) {
         await core.nativePath(core.projectPath(item.project)) !== cwd) return await notify('queued');
     // Codex inherits the detached supervisor's process group on Unix. A surviving
     // Codex process keeps the project reserved even if the supervisor is killed.
-    const disabled = ['hooks', 'plugins', 'remote_plugin', 'apps', 'multi_agent', 'multi_agent_v2', 'skill_mcp_dependency_install',
-      'in_app_browser', 'browser_use', 'browser_use_external', 'computer_use', 'network_proxy'];
-    child = spawn(program, ['exec', '--ephemeral', '--ignore-user-config', '--skip-git-repo-check', '-C', cwd, '-m', workerModel,
-      '-c', 'model_reasoning_effort="high"', '-c', 'service_tier="default"',
-      '--sandbox', 'workspace-write', '-c', 'approval_policy="never"', '-c', 'sandbox_workspace_write.network_access=false',
-      '-c', 'web_search="disabled"', '-c', 'agents.enabled=false', '-c', 'mcp_servers={}',
-      ...disabled.flatMap(feature => ['--disable', feature]), '--add-dir', path.dirname(file), workPrompt(item, kit)], {
+    child = spawn(program, [...localCodexArgs(cwd), '--add-dir', path.dirname(file), workPrompt(item, kit)], {
       cwd, stdio: 'ignore', windowsHide: true, shell: false,
     });
     const outcome = once(child, 'exit').then(([code, signal]) => ({ code, signal }), error => ({ error }));

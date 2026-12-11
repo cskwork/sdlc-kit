@@ -1061,17 +1061,28 @@ export function normalizeJudgePolicy(raw, fallback = DEFAULT_JUDGE_POLICY) {
 /** True when two policies agree on every switch and threshold (updatedAt is ignored). */
 export function judgePoliciesMatch(a, b) {
   if (!isObj(a) || !isObj(b)) return false;
+  if (a.unsupported?.length || b.unsupported?.length) return false;
   const x = normalizeJudgePolicy(a), y = normalizeJudgePolicy(b);
   return [...JUDGE_POLICY_SWITCHES, ...Object.keys(JUDGE_CONFIDENCE_RANGE)].every(k => x[k] === y[k]);
 }
 
 /** The single-line `policy …` reply the factory reads from the live judge card. */
-export function formatJudgePolicyCommand(policy) {
+export function formatJudgePolicyCommand(policy, previous) {
   const p = normalizeJudgePolicy(policy);
-  return ['policy',
-    ...JUDGE_POLICY_SWITCHES.map(k => `${k}=${p[k] ? 'on' : 'off'}`),
-    ...Object.keys(JUDGE_CONFIDENCE_RANGE).map(k => `${k}=${p[k].toFixed(2)}`),
-  ].join(' ');
+  const changed = k => !previous || previous[k] !== p[k];
+  const pairs = [
+    ...JUDGE_POLICY_SWITCHES.filter(changed).map(k => `${k}=${p[k] ? 'on' : 'off'}`),
+    ...Object.keys(JUDGE_CONFIDENCE_RANGE).filter(changed).map(k => `${k}=${p[k].toFixed(2)}`),
+  ];
+  return pairs.length ? 'policy ' + pairs.join(' ') : '';
+}
+
+function feedPolicy(raw) {
+  const policy = normalizeJudgePolicy(raw);
+  const extra = Object.keys(raw).filter(key => !Object.hasOwn(DEFAULT_JUDGE_POLICY, key));
+  if (extra.length) policy.unsupported = extra.slice(0, 16).map(key =>
+    str(key, 64) + (typeof raw[key] === 'boolean' ? (raw[key] ? '=on' : '=off') : ''));
+  return policy;
 }
 
 /** Defensive view of `feed.judge`; null when the feed has no judge block (v1 feeds stay unchanged). */
@@ -1111,7 +1122,9 @@ export function normalizeFeedJudge(feed) {
   return {
     mode: JUDGE_MODES.includes(j.mode) ? j.mode : 'off',
     minConfidence, minConfidencePct: pct(minConfidence),
-    policy: isObj(j.policy) ? normalizeJudgePolicy(j.policy) : null,
+    policy: isObj(j.policy) ? feedPolicy(j.policy) : null,
+    policyVersion: str(j.policyVersion, 40),
+    policyKeys: Array.isArray(j.policyKeys) ? j.policyKeys.filter(key => Object.hasOwn(DEFAULT_JUDGE_POLICY,key)) : null,
     rulesSummary: (Array.isArray(j.rulesSummary) ? j.rulesSummary : []).map(r => str(r, 400)).filter(Boolean).slice(0, 12),
     accuracy, stats, recent,
   };

@@ -1,3 +1,5 @@
+import { isProjectPath } from './defaults.js';
+export { isProjectPath };
 const copy = {
   en: {
     title: 'Prototypes',
@@ -109,9 +111,6 @@ const recordMetadata = new Set(['id', 'title', 'label', 'name', 'heading', 'role
 const textOf = value => typeof value === 'string' ? value.trim() : '';
 const short = (value, size = 100) => value.replace(/\s+/g, ' ').slice(0, size);
 const sourceKey = source => source ? JSON.stringify([source.kind, source.text, source.reference || '', source.project || '']) : '';
-export const isProjectPath = value => /^(?:\/|~\/|[a-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/i.test(textOf(value)) &&
-  !/[\u0000-\u001f\u007f\u0085\u2028\u2029]/.test(value);
-
 function markdownSections(text) {
   const sections = [];
   let current = [];

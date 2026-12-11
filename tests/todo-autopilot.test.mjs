@@ -90,7 +90,7 @@ test('full-auto goal progresses phase 1 -> phase 2 -> stops strictly at human pr
   assert.ok(goal.autoDecisions.length >= 2, 'records approval and internal handoff decisions');
 });
 
-test('CLI simulation keeps the legacy workspace handoff and to-do approval wait', async t => {
+test('CLI preview reports the next stage without changing the board or the saved workspace', async t => {
   const { todoFile, cli, save, read } = fixture(t);
   await core.add(todoFile, '목표 자동 실행 검증', { by: 'human' });
   const item = core.load(todoFile).items[0];
@@ -99,20 +99,15 @@ test('CLI simulation keeps the legacy workspace handoff and to-do approval wait'
   for (let i = 0; i < 6; i++) advanceGoalStep(goal);
   assert.equal(goal.stage, 'prototype_build');
   save(goal);
+  const before = read();
   const run = cli('tick', '--simulate');
   assert.equal(run.status, 0, run.stderr);
   const parsed = JSON.parse(run.stdout);
   assert.equal(parsed.ticked, true);
   assert.equal(parsed.stage, 'prototype_gate');
-  const updatedItem = core.load(todoFile).items[0];
-  assert.equal(updatedItem.status, 'waiting', 'todo.md item must move to waiting at prototype gate');
-  const wsAfter = read();
-  assert.equal(wsAfter.autoGoals[0].executionMode, 'simulate');
-  assert.equal(wsAfter.autoGoals[0].subtasks[6].simulated, true);
-  assert.equal(wsAfter.autoGoals[0].subtasks[6].evidence, undefined);
-  assert.equal(wsAfter.rooms[0].id, 'goals', 'posts handoff into #목표 room');
-  assert.ok(wsAfter.rooms[0].messages[0].at, 'room message uses at timestamp');
-  assert.equal(wsAfter.plansByItemId, undefined, 'does not duplicate goal subtasks into plansByItemId');
+  assert.deepEqual(core.load(todoFile).items[0], item);
+  assert.deepEqual(read(), before);
+  assert.equal(parsed.simulated, true);
 });
 
 test('real delivery rejects simulated prototype steps with exit 20', t => {
@@ -153,7 +148,7 @@ test('the CLI schedules runnable goals behind blocked, failed, and waiting goals
   const tick = cli('tick', '--simulate');
   assert.equal(tick.status, 0, tick.stderr);
   assert.equal(JSON.parse(tick.stdout).goalId, 'READY');
-  assert.equal(read().autoGoals[5].subtasks[0].status, 'done');
+  assert.equal(read().autoGoals[5].subtasks[0].status, 'working');
 });
 
 test('unconfigured real ticks block and report exit 20 without completing a step', t => {
@@ -358,7 +353,11 @@ test('default worker preserves the reviewed handoff requirement', async t => {
   const slug = 'prototype-12345678-1234-4234-8234-123456789abc';
   const item = await core.add(todoFile, 'Prototype goal', { project, slug });
   const goal = createAutoGoalRecord({ itemId: item.id, project, title: item.title });
-  for (let i = 0; i < 5; i++) advanceGoalStep(goal);
+  // Reach the prototype through actual adapter receipts. Simulated steps cannot start a real worker.
+  for (let i = 0; i < 5; i++) await executeGoalStep(goal, { todoFile, execStep: async ({artifactPath}) => {
+    writeFileSync(artifactPath, '# Worker receipt');
+    return { exitCode: 0 };
+  } });
   const result = await executeGoalStep(goal, { todoFile, execStep: () => assert.fail('must keep the review gate') });
   assert.equal(result.reason, 'prototype-queued', goal.subtasks[5].currentStep);
   assert.equal(goal.subtasks[5].status, 'blocked');

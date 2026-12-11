@@ -4,16 +4,16 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 impl Server {
-    fn fullqa_bridge(&self, body: &Json, timeout: u64) -> Result<Json, Fail> {
-        let mut command = self.script_command("fullqa-bridge.mjs", "request");
+    pub(super) fn json_bridge(&self, script: &str, body: &Json, timeout: u64) -> Result<Json, Fail> {
+        let mut command = self.script_command(script, "request");
         command.arg(&self.options.kit);
         let output = run::capture_limit(&mut command, Some(body.stringify().into_bytes()), Some(Duration::from_secs(timeout)), 8 * 1024 * 1024)
-            .map_err(|error| Fail { status: 502, message: format!("fullqa service could not start: {error}"), kind: super::core::Kind::Plain })?;
-        if output.over.is_some() { return Fail::at(502, "fullqa service response too large"); }
-        let Some(status) = output.status else { return Fail::at(504, "fullqa service timed out"); };
-        if !status.success() { return Fail::at(502, "fullqa service stopped unexpectedly"); }
+            .map_err(|error| Fail { status: 502, message: format!("worker service could not start: {error}"), kind: super::core::Kind::Plain })?;
+        if output.over.is_some() { return Fail::at(502, "worker service response too large"); }
+        let Some(status) = output.status else { return Fail::at(504, "worker service timed out"); };
+        if !status.success() { return Fail::at(502, "worker service stopped unexpectedly"); }
         let Some(value @ Json::Obj(_)) = std::str::from_utf8(&output.out).ok().and_then(json::parse) else {
-            return Fail::at(502, "invalid fullqa service response");
+            return Fail::at(502, "invalid worker service response");
         };
         if let Some(Json::Num(status)) = value.get("status") {
             let status = *status as u16;
@@ -26,7 +26,7 @@ impl Server {
     pub(super) fn fullqa_overview(&self) -> Result<String, Fail> {
         if self.closing.load(Ordering::SeqCst) { return Fail::at(503, "server is closing"); }
         let body = json::object(vec![("op", Json::str("overview"))]);
-        self.fullqa_bridge(&body, 25).map(|value| value.stringify())
+        self.json_bridge("fullqa-bridge.mjs", &body, 25).map(|value| value.stringify())
     }
 
     pub(super) fn fullqa_request(&self, body: &Json) -> Result<String, Fail> {
@@ -37,6 +37,6 @@ impl Server {
             Some("recheck") => 110,
             _ => 25,
         };
-        self.fullqa_bridge(body, duration).map(|value| value.stringify())
+        self.json_bridge("fullqa-bridge.mjs", body, duration).map(|value| value.stringify())
     }
 }

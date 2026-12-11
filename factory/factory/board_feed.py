@@ -4,6 +4,7 @@ from collections import Counter
 from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from heapq import nlargest
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -489,6 +490,8 @@ def _judge_extension(cfg, path, now, policy):
         current = judge.mode(cfg)
     return {
         "mode": current, "minConfidence": policy["minConfidence"], "policy": policy,
+        "policyVersion": hashlib.sha256(json.dumps(policy, sort_keys=True).encode()).hexdigest()[:12],
+        "policyKeys": sorted(set(judge.POLICY_TOGGLES) | set(judge.POLICY_THRESHOLDS)),
         "rulesSummary": JUDGE_RULES, "accuracy": _judge_accuracy(cfg.state_dir / "judge-accuracy.jsonl", now),
         "stats": {"windowDays": JUDGE_WINDOW_DAYS, **stats,
                   "confidenceAvg": confidence_sum / confidence_count if confidence_count else None,
