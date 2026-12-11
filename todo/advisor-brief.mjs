@@ -55,7 +55,7 @@ const LIMIT_WORDS = /usage limit|rate limit|limit reached|quota|\b429\b/i;
 // The page's default roster and common skills, kept 1:1 with todo/workspace/defaults.js (a test holds them equal), so a
 // fresh board scans with the roster and skills the page shows. They are copied, not imported: defaults.js is a .js file
 // outside any "type": "module" package, which Node 18 (and --no-experimental-detect-module) cannot import as ESM.
-const OPUS = 'Claude Opus 5.5', SOL = 'GPT-6.2 Sol', ASTRA = 'GPT-6.2 Astra', NEON = 'Gemini 4 Neon';
+const OPUS = 'Claude Opus 5.5', SOL = 'GPT-6.2 Sol', ASTRA = 'GPT-6.3 Astra', NEON = 'Gemini 4 Neon';
 
 export const BUILTIN_COMMON_SKILLS = [
   ['sdlc-4phase-loop', 'SDLC 네 단계', '목표 합의부터 검증까지 단계별 결과를 남겨요.', true],
@@ -90,10 +90,10 @@ export const BUILTIN_ADVISORS = [
   builtinAdvisor('proto', '프로토타입 빌더', '제품·설계', 'design', ['design', 'it', 'qa'], OPUS, 'medium', '빠른 PoC와 동작 검증',
     '불확실한 상호작용 하나를 작게 구현해 확인해요.',
     [['poc', '기능 시제품', '핵심 동작 하나를 연결해요.'], ['fixtures', '상태 예시', '빈 화면과 대기 상태를 준비해요.'], ['replay', '동작 재현', '입력 순서와 결과를 기록해요.']], 85),
-  builtinAdvisor('it', 'IT · 개발·보안·인프라', '엔지니어링·품질', 'ceo', ['proto', 'qa', 'finops'], SOL, 'high', '개발·보안 감사·인프라와 CI/CD',
+  builtinAdvisor('it', 'IT · 개발·보안·인프라', '엔지니어링·품질', 'ceo', ['proto', 'qa', 'finops'], ASTRA, 'high', '개발·보안 감사·인프라와 CI/CD',
     '변경 범위를 좁히고 실패했을 때 돌아갈 방법을 남겨요.',
     [['patch', '수정 구현', '저장 시점과 예외 처리를 점검해요.'], ['access', '접근 권한 검토', '변경에 필요한 권한을 확인해요.'], ['delivery', '배포 준비', '대상 버전과 복구 경로를 적어요.']], 160),
-  builtinAdvisor('qa', 'QA · 품질보증', '엔지니어링·품질', 'ceo', ['it', 'pm', 'ceo'], SOL, 'high', '실행 QA와 독립 릴리스 심사 (두 맥락)',
+  builtinAdvisor('qa', 'QA · 품질보증', '엔지니어링·품질', 'ceo', ['it', 'pm', 'ceo'], ASTRA, 'high', '실행 QA와 독립 릴리스 심사 (두 맥락)',
     '실행 맥락에서 직접 증거를 모으고, 심사 맥락에서는 그 증거를 다른 눈으로 다시 봐요.',
     [['repro', '재현 검증 (실행)', '실패 조건과 대조군을 기록해요.'], ['regress', '회귀 자동화 (실행)', '기존 흐름을 같은 입력으로 다시 확인해요.'], ['judge', '독립 릴리스 심사 (심사)', '별도 맥락에서 증거의 범위를 확인해요.']], 125),
   builtinAdvisor('sales', '영업 · 파트너십', '비즈니스·성장', 'ceo', ['mkt', 'pm'], OPUS, 'medium', '파트너 제안과 고객 인터뷰',
@@ -105,7 +105,7 @@ export const BUILTIN_ADVISORS = [
   builtinAdvisor('hr', 'HR · 조직·역량', '운영·자원', 'ceo', ['ceo', 'qa', 'it'], OPUS, 'low', '역할 설계·온보딩·권한 정책',
     '책임자와 대리자를 정하고 필요한 권한만 배정해요.',
     [['roles', '역할 설계', '담당자 사이의 책임을 정리해요.'], ['onboard', '온보딩', '첫 업무에서 쓸 스킬을 정해요.'], ['review', '역량 평가', '결과와 인계 품질을 함께 봐요.']], 55),
-  builtinAdvisor('finops', '자원관리 · FinOps', '운영·자원', 'ceo', ['it', 'ceo', 'mkt'], SOL, 'high', '예산·토큰·구독 한도와 성과',
+  builtinAdvisor('finops', '자원관리 · FinOps', '운영·자원', 'ceo', ['it', 'ceo', 'mkt'], ASTRA, 'high', '예산·토큰·구독 한도와 성과',
     '비용을 모르는 실행을 따로 세고, 완료한 일당 비용을 비교해요.',
     [['quota', '구독 한도', '계정별 사용 창과 초기화 시각을 확인해요.'], ['allocation', '예산 배분', '예상 작업량에 맞춰 예산을 나눠요.'], ['roi', '성과 대비 비용', '검증이 끝난 작업당 비용을 계산해요.']], 80),
 ];

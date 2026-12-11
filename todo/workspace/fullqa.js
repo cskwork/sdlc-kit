@@ -1197,7 +1197,7 @@ export function createFullqaView(root, { api, h, icon, viewHead, toast, tr }) {
       ? `${t('fullqa.tipClaude', 'Claude Code OAuth (API cost $0)')} · ${cl.planTier || 'OAuth'}${cl.activeQuotaPct != null ? ` · 7d ${cl.activeQuotaPct}%` : ''}${cl.expiresAt ? ` · exp ${fmtAt(cl.expiresAt)}` : ''}`
       : t('fullqa.tipClaudeOff', 'Claude OAuth not logged in');
     const cxTip = cx.loggedIn
-      ? `${t('fullqa.tipCodex', 'Codex CLI OAuth (gpt-6.2-sol, API cost $0)')} · ${cx.statusText || 'ChatGPT'}`
+      ? `${t('fullqa.tipCodex', 'Codex CLI OAuth (gpt-6.3-astra, API cost $0)')} · ${cx.statusText || 'ChatGPT'}`
       : t('fullqa.tipCodexOff', 'Codex OAuth not logged in');
     const e2Tip = e2.oauthPresent && !e2.expired
       ? `${t('fullqa.tipE2e', 'TesterArmy e2e OAuth')} · ${e2.expiresInHours ?? '?'}h left`

@@ -156,7 +156,7 @@ test('the ordinary queue progresses and a live Sol child keeps its project reser
       assert.equal(resumed.draft.canResume, false);
       const firstRun = await waitFor(() => started()[0]);
       const argv = firstRun.args;
-      assert.equal(argv[argv.indexOf('-m') + 1], 'gpt-6.2-sol');
+      assert.equal(argv[argv.indexOf('-m') + 1], 'gpt-6.3-astra');
       assert.ok(argv.includes('--ignore-user-config') && argv.includes('sandbox_workspace_write.network_access=false'));
       assert.equal(checked(await post({ op: 'implement', id: first.id })).launch, 'running');
       const state = JSON.parse(readFileSync(file + '.prototype-' + first.id + '.worker.json', 'utf8'));
@@ -178,7 +178,7 @@ test('the ordinary queue progresses and a live Sol child keeps its project reser
         return result.launch === 'started' && result;
       });
       assert.equal(retried.draft.launchError, undefined);
-      assert.equal((await waitFor(() => started()[1])).args[argv.indexOf('-m') + 1], 'gpt-6.2-sol');
+      assert.equal((await waitFor(() => started()[1])).args[argv.indexOf('-m') + 1], 'gpt-6.3-astra');
     } finally {
       for (const pid of processIds) { try { process.kill(pid, 'SIGTERM'); } catch { /* already exited */ } }
       await server?.close();

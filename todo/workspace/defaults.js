@@ -7,9 +7,9 @@ export const PINNED_MENUS = ['inbox', 'board'];
 export const MENU_LABEL = { inbox: '결정', board: '할 일', wiki: '위키', advisors: '조언자', fullqa: 'FullQA', automation: '자동화', skills: '스킬' };
 export const MENU_ICON = { inbox: 'inbox', board: 'board', wiki: 'wiki', advisors: 'advisors', prototypes: 'window', fullqa: 'fullqa', automation: 'automation', skills: 'skills' };
 
-export const MODELS = ['Claude Opus 5.5', 'GPT-6.2 Sol', 'GPT-6.2 Astra', 'Gemini 4 Neon'];
-export const MODEL_SHORT = { 'Claude Opus 5.5': 'Opus 5.5', 'GPT-6.2 Sol': 'Sol 6.2', 'GPT-6.2 Astra': 'Astra 6.2', 'Gemini 4 Neon': 'Neon 4' };
-export const PROVIDERS = { 'Claude Opus 5.5': 'Anthropic', 'GPT-6.2 Sol': 'OpenAI', 'GPT-6.2 Astra': 'OpenAI', 'Gemini 4 Neon': 'Google' };
+export const MODELS = ['Claude Opus 5.5', 'GPT-6.3 Astra', 'GPT-6.2 Sol', 'Gemini 4 Neon'];
+export const MODEL_SHORT = { 'Claude Opus 5.5': 'Opus 5.5', 'GPT-6.2 Sol': 'Sol 6.2', 'GPT-6.3 Astra': 'Astra 6.3', 'Gemini 4 Neon': 'Neon 4' };
+export const PROVIDERS = { 'Claude Opus 5.5': 'Anthropic', 'GPT-6.2 Sol': 'OpenAI', 'GPT-6.3 Astra': 'OpenAI', 'Gemini 4 Neon': 'Google' };
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
 
 export const DEFAULT_PREFS = Object.freeze({
@@ -43,7 +43,7 @@ export const DEFAULT_JUDGE_POLICY = Object.freeze({
 // range and sends `lanes <N>` to the live factory control card; `defaultTotal` is shown when nothing is known yet.
 export const LANES_RANGE = Object.freeze({ min: 1, max: 8, defaultTotal: 3 });
 
-const OPUS = 'Claude Opus 5.5', SOL = 'GPT-6.2 Sol', ASTRA = 'GPT-6.2 Astra', NEON = 'Gemini 4 Neon';
+const OPUS = 'Claude Opus 5.5', SOL = 'GPT-6.2 Sol', ASTRA = 'GPT-6.3 Astra', NEON = 'Gemini 4 Neon';
 
 export const COMMON_SKILLS = [
   ['sdlc-4phase-loop', 'SDLC 네 단계', '목표 합의부터 검증까지 단계별 결과를 남겨요.', true],
@@ -78,10 +78,10 @@ export const ADVISORS = [
   advisor('proto', '프로토타입 빌더', '제품·설계', 'design', ['design', 'it', 'qa'], OPUS, 'medium', '빠른 PoC와 동작 검증',
     '불확실한 상호작용 하나를 작게 구현해 확인해요.',
     [['poc', '기능 시제품', '핵심 동작 하나를 연결해요.'], ['fixtures', '상태 예시', '빈 화면과 대기 상태를 준비해요.'], ['replay', '동작 재현', '입력 순서와 결과를 기록해요.']], 85),
-  advisor('it', 'IT · 개발·보안·인프라', '엔지니어링·품질', 'ceo', ['proto', 'qa', 'finops'], SOL, 'high', '개발·보안 감사·인프라와 CI/CD',
+  advisor('it', 'IT · 개발·보안·인프라', '엔지니어링·품질', 'ceo', ['proto', 'qa', 'finops'], ASTRA, 'high', '개발·보안 감사·인프라와 CI/CD',
     '변경 범위를 좁히고 실패했을 때 돌아갈 방법을 남겨요.',
     [['patch', '수정 구현', '저장 시점과 예외 처리를 점검해요.'], ['access', '접근 권한 검토', '변경에 필요한 권한을 확인해요.'], ['delivery', '배포 준비', '대상 버전과 복구 경로를 적어요.']], 160),
-  advisor('qa', 'QA · 품질보증', '엔지니어링·품질', 'ceo', ['it', 'pm', 'ceo'], SOL, 'high', '실행 QA와 독립 릴리스 심사 (두 맥락)',
+  advisor('qa', 'QA · 품질보증', '엔지니어링·품질', 'ceo', ['it', 'pm', 'ceo'], ASTRA, 'high', '실행 QA와 독립 릴리스 심사 (두 맥락)',
     '실행 맥락에서 직접 증거를 모으고, 심사 맥락에서는 그 증거를 다른 눈으로 다시 봐요.',
     [['repro', '재현 검증 (실행)', '실패 조건과 대조군을 기록해요.'], ['regress', '회귀 자동화 (실행)', '기존 흐름을 같은 입력으로 다시 확인해요.'], ['judge', '독립 릴리스 심사 (심사)', '별도 맥락에서 증거의 범위를 확인해요.']], 125),
   advisor('sales', '영업 · 파트너십', '비즈니스·성장', 'ceo', ['mkt', 'pm'], OPUS, 'medium', '파트너 제안과 고객 인터뷰',
@@ -93,7 +93,7 @@ export const ADVISORS = [
   advisor('hr', 'HR · 조직·역량', '운영·자원', 'ceo', ['ceo', 'qa', 'it'], OPUS, 'low', '역할 설계·온보딩·권한 정책',
     '책임자와 대리자를 정하고 필요한 권한만 배정해요.',
     [['roles', '역할 설계', '담당자 사이의 책임을 정리해요.'], ['onboard', '온보딩', '첫 업무에서 쓸 스킬을 정해요.'], ['review', '역량 평가', '결과와 인계 품질을 함께 봐요.']], 55),
-  advisor('finops', '자원관리 · FinOps', '운영·자원', 'ceo', ['it', 'ceo', 'mkt'], SOL, 'high', '예산·토큰·구독 한도와 성과',
+  advisor('finops', '자원관리 · FinOps', '운영·자원', 'ceo', ['it', 'ceo', 'mkt'], ASTRA, 'high', '예산·토큰·구독 한도와 성과',
     '비용을 모르는 실행을 따로 세고, 완료한 일당 비용을 비교해요.',
     [['quota', '구독 한도', '계정별 사용 창과 초기화 시각을 확인해요.'], ['allocation', '예산 배분', '예상 작업량에 맞춰 예산을 나눠요.'], ['roi', '성과 대비 비용', '검증이 끝난 작업당 비용을 계산해요.']], 80),
 ];
@@ -183,18 +183,18 @@ export const AUTO_STAGES = [
     { id: 'strategy', advisorId: 'ceo', model: OPUS, effort: 'high', title: '목표 우선순위와 성공 기준 확정', handoffTo: 'rnd' },
     { id: 'research', advisorId: 'rnd', model: OPUS, effort: 'medium', title: '시장·기술·레포 근거 수집 및 대안 비교', handoffTo: 'pm' },
     { id: 'spec', advisorId: 'pm', model: OPUS, effort: 'medium', title: '핵심 사용자 동선과 완료 기준 정리', handoffTo: 'finops' },
-    { id: 'budget', advisorId: 'finops', model: SOL, effort: 'high', title: '토큰·모델 예산 상한 배분', handoffTo: 'design' },
+    { id: 'budget', advisorId: 'finops', model: ASTRA, effort: 'high', title: '토큰·모델 예산 상한 배분', handoffTo: 'design' },
   ] },
   { id: 'prototype_build', order: 2, phase: 'plan', label: '2차 · 디자인 · 프로토타입 구현', shortLabel: '2차 프로토타입', auto: true, steps: [
     { id: 'design', advisorId: 'design', model: OPUS, effort: 'medium', title: '인터랙티브 디자인 프로토타입 설계', handoffTo: 'proto' },
     { id: 'prototype', advisorId: 'proto', model: OPUS, effort: 'medium', title: '동작 프로토타입 구현 및 실측 데이터 연결', handoffTo: 'qa' },
-    { id: 'proto-qa', advisorId: 'qa', model: SOL, effort: 'high', title: '프로토타입 1차 동작·접근성 점검', handoffTo: null },
+    { id: 'proto-qa', advisorId: 'qa', model: ASTRA, effort: 'high', title: '프로토타입 1차 동작·접근성 점검', handoffTo: null },
   ] },
   { id: 'prototype_gate', order: 3, phase: 'plan', label: '프로토타입 보완 · 승인 대기', shortLabel: '프로토타입 승인', auto: false, steps: [] },
   { id: 'full_auto_delivery', order: 4, phase: 'build', label: '3차 · 완전 구현 · 검증 · 출시 · 마케팅 (풀 자동)', shortLabel: '구현·출시·마케팅', auto: true, steps: [
-    { id: 'implement', advisorId: 'it', model: SOL, effort: 'high', title: '본 구현 · 보안 · 인프라 구성', handoffTo: 'qa' },
-    { id: 'verify', advisorId: 'qa', model: SOL, effort: 'high', title: '자동 검증 및 독립 릴리스 심사 판정', handoffTo: 'it' },
-    { id: 'release', advisorId: 'it', model: SOL, effort: 'high', title: '웹·앱 빌드 및 출시 패키징', handoffTo: 'mkt' },
+    { id: 'implement', advisorId: 'it', model: ASTRA, effort: 'high', title: '본 구현 · 보안 · 인프라 구성', handoffTo: 'qa' },
+    { id: 'verify', advisorId: 'qa', model: ASTRA, effort: 'high', title: '자동 검증 및 독립 릴리스 심사 판정', handoffTo: 'it' },
+    { id: 'release', advisorId: 'it', model: ASTRA, effort: 'high', title: '웹·앱 빌드 및 출시 패키징', handoffTo: 'mkt' },
     { id: 'marketing', advisorId: 'mkt', model: OPUS, effort: 'medium', title: '런칭 영상·SNS 포스팅 콘텐츠 제작 및 배포 준비', handoffTo: 'sales' },
     { id: 'outreach', advisorId: 'sales', model: OPUS, effort: 'medium', title: '파트너·고객 안내 메시지 및 체험 링크 정리', handoffTo: 'finops' },
     { id: 'wrapup', advisorId: 'ceo', model: OPUS, effort: 'high', title: '비용·성과 정산 및 최종 목표 완료 보고', handoffTo: null },

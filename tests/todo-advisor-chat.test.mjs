@@ -44,7 +44,7 @@ say({ type: 'turn.completed' });`;
 
 const ADVISORS = [
   { id: 'ceo', name: '총괄 CEO', handle: '@ceo', division: '경영·전략', model: 'Claude Opus 5.5', effort: 'high', specialty: '우선순위', persona: '핵심부터 짚어요.', skills: ['대안 비교'] },
-  { id: 'it', name: 'IT · 개발', handle: '@it', division: '엔지니어링', model: 'GPT-6.2 Sol', effort: 'high', specialty: '개발·보안', persona: '경계를 좁혀요.', skills: ['수정 구현'] },
+  { id: 'it', name: 'IT · 개발', handle: '@it', division: '엔지니어링', model: 'GPT-6.3 Astra', effort: 'high', specialty: '개발·보안', persona: '경계를 좁혀요.', skills: ['수정 구현'] },
 ];
 
 const savedEnv = Object.fromEntries(['PATH', 'CHAT_LOG', 'CHAT_READ', 'SDLC_TODO_AGENT', 'SDLC_TODO_WORKSPACE', 'CLAUDECODE'].map(k => [k, process.env[k]]));
@@ -66,7 +66,7 @@ function setupEnv(t) {
     ask: {
       engines: [
         { id: 'claude', model: 'claude-opus-5-5', effort: 'medium' },
-        { id: 'codex', model: 'gpt-6.2-sol', effort: 'high', tier: 'fast' },
+        { id: 'codex', model: 'gpt-6.3-astra', effort: 'high', tier: 'fast' },
       ],
       read: [project],
       deny: ['**/secret*.yml'],

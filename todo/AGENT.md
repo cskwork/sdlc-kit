@@ -9,7 +9,7 @@ Run `next --json`; use its exit code.
 
 - `0`: work the returned item.
 - `10`: stop and tell the human what the item waits for.
-- `16`: prototype routed to GPT-6.2 Sol. Stop and report any `launch` failure.
+- `16`: prototype routed to GPT-6.3 Astra. Stop and report any `launch` failure.
 - `20`: stop and report the returned error text.
 - `30`: stop; nothing remains.
 

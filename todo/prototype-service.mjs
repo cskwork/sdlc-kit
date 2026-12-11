@@ -9,7 +9,7 @@ import * as core from './core.mjs';
 import { askConfig, codexArgs, findProgram, neverRead } from './ask.mjs';
 import { cleanPrototypeTitle, prototypeHtml } from './prototype-html.mjs';
 
-const model = 'gpt-6.2-sol';
+const model = 'gpt-6.3-astra';
 const guide = fs.readFileSync(new URL('./prototype-guide.md', import.meta.url), 'utf8');
 const sourceKinds = new Set(['text', 'jira', 'advisor']);
 const safeLine = /^[^\u0000-\u001f\u007f\u0085\u2028\u2029]+$/;
@@ -62,13 +62,13 @@ function prototypeTier(file) {
   try {
     const codex = askConfig(file)?.engines?.find(entry => entry.id === 'codex');
     if (codex?.tier) return codex.tier;
-  } catch { /* fall back to default fast tier */ }
-  return 'fast';
+  } catch { /* fall back to the default service tier */ }
+  return 'default';
 }
 
 function generateWithSol(file, source, title, lang, skill, options) {
   const program = findProgram('codex', options.commandPath);
-  if (!program) fail(503, 'Codex CLI is required to generate a prototype with GPT-6.2 Sol.');
+  if (!program) fail(503, 'Codex CLI is required to generate a prototype with GPT-6.3 Astra.');
   const cwd = os.tmpdir();
   const tier = prototypeTier(file);
   const args = codexArgs({ engine: { model, effort: 'high', tier }, config: { deny: neverRead }, roots: [], system: skill.instructions, cwd });
@@ -91,13 +91,13 @@ function generateWithSol(file, source, title, lang, skill, options) {
       setTimeout(() => kill('SIGKILL'), 1000).unref();
       reject(error);
     }
-    const timer = setTimeout(() => stop(problem(504, 'GPT-6.2 Sol timed out while generating the prototype.')), 180000);
-    child.once('error', () => stop(problem(503, 'Codex CLI could not start GPT-6.2 Sol.')));
+    const timer = setTimeout(() => stop(problem(504, 'GPT-6.3 Astra timed out while generating the prototype.')), 180000);
+    child.once('error', () => stop(problem(503, 'Codex CLI could not start GPT-6.3 Astra.')));
     child.stdin.on('error', () => { /* Codex exited before reading the source */ });
     child.stdin.end(input);
     child.stdout.on('data', chunk => {
       bytes += chunk.length;
-      if (bytes > 1024 * 1024) stop(problem(502, 'GPT-6.2 Sol returned too much prototype output.'));
+      if (bytes > 1024 * 1024) stop(problem(502, 'GPT-6.3 Astra returned too much prototype output.'));
     });
     stream.on('line', line => {
       if (finished) return;
@@ -114,11 +114,11 @@ function generateWithSol(file, source, title, lang, skill, options) {
       if (finished) return;
       finished = true;
       if (code !== 0 || !completed || typeof message !== 'string' || !message.trim()) {
-        reject(problem(502, 'GPT-6.2 Sol could not generate the prototype. Check that the local Codex CLI can run this model.'));
+        reject(problem(502, 'GPT-6.3 Astra could not generate the prototype. Check that the local Codex CLI can run this model.'));
         return;
       }
       try { resolve(JSON.parse(message.trim().replace(/^\x60\x60\x60(?:json)?\s*/i, '').replace(/\s*\x60\x60\x60$/, ''))); }
-      catch { reject(problem(502, 'GPT-6.2 Sol returned an unreadable prototype. Retry generation.')); }
+      catch { reject(problem(502, 'GPT-6.3 Astra returned an unreadable prototype. Retry generation.')); }
     });
   });
 }

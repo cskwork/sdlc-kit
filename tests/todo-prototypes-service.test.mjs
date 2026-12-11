@@ -103,10 +103,10 @@ test('installed prototype skill takes precedence, and bundled guidance runs with
   const bundled = await fixture.request({ op: 'generate', source });
   assert.equal(bundled.draft.skillSource, 'bundled');
   const initial = fixture.arguments();
-  assert.equal(initial.args[initial.args.indexOf('-m') + 1], 'gpt-6.2-sol');
-  assert.ok(initial.args.includes('service_tier="fast"'));
+  assert.equal(initial.args[initial.args.indexOf('-m') + 1], 'gpt-6.3-astra');
+  assert.ok(initial.args.includes('service_tier="default"'));
   assert.ok(initial.args.includes('approval_policy="never"'));
-  writeFileSync(join(fixture.root, 'todo-agent.json'), JSON.stringify({ ask: { engines: [{ id: 'codex', model: 'gpt-6.2-sol', effort: 'high', tier: 'flex' }] } }));
+  writeFileSync(join(fixture.root, 'todo-agent.json'), JSON.stringify({ ask: { engines: [{ id: 'codex', model: 'gpt-6.3-astra', effort: 'high', tier: 'flex' }] } }));
   await fixture.request({ op: 'generate', source });
   assert.ok(fixture.arguments().args.includes('service_tier="flex"'));
   rmSync(join(fixture.root, 'todo-agent.json'));

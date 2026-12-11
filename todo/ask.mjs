@@ -19,7 +19,7 @@ import { conversationKey, statusOf, ticketOf } from './status.mjs';
 export { conversationKey };
 
 const engineNames = { claude: 'Claude', codex: 'Codex' };
-const defaults = { claude: { model: 'claude-opus-5-5', effort: 'medium' }, codex: { model: 'gpt-6.2-sol', effort: 'high' } };
+const defaults = { claude: { model: 'claude-opus-5-5', effort: 'medium' }, codex: { model: 'gpt-6.3-astra', effort: 'high' } };
 export const TEXT_MAX = 4000;
 const CONTEXT_MAX = 64 * 1024, BRIEF_MAX = 32 * 1024, EARLIER_MAX = 24 * 1024, CONTEXT_FRESH_MS = 600000, KEEP = 40;
 // Files no conversation reads, whatever the config allows; `deny` in the config adds to these.

@@ -37,7 +37,7 @@ export const AUTO_STAGES = [
       { id: 'strategy', advisorId: 'ceo', model: 'Claude Opus 5.5', effort: 'high', title: '목표 우선순위와 성공 기준 확정', handoffTo: 'rnd' },
       { id: 'research', advisorId: 'rnd', model: 'Claude Opus 5.5', effort: 'medium', title: '시장·기술·레포 근거 수집 및 대안 비교', handoffTo: 'pm' },
       { id: 'spec', advisorId: 'pm', model: 'Claude Opus 5.5', effort: 'medium', title: '핵심 사용자 동선과 완료 기준 정리', handoffTo: 'finops' },
-      { id: 'budget', advisorId: 'finops', model: 'GPT-6.2 Sol', effort: 'high', title: '토큰·모델 예산 상한 배분', handoffTo: 'design' },
+      { id: 'budget', advisorId: 'finops', model: 'GPT-6.3 Astra', effort: 'high', title: '토큰·모델 예산 상한 배분', handoffTo: 'design' },
     ],
   },
   {
@@ -50,7 +50,7 @@ export const AUTO_STAGES = [
     steps: [
       { id: 'design', advisorId: 'design', model: 'Claude Opus 5.5', effort: 'medium', title: '인터랙티브 디자인 프로토타입 설계', handoffTo: 'proto' },
       { id: 'prototype', advisorId: 'proto', model: 'Claude Opus 5.5', effort: 'medium', title: '동작 프로토타입 구현 및 실측 데이터 연결', handoffTo: 'qa' },
-      { id: 'proto-qa', advisorId: 'qa', model: 'GPT-6.2 Sol', effort: 'high', title: '프로토타입 1차 동작·접근성 점검', handoffTo: null },
+      { id: 'proto-qa', advisorId: 'qa', model: 'GPT-6.3 Astra', effort: 'high', title: '프로토타입 1차 동작·접근성 점검', handoffTo: null },
     ],
   },
   {
@@ -70,9 +70,9 @@ export const AUTO_STAGES = [
     shortLabel: '구현·출시·마케팅',
     auto: true,
     steps: [
-      { id: 'implement', advisorId: 'it', model: 'GPT-6.2 Sol', effort: 'high', title: '본 구현 · 보안 · 인프라 구성', handoffTo: 'qa' },
-      { id: 'verify', advisorId: 'qa', model: 'GPT-6.2 Sol', effort: 'high', title: '자동 검증 및 독립 릴리스 심사 판정', handoffTo: 'it' },
-      { id: 'release', advisorId: 'it', model: 'GPT-6.2 Sol', effort: 'high', title: '웹·앱 빌드 및 출시 패키징', handoffTo: 'mkt' },
+      { id: 'implement', advisorId: 'it', model: 'GPT-6.3 Astra', effort: 'high', title: '본 구현 · 보안 · 인프라 구성', handoffTo: 'qa' },
+      { id: 'verify', advisorId: 'qa', model: 'GPT-6.3 Astra', effort: 'high', title: '자동 검증 및 독립 릴리스 심사 판정', handoffTo: 'it' },
+      { id: 'release', advisorId: 'it', model: 'GPT-6.3 Astra', effort: 'high', title: '웹·앱 빌드 및 출시 패키징', handoffTo: 'mkt' },
       { id: 'marketing', advisorId: 'mkt', model: 'Claude Opus 5.5', effort: 'medium', title: '런칭 영상·SNS 포스팅 콘텐츠 제작 및 배포 준비', handoffTo: 'sales' },
       { id: 'outreach', advisorId: 'sales', model: 'Claude Opus 5.5', effort: 'medium', title: '파트너·고객 안내 메시지 및 체험 링크 정리', handoffTo: 'finops' },
       { id: 'wrapup', advisorId: 'ceo', model: 'Claude Opus 5.5', effort: 'high', title: '비용·성과 정산 및 최종 목표 완료 보고', handoffTo: null },

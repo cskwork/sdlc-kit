@@ -9,7 +9,7 @@ import { findProgram } from './ask.mjs';
 
 const script = fileURLToPath(import.meta.url);
 const defaultKit = fileURLToPath(new URL('../', import.meta.url));
-const workerModel = 'gpt-6.2-sol';
+const workerModel = 'gpt-6.3-astra';
 const windows = process.platform === 'win32';
 const projectQuestion = 'Which local project folder should Sol use? Reply with its absolute path.';
 const failurePrefix = 'Sol prototype worker failed — ';
@@ -246,7 +246,7 @@ async function runWorker(file, slug, id, kit, cwd, program, guard, active) {
     const disabled = ['hooks', 'plugins', 'remote_plugin', 'apps', 'multi_agent', 'multi_agent_v2', 'skill_mcp_dependency_install',
       'in_app_browser', 'browser_use', 'browser_use_external', 'computer_use', 'network_proxy'];
     child = spawn(program, ['exec', '--ephemeral', '--ignore-user-config', '--skip-git-repo-check', '-C', cwd, '-m', workerModel,
-      '-c', 'model_reasoning_effort="high"', '-c', 'service_tier="fast"',
+      '-c', 'model_reasoning_effort="high"', '-c', 'service_tier="default"',
       '--sandbox', 'workspace-write', '-c', 'approval_policy="never"', '-c', 'sandbox_workspace_write.network_access=false',
       '-c', 'web_search="disabled"', '-c', 'agents.enabled=false', '-c', 'mcp_servers={}',
       ...disabled.flatMap(feature => ['--disable', feature]), '--add-dir', path.dirname(file), workPrompt(item, kit)], {

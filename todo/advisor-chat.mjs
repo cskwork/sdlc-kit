@@ -27,7 +27,7 @@ const EXTRA_DENY = ['**/todo-advisor-chat/**'];
 const ENGINE_LABELS = { claude: 'Claude', codex: 'Codex' };
 const DEFAULT_ENGINES = [
   { id: 'claude', model: 'claude-opus-5-5', effort: 'medium', tier: '' },
-  { id: 'codex', model: 'gpt-6.2-sol', effort: 'high', tier: '' },
+  { id: 'codex', model: 'gpt-6.3-astra', effort: 'high', tier: '' },
 ];
 const CLAUDE_TOOLS = new Set(['Read', 'Grep', 'Glob', 'EndConversation']);
 const CODEX_ITEMS = new Set(['agent_message', 'reasoning', 'mcp_tool_call', 'todo_list', 'error']);
