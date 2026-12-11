@@ -30,6 +30,7 @@ import {
   LANES_RANGE, normalizeHostTelemetry, normalizeParallelLanes, formatLanesCommand, evaluateLanesLoad,
   collectEvidenceItems, stripAtAGlanceEvidenceLine,
   suggestionPrompt, isSuggestionPrompt, latestSuggestion, suggestionValue, promptAsks,
+  hasReplyPlaceholder, analyzeReplyLoop,
 } from './decision-view.mjs';
 import { renderMarkdown, addCopyButtons } from './markdown.js';
 import { gateOf, statusOf, ticketOf, feedEntryOf, displayCommand, shellWord, visibleText } from '../status.mjs';
@@ -228,6 +229,7 @@ const S = {
   lanesPending: null, // `lanes <N>` value sent to the factory that its feed has not confirmed yet
   flagSending: false,
   flagPending: {}, // `{ [flagId]: value }` sent via `flag <id>=<value>` awaiting feed confirmation
+  replyWarn: null, // `{ itemId, text }` when a manual reply matched a placeholder guard once
   skills: { view: 'common', bot: 'all' },
   open: new Set(['log']),
   lastTypingAt: 0,
@@ -985,6 +987,7 @@ function renderInbox() {
   const current = all.find(it => it.id === S.inbox.id) || pending[0] || held[0];
   if (current) S.inbox.id = current.id;
   if (prevId && current && current.id !== prevId) {
+    S.replyWarn = null;
     if ($('#inbox-reply-input')) $('#inbox-reply-input').value = '';
     if ($('#inbox-ask-input')) $('#inbox-ask-input').value = '';
   }
@@ -1188,6 +1191,14 @@ function renderDecisionDetail(item) {
       ${dm.messageDraft ? renderMessageDraftCard(dm.messageDraft) : ''}
       ${dm.manualMessage ? `<p class="meta delegate-hint">${h(tr('inbox.delegateMsgHint'))}</p>` : ''}
 
+      ${dm.replyLoop?.stuck ? `
+        <div class="loop-warn" data-testid="reply-loop-warn" role="alert">
+          <p class="loop-warn-title">${h(dm.replyLoop.sameReplyCount >= 2
+            ? tr('inbox.loop.same', { n: dm.replyLoop.sameReplyCount })
+            : tr('inbox.loop.many', { n: dm.replyLoop.totalReplies }))}</p>
+          ${dm.replyLoop.latestAgentNote ? `<p class="meta">${h(tr('inbox.loop.agentNote', { note: dm.replyLoop.latestAgentNote }))}</p>` : ''}
+        </div>` : ''}
+
       ${dm.recommendation ? `
         <div class="pick" data-testid="recommendation-box">
           <p class="pick-kicker">${h(tr('inbox.aiPick'))}</p>
@@ -1253,7 +1264,8 @@ function renderDecisionDetail(item) {
             <label class="vh" for="inbox-reply-input">${h(tr('inbox.replyLabel'))}</label>
             <input id="inbox-reply-input" autocomplete="off" data-enter="inbox-reply" placeholder="${h(tr('inbox.replyPlaceholder'))}">
             <button type="submit" class="btn">${icon('send', 18)}<span>${h(tr('send'))}</span></button>
-          </form>` : renderAskBox(item)}
+          </form>
+          ${S.replyWarn?.itemId === item.id ? `<p class="field-error" data-testid="reply-placeholder-warn" role="alert">${h(tr('inbox.reply.placeholderWarn'))}</p>` : ''}` : renderAskBox(item)}
       </div>
 
       ${hasDevInfo ? `
@@ -1483,7 +1495,10 @@ function renderSuggestionBox(item) {
   const failedHtml = failed ? `<p class="field-error">${h(failed)}</p>` : '';
   // On a choice card only an option's own value is sent with one click.
   const value = found && !found.unparsed ? suggestionValue(found.answer, item.choices) : '';
-  const oneClick = Boolean(value) && !found.hasBlank;
+  const loop = analyzeReplyLoop(item);
+  const norm = s => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const alreadySent = Boolean(value && loop.lastReply && norm(value) === norm(loop.lastReply));
+  const oneClick = Boolean(value) && !found.hasBlank && !alreadySent;
   const getBtn = (primary, label) => `<button type="button" class="btn${primary ? ' btn-primary btn-lg' : ''}" data-testid="btn-get-suggestion" data-action="ask-suggestion" data-id="${h(item.id)}"${entry?.streaming ? ' aria-disabled="true"' : ''}>${primary ? icon('check', 18) : ''}<span>${h(label)}</span></button>`;
   if (asking) {
     return `<div class="pick" data-testid="suggestion-box">
@@ -1504,7 +1519,7 @@ function renderSuggestionBox(item) {
       <p class="pick-kicker">${h(tr('inbox.suggest.kicker'))}</p>
       <h3 class="pick-label">${h(found.answer)}</h3>
       ${found.why ? `<p class="pick-why">${h(found.why)}</p>` : ''}
-      ${found.hasBlank ? `<p class="meta">${h(tr('inbox.suggest.blank'))}</p>` : !value ? `<p class="meta">${h(tr('inbox.suggest.noOption'))}</p>` : ''}
+      ${found.hasBlank ? `<p class="meta">${h(tr('inbox.suggest.blank'))}</p>` : alreadySent ? `<p class="meta tone-warn" data-testid="suggestion-already-sent">${h(tr('inbox.suggest.alreadySent'))}</p>` : !value ? `<p class="meta">${h(tr('inbox.suggest.noOption'))}</p>` : ''}
       ${failedHtml}
       <div class="actions">
         ${oneClick ? `<button type="button" class="btn btn-primary btn-lg" data-testid="btn-send-suggestion" data-action="pick-choice" data-id="${h(item.id)}" data-opt="${h(value)}">${icon('check', 18)}<span>${h(tr('inbox.suggest.send'))}</span></button>` : ''}
@@ -4033,7 +4048,10 @@ function renderAutoSubpanel({ feedJudge = null, disc = null, liveJudge = null } 
           ${pct != null ? `<progress class="meter${pct >= 85 ? ' tone-risk' : pct >= 70 ? ' tone-warn' : ''}" value="${Math.min(100, Math.max(0, Number(pct)))}" max="100"></progress>` : ''}
         </span><span class="status${q.status === 'auth_error' ? ' tone-risk' : ''}">${h(q.status === 'auth_error' ? tr('auto.quotaAuthErr') : tr('auto.quotaOk'))}</span></li>`;
       }).join('')}</ul>` : `<p class="empty-line">${h(tr('auto.quotasEmpty'))}</p>`}
-      <h2 class="sub-title">${h(tr('auto.healthHeader'))}</h2>
+      <div class="sub-head-row">
+        <h2 class="sub-title">${h(tr('auto.healthHeader'))}</h2>
+        ${normalizeFeedFlags(S.feed).length ? `<button type="button" class="btn btn-quiet" data-action="flags-open" data-testid="flags-open-settings">${h(tr('flags.openSettings'))}</button>` : ''}
+      </div>
       ${health.length ? `<div class="health">${health.map(card => `<section class="health-card">
         <h3>${h(card.title)}</h3>
         <dl>${(card.rows || []).map(r => `<dt>${h(r.label)}</dt><dd class="${r.level === 'bad' ? 'tone-risk' : r.level === 'warn' ? 'tone-warn' : r.level === 'ok' ? 'tone-live' : ''}">${h(r.value)}</dd>`).join('')}</dl>
@@ -5398,6 +5416,17 @@ const ACTIONS = {
     head?.scrollIntoView({ block: 'start' });
     head?.focus({ preventScroll: true });
   },
+  'flags-open': () => {
+    if (WINDOW_KIND === 'settings') { $('#set-factory-flags-title')?.focus(); return; }
+    const dlg = $('#settings');
+    if (!dlg) return;
+    renderSettingsContent(dlg);
+    openLayer(dlg);
+    watchHost();
+    const head = dlg.querySelector('#set-factory-flags-title');
+    head?.scrollIntoView({ block: 'start' });
+    head?.focus({ preventScroll: true });
+  },
   'judge-open': () => {
     S.autoView = 'judge';
     renderAutomation();
@@ -5769,6 +5798,14 @@ document.addEventListener('submit', async e => {
       const text = input?.value?.trim();
       const it = itemById(form.dataset.id);
       if (!text || !it) return;
+      if ((it.status === 'waiting' || it.waiting) && hasReplyPlaceholder(text)
+        && !(S.replyWarn?.itemId === it.id && S.replyWarn?.text === text)) {
+        S.replyWarn = { itemId: it.id, text };
+        renderInbox();
+        $('#inbox-reply-input')?.focus();
+        return;
+      }
+      S.replyWarn = null;
       try {
         await sendItemOp('reply', it, { text });
         S.carriedDrafts.replyById.delete(it.id);

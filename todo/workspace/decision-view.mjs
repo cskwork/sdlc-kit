@@ -795,6 +795,7 @@ export function buildDecisionModel({ item, art = null, goal = null, gate = '', t
     suggestButtonLabel,
     actionButtonLabel,
     needsSuggestion,
+    replyLoop: analyzeReplyLoop(item),
     rawWaiting: String(item?.waiting || '').trim(),
   };
 }
@@ -818,12 +819,69 @@ export function suggestionPrompt(lang = 'ko', choices = [], question = '') {
     : [SUGGEST_HEAD.ko, `${QUESTION_TAG.ko}${questionLine(question)}`, '카드와 문서를 읽고 아래 두 줄 형식으로만 답해 주세요.',
       '권장 답: <그대로 보낼 한 줄, 100자 이내>', '이유: <짧은 한두 문장, 파일 이름·줄 번호 없이>'];
   if (options.length) lines.push(en ? `The reply must be exactly one of: ${options.join(' | ')}` : `권장 답은 다음 중 하나와 똑같이 적어 주세요: ${options.join(' | ')}`);
-  lines.push(en ? 'If a value only I know is needed (a name, link or key), say so in Why and write it in the reply as [what is needed], in square brackets.'
-    : '저만 아는 값(이름·링크·키)이 필요하면 이유에 그렇게 적고, 권장 답에는 그 자리를 [필요한 값]처럼 대괄호로 남겨 주세요.');
+  lines.push(en ? 'If a value only I know is needed (a name, link or key), say so in Why and write it in the reply as [what is needed], in square brackets. Never put an instruction like "replace this sentence with X" on the Reply line.'
+    : '저만 아는 값(이름·링크·키)이 필요하면 이유에 그렇게 적고, 권장 답에는 그 자리를 [필요한 값]처럼 대괄호로 남겨 주세요. "이 문장을 … 바꿔 주세요" 같은 안내 문장을 권장 답에 쓰지 마세요.');
   return lines.join('\n');
 }
 export const isSuggestionPrompt = text => Object.values(SUGGEST_HEAD).some(head => String(text || '').startsWith(head));
 export const promptAsks = (text, question) => Object.values(QUESTION_TAG).some(tag => String(text || '').split('\n')[1] === `${tag}${questionLine(question)}`);
+
+const BLANK_TOKEN_RX = /\[[^\]]{1,40}\]|<[^>]{1,40}>|\{[^}]{1,40}\}|_{3,}|O{3,}|○{2,}|X{3,}/;
+const INSTRUCTION_REPLY_RX = /(?:이\s*문장을|이\s*답변란에|답변에)\s*[^\n]{0,60}(?:바꿔|붙여|넣어|채워|입력해|적어)\s*주세요|(?:실제\s*(?:이슈\s*키|티켓\s*키|링크|주소|값|번호|URL|이름)|링크나\s*키)[^\n]{0,40}(?:바꿔|붙여|입력해|채워|적어|공유)|\b(?:replace\s+this\s+(?:sentence|text|line|placeholder)|paste\s+the\s+actual|insert\s+(?:your|the)\s+actual|fill\s+in\s+(?:your|the)\s+actual)\b/i;
+
+/** True when a reply still contains fill-in blanks ([value], <url>) or meta-instructions telling a human to edit it. */
+export function hasReplyPlaceholder(text) {
+  const s = String(text || '').trim();
+  if (!s) return false;
+  return BLANK_TOKEN_RX.test(s) || INSTRUCTION_REPLY_RX.test(s);
+}
+
+const LOOP_RESET_RX = /^(?:done|resumed|waiting cleared)\b/i;
+const MECHANICAL_NOTE_RX = /^(?:read replies|choices\b|phase\b|waiting\s*—|suggest\s*—|brief\b|pinned\b|unpinned\b|retitled\b|added\b|edited\b)/i;
+const normReplyText = s => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** Detect a waiting card where repeated human replies have not resolved the block, and surface the latest agent note. */
+export function analyzeReplyLoop(item) {
+  const events = Array.isArray(item?.events) ? item.events : [];
+  let startIdx = 0;
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    if (LOOP_RESET_RX.test(String(events[i]?.what || '').trim())) {
+      startIdx = i + 1;
+      break;
+    }
+  }
+  const cycle = events.slice(startIdx);
+  const replies = [];
+  let lastReplyIdx = -1;
+  for (let i = 0; i < cycle.length; i += 1) {
+    const ev = cycle[i];
+    const what = String(ev?.what || '').trim();
+    if (ev?.who === 'human' && what.startsWith('reply — ')) {
+      const text = what.slice('reply — '.length).trim();
+      if (text) {
+        replies.push(text);
+        lastReplyIdx = i;
+      }
+    }
+  }
+  const lastReply = replies.length ? replies[replies.length - 1] : '';
+  const lastNorm = normReplyText(lastReply);
+  const sameReplyCount = lastNorm ? replies.filter(r => normReplyText(r) === lastNorm).length : 0;
+  let latestAgentNote = '';
+  if (lastReplyIdx >= 0) {
+    for (let i = cycle.length - 1; i > lastReplyIdx; i -= 1) {
+      const ev = cycle[i];
+      if (!['agent', 'sdlc', 'factory'].includes(String(ev?.who || '').toLowerCase())) continue;
+      const what = String(ev?.what || '').trim();
+      if (!what || MECHANICAL_NOTE_RX.test(what)) continue;
+      latestAgentNote = what.replace(/\s+/g, ' ').slice(0, 220);
+      break;
+    }
+  }
+  const isWaiting = Boolean(!item?.done && (item?.status === 'waiting' || String(item?.waiting || '').trim()));
+  const stuck = Boolean(isWaiting && (sameReplyCount >= 2 || (replies.length >= 3 && Boolean(latestAgentNote))));
+  return { lastReply, sameReplyCount, totalReplies: replies.length, latestAgentNote, stuck };
+}
 
 const unquote = s => s.trim().replace(/^\*\*|\*\*$/g, '').replace(/^(["'`“‘])(.*)\1$/, '$2').replace(/^[“"](.*)[”"]$/, '$1').trim();
 /** The reply and reason from an AI answer to suggestionPrompt; null when the answer has no reply line. */
@@ -834,8 +892,8 @@ export function parseSuggestion(text) {
   const answer = unquote(reply[1]).slice(0, 300);
   if (!answer) return null;
   const why = body.match(/^[\s>*-]*(?:\*\*)?(?:이유|Why)(?:\*\*)?\s*[:：]\s*(?:\*\*)?\s*(.+)$/im);
-  // A blank left for the person ([필요한 값], <link>, {key}, ___, OOO, ○○, XXX) must not be sent with one click.
-  const hasBlank = /\[[^\]]{1,40}\]|<[^>]{1,40}>|\{[^}]{1,40}\}|_{3,}|O{3,}|○{2,}|X{3,}/.test(answer);
+  // A blank or meta-instruction left for the person must not be sent with one click.
+  const hasBlank = hasReplyPlaceholder(answer);
   return { answer, why: why ? unquote(why[1]) : '', hasBlank };
 }
 /** The newest suggestion for this question in a card's saved AI conversation: the AI message right after a

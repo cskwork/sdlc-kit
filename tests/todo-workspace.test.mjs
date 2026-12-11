@@ -19,6 +19,7 @@ import {
   assessFeedFreshness, humanizeJobSummary, buildJobObservability, jobMatchesFilter, JOB_FILTERS,
   jobScheduleSpec, slotsForDate, computeNextRun,
   suggestionPrompt, isSuggestionPrompt, parseSuggestion, latestSuggestion, suggestionValue, promptAsks,
+  hasReplyPlaceholder, analyzeReplyLoop,
 } from '../todo/workspace/decision-view.mjs';
 import {
   LANES_RANGE, DEFAULT_JUDGE_POLICY, JUDGE_CONFIDENCE_RANGE, defaultState, DEFAULT_PREFS, PREF_CHOICES, SCHEDULES, MANUAL_RUNNABLE_JOBS,
@@ -2311,7 +2312,7 @@ test('a reply or choice card with no recommendation offers an AI suggestion; the
   assert.match(app, /dm\.needsSuggestion \? renderSuggestionBox\(item\)/);
   assert.match(app, /'ask-suggestion': el =>/);
   assert.match(app, /latestSuggestion\(msgs, item\.waiting\)/);
-  assert.match(app, /const oneClick = Boolean\(value\) && !found\.hasBlank;/);
+  assert.match(app, /const oneClick = Boolean\(value\) && !found\.hasBlank && !alreadySent;/);
   assert.match(app, /promptAsks\(entry\.lastAsked, item\.waiting\)/);
   assert.equal(promptAsks(prompt, question), true);
   assert.equal(promptAsks(prompt, '다른 질문'), false);
@@ -2355,4 +2356,78 @@ test('judge outcomeAlert, feed system flags, and health warn tone are normalized
   assert.match(app, /r\.level === 'warn' \? 'tone-warn'/);
   const css = readFileSync(new URL('../todo/workspace/styles.css', import.meta.url), 'utf8');
   assert.match(css, /--warn:\s*light-dark\(/);
+});
+
+test('placeholder/meta-instruction reply guard, repeat-reply loop detector, and flags shortcut', () => {
+  assert.equal(hasReplyPlaceholder('[실제 이슈 키]'), true);
+  assert.equal(hasReplyPlaceholder('기존 제한 티켓을 사용합니다. 이 문장을 해당 화면에서 복사한 실제 이슈 키로 바꿔 주세요.'), true);
+  assert.equal(hasReplyPlaceholder('실제 이슈 키만 답변에 붙여 주세요.'), true);
+  assert.equal(hasReplyPlaceholder('Replace this sentence with the actual ticket key.'), true);
+  assert.equal(hasReplyPlaceholder('진행해 주세요'), false);
+  assert.equal(hasReplyPlaceholder('Approve'), false);
+
+  assert.equal(
+    parseSuggestion('권장 답: 이 문장을 실제 이슈 키로 바꿔 주세요.\n이유: 사람만 알아요.').hasBlank,
+    true,
+  );
+
+  const stuckSame = analyzeReplyLoop({
+    status: 'waiting',
+    waiting: 'Confirm ticket creation?',
+    events: [
+      { who: 'human', what: 'reply — Approve ticket creation.' },
+      { who: 'agent', what: 'read replies' },
+      { who: 'agent', what: 'Recorded reply as note; still awaiting chat approval.' },
+      { who: 'human', what: 'reply —   approve ticket creation. ' },
+      { who: 'agent', what: 'read replies' },
+      { who: 'agent', what: 'Needs explicit approval in chat before filing.' },
+    ],
+  });
+  assert.equal(stuckSame.stuck, true);
+  assert.equal(stuckSame.sameReplyCount, 2);
+  assert.equal(stuckSame.latestAgentNote, 'Needs explicit approval in chat before filing.');
+
+  const stuckMany = analyzeReplyLoop({
+    status: 'waiting',
+    waiting: 'Need key',
+    events: [
+      { who: 'human', what: 'reply — first' },
+      { who: 'human', what: 'reply — second' },
+      { who: 'human', what: 'reply — third' },
+      { who: 'agent', what: 'Still missing the actual key.' },
+    ],
+  });
+  assert.equal(stuckMany.stuck, true);
+  assert.equal(stuckMany.totalReplies, 3);
+
+  const resetCycle = analyzeReplyLoop({
+    status: 'waiting',
+    waiting: 'Next step?',
+    events: [
+      { who: 'human', what: 'reply — Approve' },
+      { who: 'human', what: 'reply — Approve' },
+      { who: 'agent', what: 'resumed — unblocked' },
+      { who: 'human', what: 'reply — Approve' },
+    ],
+  });
+  assert.equal(resetCycle.stuck, false);
+  assert.equal(resetCycle.sameReplyCount, 1);
+
+  const doneItem = analyzeReplyLoop({
+    done: true,
+    status: 'done',
+    events: [
+      { who: 'human', what: 'reply — Approve' },
+      { who: 'human', what: 'reply — Approve' },
+    ],
+  });
+  assert.equal(doneItem.stuck, false);
+
+  const app = readFileSync(new URL('../todo/workspace/app.js', import.meta.url), 'utf8');
+  assert.match(app, /data-testid="reply-loop-warn"/);
+  assert.match(app, /data-testid="suggestion-already-sent"/);
+  assert.match(app, /data-testid="reply-placeholder-warn"/);
+  assert.match(app, /'flags-open': \(\) =>/);
+  const css = readFileSync(new URL('../todo/workspace/styles.css', import.meta.url), 'utf8');
+  assert.match(css, /\.loop-warn\s*\{/);
 });

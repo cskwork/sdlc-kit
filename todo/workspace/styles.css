@@ -1585,13 +1585,16 @@ meter.meter.tone-risk::-moz-meter-bar { background: var(--risk); }
 .judge-cmd { overflow-wrap: anywhere; }
 .factory-flags { gap: 12px; }
 .flag-group { display: grid; gap: 6px; }
-#set-judge:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.loop-warn { display: grid; gap: 4px; padding: 12px 14px; border-radius: var(--r-sm); background: var(--plate); border: 1px solid color-mix(in oklab, var(--warn) 45%, transparent); }
+.loop-warn-title { font-size: 14px; font-weight: 600; color: var(--warn); }
+.sub-head-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+#set-judge:focus-visible, #set-factory-flags-title:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
 /* Parallel agents: live lane readout, 1–8 picker, and the machine's CPU/memory recommendation. Borders only, no glow. */
 .lanes-set { gap: 12px; }
 #set-parallel-title:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 /* Jump targets land below the sticky drawer header instead of underneath it. */
-:is(#set-parallel-title, #set-judge) { scroll-margin-block-start: 112px; }
+:is(#set-parallel-title, #set-judge, #set-factory-flags-title) { scroll-margin-block-start: 112px; }
 .lanes-now { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 .lanes-readout { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.3; color: var(--ink); font-variant-numeric: tabular-nums; }
 .lane-slots { display: inline-flex; flex-wrap: wrap; gap: 4px; }
