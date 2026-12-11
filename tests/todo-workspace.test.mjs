@@ -10,6 +10,7 @@ import { startWeb } from '../todo/web.mjs';
 import {
   buildDecisionModel, sortRunsNewestFirst, kitStaleInfo, criticalAlerts, findLiveJudgeItem,
   judgeVerdictsForKey, filterJudgeVerdicts, normalizeFeedJudge, normalizeFeedDiscoveries,
+  normalizeFeedFlags, formatFactoryFlagCommand,
   normalizeJudgePolicy, formatJudgePolicyCommand, judgePoliciesMatch,
   taskPriorityInfo, sortTasksByPriority, sortDoneNewestFirst, normalizeFeedJobs, formatRunJobCommand, isJobRunnable,
   humanizeFactoryFixText, cleanDecisionTitle,
@@ -2266,6 +2267,13 @@ test('a reply or choice card with no recommendation offers an AI suggestion; the
   assert.equal(ask({ choices: ['등록', '보류'], pick: 1 }).needsSuggestion, false);
   assert.equal(ask({ run: 'open -a Terminal /tmp/x.command' }).needsSuggestion, false);
   assert.equal(ask({ status: 'blocked' }).needsSuggestion, false);
+  // A brief's AI pick on a reply card is a label with nothing to send: the card still offers the suggestion.
+  const brief = { markdown: '## At a glance\n- **AI pick:** Jira에서 답하기 — factory는 답 없이 진행하지 않음\n' };
+  const withPick = extra => buildDecisionModel({ item: { id: 'a2', title: 'Jira 댓글 답변 필요', status: 'waiting', waiting: 'Jira 댓글에 어떻게 답할까요?', choices: [], ...extra }, art: brief, lang: 'ko' });
+  assert.equal(withPick({}).recommendation.label, 'Jira에서 답하기');
+  assert.equal(withPick({}).needsSuggestion, true);
+  assert.equal(withPick({ suggest: '네, 진행해 주세요' }).needsSuggestion, false);
+  assert.equal(withPick({ choices: ['Jira에서 답하기', '보류'] }).needsSuggestion, false);
 
   const question = 'PROJ 버그 티켓 한 건을   등록해도 될까요?';
   const prompt = suggestionPrompt('ko', ['등록', '보류'], question);
@@ -2308,4 +2316,43 @@ test('a reply or choice card with no recommendation offers an AI suggestion; the
   assert.equal(promptAsks(prompt, question), true);
   assert.equal(promptAsks(prompt, '다른 질문'), false);
   assert.match(app, /suggestionPrompt\(L\(\), item\.choices, item\.waiting\)/);
+});
+
+test('judge outcomeAlert, feed system flags, and health warn tone are normalized and wired', () => {
+  const jAlert = normalizeFeedJudge({ judge: { mode: 'on', accuracy: { decided: 3, agree: 3, minDecided: 10, outcomeAlert: true } } });
+  assert.equal(jAlert.accuracy.outcomeAlert, true);
+  const jOk = normalizeFeedJudge({ judge: { mode: 'on', accuracy: { decided: 3, agree: 3, minDecided: 10 } } });
+  assert.equal(jOk.accuracy.outcomeAlert, false);
+
+  assert.deepEqual(normalizeFeedFlags(null), []);
+  const flags = normalizeFeedFlags({
+    system: {
+      flags: [
+        {
+          id: 'auto-triage',
+          label: 'Comment triage',
+          value: 'enforce',
+          description: 'Skip informational noise automatically.',
+          options: [{ id: 'shadow', label: 'Shadow' }, { id: 'enforce', label: 'Enforce' }],
+        },
+        { id: '../bad', label: 'Bad', value: 'on', options: [{ id: 'on', label: 'On' }, { id: 'off', label: 'Off' }] },
+        { id: 'single-opt', label: 'One', value: 'on', options: [{ id: 'on', label: 'On' }] },
+      ],
+    },
+  });
+  assert.equal(flags.length, 1);
+  assert.equal(flags[0].id, 'auto-triage');
+  assert.equal(flags[0].value, 'enforce');
+  assert.deepEqual(flags[0].options.map(o => o.id), ['shadow', 'enforce']);
+  assert.equal(formatFactoryFlagCommand('auto-triage', 'enforce'), 'flag auto-triage=enforce');
+  assert.equal(formatFactoryFlagCommand('../bad', 'on'), '');
+  assert.equal(formatFactoryFlagCommand('auto-triage', 'on; rm -rf'), '');
+
+  const app = readFileSync(new URL('../todo/workspace/app.js', import.meta.url), 'utf8');
+  assert.match(app, /data-testid="judge-outcome-alert"/);
+  assert.match(app, /function factoryFlagsSettingsHtml\(\)/);
+  assert.match(app, /'factory-flag-set': async el =>/);
+  assert.match(app, /r\.level === 'warn' \? 'tone-warn'/);
+  const css = readFileSync(new URL('../todo/workspace/styles.css', import.meta.url), 'utf8');
+  assert.match(css, /--warn:\s*light-dark\(/);
 });

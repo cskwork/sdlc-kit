@@ -22,6 +22,7 @@ import { parseDoc, viewerHtml, exportMarkdown, replyLine } from './plannotator.j
 import {
   buildDecisionModel, sortRunsNewestFirst, kitStaleInfo, criticalAlerts, findLiveJudgeItem,
   normalizeFeedJudge, normalizeFeedDiscoveries, judgeVerdictsForKey, filterJudgeVerdicts, JUDGE_FILTERS,
+  normalizeFeedFlags, formatFactoryFlagCommand,
   normalizeJudgePolicy, formatJudgePolicyCommand, judgePoliciesMatch,
   sortTasksByPriority, sortDoneNewestFirst, normalizeFeedJobs, formatRunJobCommand, isJobRunnable,
   assessFeedFreshness, buildJobObservability, humanizeJobSummary, jobMatchesFilter, JOB_FILTERS,
@@ -225,6 +226,8 @@ const S = {
   hostLoading: false,
   lanesSending: false,
   lanesPending: null, // `lanes <N>` value sent to the factory that its feed has not confirmed yet
+  flagSending: false,
+  flagPending: {}, // `{ [flagId]: value }` sent via `flag <id>=<value>` awaiting feed confirmation
   skills: { view: 'common', bot: 'all' },
   open: new Set(['log']),
   lastTypingAt: 0,
@@ -3195,9 +3198,10 @@ function judgePillHtml(feedJudge, liveJudge) {
   const stat = acc?.state === 'measured'
     ? tr('judge.pillRate', { days: acc.windowDays, rate: acc.ratePct })
     : tr('judge.pillDecided', { n: feedJudge.stats.decided });
-  return `<button type="button" class="chip judge-pill" data-testid="judge-pill" data-action="judge-open" aria-label="${h(tr('judge.pillAria'))}">
-    <span class="dot${judgeModeOf(feedJudge, liveJudge) === 'on' ? ' dot-working' : ''}" aria-hidden="true"></span>
-    <span>${h(tr('auto.tab.judge'))} · ${h(tr(`judge.mode.${judgeModeOf(feedJudge, liveJudge)}`))} · ${h(stat)}</span>
+  const alertPart = acc?.outcomeAlert ? ` · ${tr('judge.outcomeAlertShort')}` : '';
+  return `<button type="button" class="chip judge-pill${acc?.outcomeAlert ? ' tone-risk' : ''}" data-testid="judge-pill" data-action="judge-open" aria-label="${h(tr('judge.pillAria'))}">
+    <span class="dot${acc?.outcomeAlert ? ' dot-risk' : judgeModeOf(feedJudge, liveJudge) === 'on' ? ' dot-working' : ''}" aria-hidden="true"></span>
+    <span>${h(tr('auto.tab.judge'))} · ${h(tr(`judge.mode.${judgeModeOf(feedJudge, liveJudge)}`))} · ${h(stat)}${h(alertPart)}</span>
   </button>`;
 }
 
@@ -3445,6 +3449,30 @@ async function setMaxLanes(value) {
 
 const judgeConfExplain = pct => tr('jp.confExplain', { pct });
 
+function factoryFlagsSettingsHtml() {
+  const flags = normalizeFeedFlags(S.feed);
+  if (!flags.length) return '';
+  const live = findLiveJudgeItem(S.items);
+  const rows = flags.map(f => {
+    if (S.flagPending[f.id] && S.flagPending[f.id] === f.value) delete S.flagPending[f.id];
+    const pendingVal = S.flagPending[f.id] || '';
+    const selected = pendingVal || f.value;
+    const pendingOpt = pendingVal ? f.options.find(o => o.id === pendingVal) : null;
+    return `<div class="flag-group" data-testid="flag-group-${h(f.id)}">
+      <h4 class="judge-policy-label" id="set-flag-${h(f.id)}">${h(f.label)}</h4>
+      <div class="seg" role="group" aria-labelledby="set-flag-${h(f.id)}">${f.options.map(opt => `<button type="button" class="seg-btn" data-action="factory-flag-set" data-flag="${h(f.id)}" data-id="${h(opt.id)}" data-testid="flag-${h(f.id)}-${h(opt.id)}" aria-pressed="${selected === opt.id}"${!live || S.flagSending ? ' aria-disabled="true"' : ''}>${h(opt.label)}</button>`).join('')}</div>
+      ${f.description ? `<p class="set-note">${h(f.description)}</p>` : ''}
+      ${pendingVal ? `<p class="meta">${h(tr('flags.pending', { value: pendingOpt?.label || pendingVal }))}</p>` : ''}
+    </div>`;
+  }).join('');
+  return `<section class="set factory-flags" id="set-factory-flags" data-testid="factory-flags-settings" aria-labelledby="set-factory-flags-title">
+    <h3 class="sub-title" id="set-factory-flags-title" tabindex="-1">${h(tr('flags.title'))}</h3>
+    <p class="set-note">${h(tr('flags.intro'))}</p>
+    ${rows}
+    ${live ? '' : `<p class="meta">${h(tr('flags.readOnly'))}</p>`}
+  </section>`;
+}
+
 function judgePolicySettingsHtml() {
   const saved = normalizeJudgePolicy(S.ws.judgePolicy);
   const draft = normalizeJudgePolicy(S.judgeDraft || saved);
@@ -3531,10 +3559,12 @@ function renderJudgePanel(j, liveJudge) {
   const filter = JUDGE_FILTERS.includes(S.judgeFilter) ? S.judgeFilter : 'all';
   const shown = filterJudgeVerdicts(j.recent, filter);
   const modes = liveJudge ? ['on', ...(liveJudge.shadowLabel ? ['shadow'] : []), 'off'] : [];
+  const accAlertBadge = acc?.outcomeAlert ? `<span class="badge tone-risk" data-testid="judge-outcome-alert">${h(tr('judge.outcomeAlert'))}</span>` : '';
+  const accAlertNote = acc?.outcomeAlert ? `<p class="meta tone-risk" data-testid="judge-outcome-alert-note">${h(tr('judge.outcomeAlertNote'))}</p>` : '';
   const accHtml = !acc ? `<p class="meta">${h(tr('judge.accuracyNone'))}</p>`
     : acc.state === 'collecting'
-      ? `<p class="judge-acc"><meter class="meter wide" min="0" max="${acc.minDecided}" value="${Math.min(acc.decided, acc.minDecided)}" aria-label="${h(tr('judge.accuracyCollecting', { n: acc.decided, min: acc.minDecided }))}"></meter><span class="meta">${h(tr('judge.accuracyCollecting', { n: acc.decided, min: acc.minDecided }))}</span></p>`
-      : `<p class="judge-acc"><meter class="meter wide${acc.short ? ' tone-risk' : ''}" min="0" max="100" value="${acc.ratePct}"${acc.thresholdPct !== null ? ` low="${acc.thresholdPct}" optimum="100"` : ''} aria-label="${h(tr('judge.accuracyAria'))}"></meter><span class="mono">${h(tr('judge.accuracyRate', { rate: acc.ratePct, n: acc.decided }))}</span>${acc.short && acc.thresholdPct !== null ? `<span class="tone-risk">${h(tr('judge.accuracyShort', { pct: acc.thresholdPct }))}</span>` : ''}${acc.action ? `<span class="meta mono">${h(acc.action)}</span>` : ''}</p>`;
+      ? `<p class="judge-acc"><meter class="meter wide" min="0" max="${acc.minDecided}" value="${Math.min(acc.decided, acc.minDecided)}" aria-label="${h(tr('judge.accuracyCollecting', { n: acc.decided, min: acc.minDecided }))}"></meter><span class="meta">${h(tr('judge.accuracyCollecting', { n: acc.decided, min: acc.minDecided }))}</span>${accAlertBadge}</p>${accAlertNote}`
+      : `<p class="judge-acc"><meter class="meter wide${acc.short ? ' tone-risk' : ''}" min="0" max="100" value="${acc.ratePct}"${acc.thresholdPct !== null ? ` low="${acc.thresholdPct}" optimum="100"` : ''} aria-label="${h(tr('judge.accuracyAria'))}"></meter><span class="mono">${h(tr('judge.accuracyRate', { rate: acc.ratePct, n: acc.decided }))}</span>${acc.short && acc.thresholdPct !== null ? `<span class="tone-risk">${h(tr('judge.accuracyShort', { pct: acc.thresholdPct }))}</span>` : ''}${accAlertBadge}${acc.action ? `<span class="meta mono">${h(acc.action)}</span>` : ''}</p>${accAlertNote}`;
   return `
     ${judgePolicySummaryHtml()}
     <section class="plate judge-plate" aria-labelledby="judge-how">
@@ -4006,7 +4036,7 @@ function renderAutoSubpanel({ feedJudge = null, disc = null, liveJudge = null } 
       <h2 class="sub-title">${h(tr('auto.healthHeader'))}</h2>
       ${health.length ? `<div class="health">${health.map(card => `<section class="health-card">
         <h3>${h(card.title)}</h3>
-        <dl>${(card.rows || []).map(r => `<dt>${h(r.label)}</dt><dd class="${r.level === 'bad' ? 'tone-risk' : r.level === 'ok' ? 'tone-live' : ''}">${h(r.value)}</dd>`).join('')}</dl>
+        <dl>${(card.rows || []).map(r => `<dt>${h(r.label)}</dt><dd class="${r.level === 'bad' ? 'tone-risk' : r.level === 'warn' ? 'tone-warn' : r.level === 'ok' ? 'tone-live' : ''}">${h(r.value)}</dd>`).join('')}</dl>
       </section>`).join('')}</div>` : `<p class="empty-line">${h(tr('auto.healthEmpty'))}</p>`}`;
   }
   const runs = sortRunsNewestFirst(S.feed?.runs).slice(0, 40);
@@ -4380,6 +4410,7 @@ function renderSettingsContent(host) {
           </div></section>` : ''}
         ${parallelSettingsHtml()}
         ${judgePolicySettingsHtml()}
+        ${factoryFlagsSettingsHtml()}
         <section class="set" aria-labelledby="set-menu"><h3 class="sub-title" id="set-menu">${h(tr('set.menuOrder'))}</h3>
           <ol class="list">${p.menuOrder.map((id, i, arr) => {
             const hidden = p.menuHidden.includes(id);
@@ -5322,6 +5353,33 @@ const ACTIONS = {
   },
   'judge-policy-apply': () => saveJudgePolicy(S.judgeDraft || S.ws.judgePolicy),
   'judge-policy-revert': () => { S.judgeDraft = null; renderSettingsHost(); },
+  'factory-flag-set': async el => {
+    if (el.getAttribute('aria-disabled') === 'true' || S.flagSending) return;
+    const live = findLiveJudgeItem(S.items);
+    if (!live) return;
+    const flagId = el.dataset.flag;
+    const value = el.dataset.id;
+    const flag = normalizeFeedFlags(S.feed).find(f => f.id === flagId);
+    const opt = flag?.options.find(o => o.id === value);
+    if (!flag || !opt) return;
+    const current = S.flagPending[flagId] || flag.value;
+    if (current === value) return;
+    const cmd = formatFactoryFlagCommand(flagId, value);
+    if (!cmd) return;
+    S.flagSending = true;
+    renderSettingsHost();
+    try {
+      await sendItemOp('reply', live.item, { text: cmd });
+      S.flagPending[flagId] = value;
+      toast(tr('toast.flagSent', { label: flag.label, value: opt.label }));
+    } catch (err) {
+      toast(tr('toast.flagSendFail', { label: flag.label, err: err?.message || String(err) }));
+    } finally {
+      S.flagSending = false;
+      renderAutomation();
+      renderSettingsHost();
+    }
+  },
   'judge-policy-quick': el => {
     const key = el.dataset.id;
     if (!JUDGE_POLICY_SWITCHES.includes(key)) return;

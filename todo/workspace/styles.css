@@ -23,6 +23,7 @@
   --accent-dot: light-dark(#B87214, #F0B429);
   --accent-tint: light-dark(#FAF5EA, color-mix(in oklab, #F0B429 9%, transparent));
   --live: light-dark(#0D7A5A, #34D399);
+  --warn: light-dark(#9A5B04, #F5B942);
   --risk: light-dark(#BE3226, #F87171);
   --ph-intent: light-dark(#56459E, #C4B8FA);
   --ph-intent-bg: light-dark(#F2EFFA, #232038);
@@ -99,7 +100,7 @@ svg { flex: none; }
 .skip-link:focus { inset-block-start: 12px; }
 .tone-live { color: var(--live); }
 .tone-risk { color: var(--risk); }
-.tone-warn { color: var(--ink); font-weight: 600; }
+.tone-warn { color: var(--warn); font-weight: 600; }
 .tone-mute { color: var(--ink-2); }
 .count { font-size: 14px; font-weight: 500; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 
@@ -361,7 +362,7 @@ details[open] > summary .chev { rotate: 180deg; }
 .status { font-size: 15px; font-weight: 500; color: var(--ink-2); white-space: nowrap; }
 .status.tone-live { color: var(--live); }
 .status.tone-risk { color: var(--risk); }
-.status.tone-warn { color: var(--ink); }
+.status.tone-warn { color: var(--warn); }
 
 /* ───────────── 할 일 ───────────── */
 .group { margin-block-start: var(--section); }
@@ -1250,8 +1251,8 @@ progress.meter::-webkit-progress-value { background: var(--ink-2); border-radius
 progress.meter::-moz-progress-bar { background: var(--ink-2); border-radius: 3px; }
 progress.meter.tone-risk::-webkit-progress-value { background: var(--risk); }
 progress.meter.tone-risk::-moz-progress-bar { background: var(--risk); }
-progress.meter.tone-warn::-webkit-progress-value { background: var(--ink); }
-progress.meter.tone-warn::-moz-progress-bar { background: var(--ink); }
+progress.meter.tone-warn::-webkit-progress-value { background: var(--warn); }
+progress.meter.tone-warn::-moz-progress-bar { background: var(--warn); }
 progress.meter.wide { inline-size: min(240px, 100%); }
 meter.meter {
   appearance: none; -webkit-appearance: none; vertical-align: middle;
@@ -1582,6 +1583,8 @@ meter.meter.tone-risk::-moz-meter-bar { background: var(--risk); }
 .range-val { min-inline-size: 4ch; font-size: 16px; font-weight: 600; text-align: end; font-variant-numeric: tabular-nums; color: var(--ink); }
 .judge-apply { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .judge-cmd { overflow-wrap: anywhere; }
+.factory-flags { gap: 12px; }
+.flag-group { display: grid; gap: 6px; }
 #set-judge:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
 /* Parallel agents: live lane readout, 1–8 picker, and the machine's CPU/memory recommendation. Borders only, no glow. */

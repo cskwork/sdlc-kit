@@ -714,7 +714,10 @@ export function buildDecisionModel({ item, art = null, goal = null, gate = '', t
 
   // A reply or choice card that nobody suggested an answer for. The person reads a question and an empty field and
   // cannot tell what to send, so the card offers one click to have the AI read it and propose a reply.
-  const needsSuggestion = (kind === 'reply' || kind === 'choice') && !gate && !recommendation && !suggestText
+  // On a reply card the brief's AI pick is only a label ("Jira에서 답하기", "닫기") with nothing to send, so it must
+  // not hide the button; on a choice card an AI pick names an option, which is already a one-click answer.
+  const sendableRecommendation = Boolean(recommendation) && kind !== 'reply';
+  const needsSuggestion = (kind === 'reply' || kind === 'choice') && !gate && !sendableRecommendation && !suggestText
     && explicitPickIdx < 0 && !manualMessage && !item?.done && item?.status !== 'blocked';
 
   // Card layout variant: env-action cards stay action-first and fold background context below.
@@ -1042,6 +1045,7 @@ export function normalizeFeedJudge(feed) {
       at: str(a.at, 64), windowDays: count(a.windowDays) || 28, minDecided, threshold, decided,
       agree: count(a.agree), rate, ratePct: pct(rate), thresholdPct: pct(threshold),
       short: a.short === true || (rate !== null && threshold !== null && decided >= minDecided && rate < threshold),
+      outcomeAlert: a.outcomeAlert === true,
       action: str(a.action, 120),
       state: decided < minDecided || rate === null ? 'collecting' : 'measured',
     };
@@ -1053,6 +1057,55 @@ export function normalizeFeedJudge(feed) {
     rulesSummary: (Array.isArray(j.rulesSummary) ? j.rulesSummary : []).map(r => str(r, 400)).filter(Boolean).slice(0, 12),
     accuracy, stats, recent,
   };
+}
+
+const FLAG_ID_RX = /^[a-z][a-z0-9-]{0,31}$/i;
+const FLAG_OPT_RX = /^[a-z0-9_-]{1,32}$/i;
+
+/** Defensive view of `feed.system.flags`; empty array when the feed advertises no runtime switches. */
+export function normalizeFeedFlags(feed) {
+  const raw = feed?.system?.flags;
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seenFlags = new Set();
+  for (const item of raw) {
+    if (out.length >= 12 || !isObj(item)) continue;
+    const id = str(item.id, 32);
+    if (!FLAG_ID_RX.test(id)) continue;
+    const key = id.toLowerCase();
+    if (seenFlags.has(key)) continue;
+    const opts = [];
+    const seenOpts = new Set();
+    for (const opt of Array.isArray(item.options) ? item.options : []) {
+      if (opts.length >= 8 || !isObj(opt)) continue;
+      const optId = str(opt.id, 32);
+      if (!FLAG_OPT_RX.test(optId)) continue;
+      const optKey = optId.toLowerCase();
+      if (seenOpts.has(optKey)) continue;
+      seenOpts.add(optKey);
+      opts.push({ id: optId, label: str(opt.label, 60) || optId });
+    }
+    if (opts.length < 2) continue;
+    seenFlags.add(key);
+    const rawValue = str(item.value, 32);
+    const matched = opts.find(o => o.id.toLowerCase() === rawValue.toLowerCase());
+    out.push({
+      id,
+      label: str(item.label, 80) || id,
+      value: matched ? matched.id : '',
+      description: str(item.description, 240),
+      options: opts,
+    });
+  }
+  return out;
+}
+
+/** Single-line `flag <id>=<value>` reply sent to the pinned control card; empty string when invalid. */
+export function formatFactoryFlagCommand(id, value) {
+  const k = str(id, 32);
+  const v = str(value, 32);
+  if (!FLAG_ID_RX.test(k) || !FLAG_OPT_RX.test(v)) return '';
+  return `flag ${k}=${v}`;
 }
 
 /** Judge verdicts recorded for one ticket key, newest first. */
