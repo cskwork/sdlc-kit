@@ -355,7 +355,7 @@ node ~/sdlc-kit/todo/todo.mjs list --json --no-sync # fast (<100ms) queue read w
 node ~/sdlc-kit/todo/todo.mjs take <id> --json    # one item a worker owns, with its replies
 ```
 
-As of **v3.24.14**, `/` opens the **Quiet Monolith unified workspace** in **English by default** with a **Language (`English` | `한국어`)** switcher in Settings (Bone Light / Obsidian Dark / System themes, 4-edge navigation dock, customizable detail open modes: sidebar, popup, or native Tauri new window, persisted atomically in `workspace.json` (`0600`)). The classic board remains available at `/legacy`.
+As of **v3.25.0**, `/` opens the **Quiet Monolith unified workspace** in **English by default** with a **Language (`English` | `한국어`)** switcher in Settings (Light / Obsidian / Cyberpunk / System themes, 4-edge navigation dock, customizable detail open modes: sidebar, popup, or native Tauri new window, persisted atomically in `workspace.json` (`0600`)). The classic board remains available at `/legacy`.
 
 | Decisions | Tasks (Kanban) | Advisors (Split Desk Reader) |
 | :---: | :---: | :---: |

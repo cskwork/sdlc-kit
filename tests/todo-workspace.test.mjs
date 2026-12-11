@@ -2435,3 +2435,22 @@ test('an unrepresented factory setting can never appear in sync', () => {
   assert.equal(formatJudgePolicyCommand({ ...DEFAULT_JUDGE_POLICY, lowRiskChoices: false }, DEFAULT_JUDGE_POLICY),
     'policy lowRiskChoices=off');
 });
+
+test('the theme saved for first paint matches the workspace and native UI scheme', async () => {
+  const {runInNewContext} = await import('node:vm');
+  const boot = readFileSync(new URL('../todo/workspace/boot.js',import.meta.url),'utf8');
+  const choices = {bone:'light', obsidian:'dark', cyberpunk:'dark', system:'light dark'};
+  assert.deepEqual(PREF_CHOICES.theme, Object.keys(choices));
+  for (const theme of [...Object.keys(choices), 'unknown']) {
+    const root = {dataset:{}};
+    let scheme;
+    const document = {documentElement:root, querySelector:()=>({setAttribute:(_,v)=>{scheme=v;}})};
+    runInNewContext(boot, {document, location:{search:'?window=settings'}, URLSearchParams,
+      localStorage:{getItem:()=>JSON.stringify({theme})}});
+    const expected = theme === 'unknown' ? 'bone' : theme;
+    assert.equal(root.dataset.theme,expected);
+    assert.equal(scheme,choices[expected]);
+    assert.equal(root.dataset.window,'settings');
+    for (const lang of ['ko','en']) assert.ok(DICT_KEYS[lang].includes('set.theme.'+expected));
+  }
+});

@@ -7,6 +7,10 @@
 - Local changes finish after a Git commit, independent review and verification against the reviewed commit. Investigations can finish without a code change. Repeated submissions reuse the same task, and a lost commit response is checked against the actual Git tree.
 - Decisions, Tasks and Automation are the default views. Other tools remain under More. Wiki, Prototypes and FullQA load when opened. Simulated ticks leave live cards unchanged.
 
+## Workspace themes
+
+Choose Light, Obsidian, Cyberpunk or System at the top of Settings. Light now uses clearer contrast and blue selection cues. Cyberpunk pairs a midnight canvas with cyan actions and pink markers. Switching themes keeps keyboard focus and saves your choice without loading extra scripts, fonts or images.
+
 ## Connecting a project
 
 Automation starts disconnected. List only authorized project folders and a trusted runner in `todo-agent.json` beside the board. The Codex option lets the provider process project content. Delivery stays local. Existing human gates and connected ticket automation keep their own settings.

@@ -5,7 +5,7 @@
 import {
   MENU_IDS, PINNED_MENUS, MENU_ICON, ADVISORS, COMMON_SKILLS, SCHEDULES,
   MODELS, MODEL_SHORT, PROVIDERS, EFFORTS,
-  DEFAULT_PREFS, PREF_CHOICES, GOAL_ROOM_ID, ROOMS, DECOMPOSE_PRESETS,
+  DEFAULT_PREFS, PREF_CHOICES, THEME_SCHEMES, GOAL_ROOM_ID, ROOMS, DECOMPOSE_PRESETS,
   GOAL_TRACK, AUTO_STAGES, stageById, defaultState,
   requestPrototypeRevision, approvePrototypeAndLaunch, prototypePlan,
   decomposeGoal, DEFAULT_JUDGE_POLICY, JUDGE_POLICY_SWITCHES, JUDGE_CONFIDENCE_RANGE,
@@ -333,9 +333,8 @@ function cacheDisplayPrefs() {
   if (skip) skip.textContent = t(code, 'skip.main');
   const nav = $('#nav');
   if (nav) nav.setAttribute('aria-label', t(code, 'nav.aria'));
-  const schemes = { bone: 'light', obsidian: 'dark', system: 'light dark' };
   const meta = $('meta[name="color-scheme"]');
-  if (meta) meta.setAttribute('content', schemes[theme] || 'light');
+  if (meta) meta.setAttribute('content', THEME_SCHEMES[theme] || 'light');
   try {
     localStorage.setItem('sdlc-workspace-view', JSON.stringify({ lang: code, theme, dock, form, density, detailMode, boardView }));
   } catch { /* storage unavailable */ }
@@ -4418,7 +4417,6 @@ function renderSettingsContent(host) {
   const detailModes = [['sidebar', tr('set.detail.sidebar')], ['popup', tr('set.detail.popup')], ['window', tr('set.detail.window')]];
   const docks = [['left', tr('set.dock.left'), 'dockLeft'], ['right', tr('set.dock.right'), 'dockRight'], ['bottom', tr('set.dock.bottom'), 'dockBottom'], ['top', tr('set.dock.top'), 'dockTop']];
   const forms = [['expanded', tr('set.form.expanded')], ['slim', tr('set.form.slim')], ['compact', tr('set.form.compact')]];
-  const themes = [['bone', tr('set.theme.bone')], ['obsidian', tr('set.theme.obsidian')], ['system', tr('set.theme.system')]];
   const densities = [['cozy', tr('set.density.cozy')], ['standard', tr('set.density.standard')], ['dense', tr('set.density.dense')]];
   preserve(host, () => {
     host.innerHTML = `
@@ -4427,6 +4425,12 @@ function renderSettingsContent(host) {
         ${layerCloseBtn(host, tr('set.closeAria'))}
       </header>
       <div class="drawer-body">
+        <section class="set" aria-labelledby="set-theme"><h3 class="sub-title" id="set-theme">${h(tr('set.theme'))}</h3>
+          <div class="themes" role="group" aria-labelledby="set-theme">${PREF_CHOICES.theme.map(id => `
+            <button type="button" data-action="theme" data-id="${id}" aria-pressed="${p.theme === id}">
+              <span class="swatch swatch-${id}" aria-hidden="true">${icon('check', 14)}</span>
+              ${h(tr('set.theme.' + id))}
+            </button>`).join('')}</div></section>
         <section class="set" aria-labelledby="set-lang"><h3 class="sub-title" id="set-lang">${h(tr('set.lang'))}</h3>
           <div class="seg" role="group" aria-labelledby="set-lang">${segHtml('lang', langs, curLang, id => `data-testid="lang-${id}"`)}</div>
           <p class="set-note">${h(tr('set.langNote'))}</p></section>
@@ -4438,8 +4442,6 @@ function renderSettingsContent(host) {
           <p class="set-note">${h(tr('set.dockNote'))}</p></section>
         <section class="set" aria-labelledby="set-form"><h3 class="sub-title" id="set-form">${h(tr('set.form'))}</h3>
           <div class="seg" role="group" aria-labelledby="set-form">${segHtml('form', forms, p.form)}</div></section>
-        <section class="set" aria-labelledby="set-theme"><h3 class="sub-title" id="set-theme">${h(tr('set.theme'))}</h3>
-          <div class="seg" role="group" aria-labelledby="set-theme">${themes.map(([id, label]) => `<button type="button" class="seg-btn" data-action="theme" data-id="${id}" aria-pressed="${p.theme === id}"><span class="swatch swatch-${id}" aria-hidden="true"></span><span>${h(label)}</span></button>`).join('')}</div></section>
         <section class="set" aria-labelledby="set-density"><h3 class="sub-title" id="set-density">${h(tr('set.density'))}</h3>
           <div class="seg" role="group" aria-labelledby="set-density">${segHtml('density', densities, p.density)}</div></section>
         ${IN_APP && S.appState.fonts?.length ? `<section class="set" aria-labelledby="set-app-view"><h3 class="sub-title" id="set-app-view">${h(tr('set.appText'))}</h3>
@@ -4871,7 +4873,14 @@ const ACTIONS = {
   'detail-mode': el => { S.ws.prefs.detailMode = el.dataset.id; persistWorkspace(true); renderSettingsHost(); },
   dock: el => { S.ws.prefs.dock = el.dataset.id; persistWorkspace(true); renderNav(); renderSettingsHost(); },
   form: el => { S.ws.prefs.form = el.dataset.id; persistWorkspace(true); renderNav(); renderSettingsHost(); },
-  theme: el => { S.ws.prefs.theme = el.dataset.id; persistWorkspace(true); renderSettingsHost(); },
+  theme: el => {
+    const theme = el.dataset.id;
+    if (!PREF_CHOICES.theme.includes(theme) || S.ws.prefs.theme === theme) return;
+    S.ws.prefs.theme = theme;
+    for (const button of el.parentElement.querySelectorAll('[data-action="theme"]'))
+      button.setAttribute('aria-pressed', String(button.dataset.id === theme));
+    persistWorkspace(true);
+  },
   density: el => { S.ws.prefs.density = el.dataset.id; persistWorkspace(true); renderSettingsHost(); },
   'board-view': el => { S.ws.prefs.boardView = el.dataset.id; persistWorkspace(true); renderBoard(); },
   'app-size': el => {

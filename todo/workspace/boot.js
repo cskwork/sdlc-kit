@@ -4,8 +4,9 @@
 // cache holds only those four display choices, never the token.
 (function () {
   var root = document.documentElement;
+  var schemes = { bone: 'light', obsidian: 'dark', cyberpunk: 'dark', system: 'light dark' };
   var allowed = {
-    theme: ['bone', 'obsidian', 'system'],
+    theme: Object.keys(schemes),
     dock: ['left', 'right', 'bottom', 'top'],
     form: ['expanded', 'slim', 'compact'],
     density: ['cozy', 'standard', 'dense']
@@ -18,7 +19,6 @@
     var value = saved[key];
     root.dataset[key] = allowed[key].indexOf(value) >= 0 ? value : fallback[key];
   }
-  var schemes = { bone: 'light', obsidian: 'dark', system: 'light dark' };
   var meta = document.querySelector('meta[name="color-scheme"]');
   if (meta) meta.setAttribute('content', schemes[root.dataset.theme]);
   var kind = new URLSearchParams(location.search).get('window');

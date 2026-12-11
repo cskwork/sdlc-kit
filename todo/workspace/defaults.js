@@ -12,13 +12,15 @@ export const MODEL_SHORT = { 'Claude Opus 5.5': 'Opus 5.5', 'GPT-6.2 Sol': 'Sol 
 export const PROVIDERS = { 'Claude Opus 5.5': 'Anthropic', 'GPT-6.2 Sol': 'OpenAI', 'GPT-6.3 Astra': 'OpenAI', 'Gemini 4 Neon': 'Google' };
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
 
+// boot.js also needs these values before modules load.
+export const THEME_SCHEMES = Object.freeze({ bone: 'light', obsidian: 'dark', cyberpunk: 'dark', system: 'light dark' });
 export const DEFAULT_PREFS = Object.freeze({
   lang: 'en', theme: 'bone', dock: 'left', form: 'slim', density: 'standard', detailMode: 'sidebar', boardView: 'kanban',
   kanbanGroup: 'status', menuLayout: 2, menuOrder: [...MENU_IDS], menuHidden: MENU_IDS.filter(id => !['inbox', 'board', 'automation'].includes(id)),
 });
 export const PREF_CHOICES = {
   lang: ['en', 'ko'],
-  theme: ['bone', 'obsidian', 'system'],
+  theme: Object.keys(THEME_SCHEMES),
   dock: ['left', 'right', 'bottom', 'top'],
   form: ['expanded', 'slim', 'compact'],
   density: ['cozy', 'standard', 'dense'],
