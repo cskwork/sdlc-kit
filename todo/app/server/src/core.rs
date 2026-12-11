@@ -759,18 +759,48 @@ pub fn mutate<T>(list: &List, change: &mut dyn FnMut(&mut Model) -> Result<T, Fa
 }
 
 // ---------- operations ----------
-/// Adds an item before the done ones; the answer is the id it got.
-pub fn add(list: &List, text: &str) -> Result<String, Fail> {
+/// Advice id from an item's `advice:<id>` event, if any.
+pub fn advice_id_of(item: &Item) -> Option<String> {
+    for ev in &item.events {
+        if let Some(rest) = ev.what.strip_prefix("advice:") {
+            if !rest.is_empty() && rest.len() <= 64 && rest.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-') {
+                return Some(rest.to_string());
+            }
+        }
+    }
+    None
+}
+pub fn advice_id_of_item(file: &str, id: Option<&str>) -> Option<String> {
+    let id = id?;
+    let model = load(file).ok()?;
+    let at = model.by_id(id)?;
+    advice_id_of(&model.items[at])
+}
+/// Adds an item before the done ones (or at the top after pinned items when `top` is true); the answer is the id it got.
+pub fn add(list: &List, text: &str) -> Result<String, Fail> { add_with(list, text, None, false) }
+pub fn add_with(list: &List, text: &str, project_override: Option<&str>, top: bool) -> Result<String, Fail> {
     let parsed = parse_text(text)?;
-    let project = if is_relative_project(&parsed.project) { js::resolve(&parsed.project) } else { parsed.project };
+    let chosen_project = if !parsed.project.is_empty() {
+        parsed.project
+    } else if let Some(extra) = project_override {
+        let trimmed = js::trim(extra);
+        if trimmed.is_empty() { String::new() } else { line(trimmed)? }
+    } else {
+        String::new()
+    };
+    let project = if is_relative_project(&chosen_project) { js::resolve(&chosen_project) } else { chosen_project };
     mutate(list, &mut |model| {
         if parsed.title.is_empty() { return Err(Fail::new("title or --slug required")); }
         let mut item = Item::new(parsed.title.clone());
         item.project = project.clone();
         item.link = parsed.link.clone();
         event(&mut item, "human", "added");
-        let at = model.first_done();
-        model.insert_before_done(item);
+        let at = if top {
+            model.items.iter().position(|i| !i.done && !i.pin).unwrap_or_else(|| model.first_done())
+        } else {
+            model.first_done()
+        };
+        model.items.insert(at, item);
         identify(model);
         Ok(model.items[at].id.clone())
     })
@@ -787,7 +817,23 @@ pub fn update<T>(list: &List, id: Option<&str>, version: Option<&str>, change: &
     })
 }
 pub fn edit(list: &List, id: Option<&str>, version: Option<&str>, title: &str) -> Result<(), Fail> {
-    update(list, id, version, &mut |model, at| { let item = &mut model.items[at]; item.title = line(title)?; event(item, "human", "edited"); Ok(()) })
+    edit_fields(list, id, version, Some(title), None)
+}
+pub fn edit_fields(list: &List, id: Option<&str>, version: Option<&str>, title: Option<&str>, project: Option<&str>) -> Result<(), Fail> {
+    update(list, id, version, &mut |model, at| {
+        let item = &mut model.items[at];
+        if let Some(title) = title { item.title = line(title)?; }
+        if let Some(project) = project {
+            let trimmed = js::trim(project);
+            item.project = if trimmed.is_empty() { String::new() } else {
+                let clean = line(trimmed)?;
+                if is_relative_project(&clean) { js::resolve(&clean) } else { clean }
+            };
+        }
+        if item.title.is_empty() { return Err(Fail::new("title required")); }
+        event(item, "human", "edited");
+        Ok(())
+    })
 }
 pub fn move_by(list: &List, id: Option<&str>, version: Option<&str>, delta: i64) -> Result<(), Fail> {
     update(list, id, version, &mut |model, at| {

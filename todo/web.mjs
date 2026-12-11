@@ -794,13 +794,38 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
         return;
       }
       if (url.pathname === '/api/items') {
-        const created = await core.add(file, text(body.text, 'text'), { by: 'human' });
+        const rawText = text(body.text, 'text');
+        let project = '';
+        if (body.project !== undefined) {
+          if (typeof body.project !== 'string' || /[\r\n\0]/.test(body.project)) fail(400, 'invalid project');
+          project = body.project.trim();
+        }
+        const top = body.top === true;
+        const explicitProject = core.parseText(rawText).project;
+        const created = await core.add(file, rawText, {
+          by: 'human',
+          ...(!explicitProject && project ? { project } : {}),
+          ...(top ? { top: true } : {}),
+        });
         json(200, { ...payload(), createdId: created.id });
         return;
       } else if (url.pathname === '/api/item') {
         const id = body.id, version = body.version ?? null;
+        const adviceIdBefore = ['done', 'undone', 'delete'].includes(body.op) && typeof id === 'string'
+          ? core.adviceIdOf(core.load(file).items.find(item => item.id === id))
+          : null;
         switch (body.op) {
-          case 'edit': await core.edit(file, id, { title: text(body.title, 'title') }, version); break;
+          case 'edit': {
+            const changes = {};
+            if (body.title !== undefined) changes.title = text(body.title, 'title');
+            if (body.project !== undefined) {
+              if (typeof body.project !== 'string' || /[\r\n\0]/.test(body.project)) fail(400, 'invalid project');
+              changes.project = body.project.trim();
+            }
+            if (!Object.keys(changes).length) fail(400, 'invalid title');
+            await core.edit(file, id, changes, version);
+            break;
+          }
           case 'move':
             if (body.delta !== 1 && body.delta !== -1) fail(400, 'invalid delta');
             await core.move(file, id, body.delta, version); break;
@@ -822,6 +847,10 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
           }
           case 'fix': ({ launch } = await core.requestFix(file, id, version, { kit, searchPath: askEnv.PATH })); break;
           default: fail(400, 'invalid operation');
+        }
+        if (adviceIdBefore) {
+          await advisorBriefOnce('sync-todo', { adviceId: adviceIdBefore, op: body.op, todoItemId: id }).catch(() => {});
+          advisorBriefsChanged();
         }
       } else if (url.pathname === '/api/approve') {
         // The note is optional: pressing Approve is the human's act; sdlc.sh still needs a note, so a blank one names the shown version.

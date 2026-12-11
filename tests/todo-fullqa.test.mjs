@@ -23,7 +23,7 @@ test('fullqa menu: registered in menu ids, icon, labels, and both i18n dictionar
   assert.equal(wsT('ko', 'menu.fullqa'), 'FullQA');
 });
 
-test('readConfinedArtifact blocks traversal and symlinks outside artifact root', () => {
+test('readConfinedArtifact blocks traversal and symlinks outside artifact root', t => {
   const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'sdlc-fullqa-art-'));
   const prevHome = process.env.FULLQA_HOME;
   process.env.FULLQA_HOME = tmpHome;
@@ -33,14 +33,23 @@ test('readConfinedArtifact blocks traversal and symlinks outside artifact root',
     fs.writeFileSync(path.join(artDir, 'summary.json'), '{"ok":true}');
     const outside = path.join(tmpHome, 'secret.txt');
     fs.writeFileSync(outside, 'secret');
-    fs.symlinkSync(outside, path.join(artDir, 'escape.txt'));
+    // Windows without Developer Mode or elevation refuses symlink creation (EPERM).
+    // The traversal checks still run there; only the symlink case is skipped.
+    let symlinked = true;
+    try {
+      fs.symlinkSync(outside, path.join(artDir, 'escape.txt'));
+    } catch (err) {
+      if (process.platform !== 'win32' || err.code !== 'EPERM') throw err;
+      symlinked = false;
+    }
 
     const ok = readConfinedArtifact('sample', 'run-1', 'summary.json');
     assert.equal(ok.kind, 'text/plain');
     assert.equal(ok.text, '{"ok":true}');
 
     assert.throws(() => readConfinedArtifact('sample', 'run-1', '../secret.txt'), /invalid artifact/);
-    assert.throws(() => readConfinedArtifact('sample', 'run-1', 'escape.txt'), /symlink escapes/);
+    if (symlinked) assert.throws(() => readConfinedArtifact('sample', 'run-1', 'escape.txt'), /symlink escapes/);
+    else t.skip('symlink case: this Windows account cannot create symlinks');
   } finally {
     if (prevHome === undefined) delete process.env.FULLQA_HOME;
     else process.env.FULLQA_HOME = prevHome;

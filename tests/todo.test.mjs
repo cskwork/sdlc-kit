@@ -1795,3 +1795,18 @@ test('working heartbeat cleans stale todo-working.json temp files older than one
   assert.equal(existsSync(join(root, stale)), false, 'stale working temp removed');
   assert.equal(existsSync(join(root, fresh)), true, 'fresh working temp preserved');
 });
+
+test('wait without a recommended answer notes it; --suggest fills the reply in the same write', async t => {
+  const { file } = scratch(t);
+  const id = checkCode(await cli(file, ['add', 'Pick a project']), 0).stdout.trim();
+  const bare = checkCode(await cli(file, ['wait', id, 'Which project?']), 0);
+  assert.match(bare.stderr, /asks without a recommended answer/);
+  const filled = checkCode(await cli(file, ['wait', id, 'Which project?', '--suggest', 'web-api']), 0);
+  assert.doesNotMatch(filled.stderr, /recommended answer/);
+  const item = core.load(file).items.find(entry => entry.id === id);
+  assert.equal(item.waiting, 'Which project?');
+  assert.equal(item.suggest, 'web-api');
+  assert.equal(core.lacksSuggestion({ waiting: 'q', choices: ['a', 'b'], pick: 1 }), false);
+  assert.equal(core.lacksSuggestion({ waiting: 'q', choices: ['a', 'b'] }), true);
+  assert.equal(core.lacksSuggestion({ waiting: '' }), false);
+});

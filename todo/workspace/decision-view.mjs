@@ -712,6 +712,11 @@ export function buildDecisionModel({ item, art = null, goal = null, gate = '', t
     ? (en ? `Send "${suggestText}"` : `'${suggestText}' 보내기`)
     : '';
 
+  // A reply or choice card that nobody suggested an answer for. The person reads a question and an empty field and
+  // cannot tell what to send, so the card offers one click to have the AI read it and propose a reply.
+  const needsSuggestion = (kind === 'reply' || kind === 'choice') && !gate && !recommendation && !suggestText
+    && explicitPickIdx < 0 && !manualMessage && !item?.done && item?.status !== 'blocked';
+
   // Card layout variant: env-action cards stay action-first and fold background context below.
   const isEnvCard = waitInfo.envWait || (kind === 'command' && isTerminalCommand);
   const cardVariant = isEnvCard
@@ -786,8 +791,71 @@ export function buildDecisionModel({ item, art = null, goal = null, gate = '', t
     suggestText,
     suggestButtonLabel,
     actionButtonLabel,
+    needsSuggestion,
     rawWaiting: String(item?.waiting || '').trim(),
   };
+}
+
+// The question the card's [Get an AI suggestion] button asks. Its first line marks the exchange in the saved
+// conversation, so the suggestion is found again after a reload.
+const SUGGEST_HEAD = {
+  ko: '이 카드에 제가 보낼 답을 하나 권해 주세요.',
+  en: 'Suggest the one reply I should send on this card.',
+};
+// The question a suggestion answers. A card asks new questions over time and its AI conversation is kept (and
+// shared by cards of one ticket), so a suggestion counts only for the question it was asked about.
+const QUESTION_TAG = { ko: '질문: ', en: 'Question: ' };
+const questionLine = text => String(text || '').replace(/\s+/g, ' ').trim().slice(0, 400);
+export function suggestionPrompt(lang = 'ko', choices = [], question = '') {
+  const en = lang === 'en';
+  const options = (Array.isArray(choices) ? choices : []).map(c => String(c).trim()).filter(Boolean);
+  const lines = en
+    ? [SUGGEST_HEAD.en, `${QUESTION_TAG.en}${questionLine(question)}`, 'Read the card and its documents, then answer in exactly these two lines:',
+      'Reply: <the one line to send as is, under 100 characters>', 'Why: <one or two short sentences, no file names or line numbers>']
+    : [SUGGEST_HEAD.ko, `${QUESTION_TAG.ko}${questionLine(question)}`, '카드와 문서를 읽고 아래 두 줄 형식으로만 답해 주세요.',
+      '권장 답: <그대로 보낼 한 줄, 100자 이내>', '이유: <짧은 한두 문장, 파일 이름·줄 번호 없이>'];
+  if (options.length) lines.push(en ? `The reply must be exactly one of: ${options.join(' | ')}` : `권장 답은 다음 중 하나와 똑같이 적어 주세요: ${options.join(' | ')}`);
+  lines.push(en ? 'If a value only I know is needed (a name, link or key), say so in Why and write it in the reply as [what is needed], in square brackets.'
+    : '저만 아는 값(이름·링크·키)이 필요하면 이유에 그렇게 적고, 권장 답에는 그 자리를 [필요한 값]처럼 대괄호로 남겨 주세요.');
+  return lines.join('\n');
+}
+export const isSuggestionPrompt = text => Object.values(SUGGEST_HEAD).some(head => String(text || '').startsWith(head));
+export const promptAsks = (text, question) => Object.values(QUESTION_TAG).some(tag => String(text || '').split('\n')[1] === `${tag}${questionLine(question)}`);
+
+const unquote = s => s.trim().replace(/^\*\*|\*\*$/g, '').replace(/^(["'`“‘])(.*)\1$/, '$2').replace(/^[“"](.*)[”"]$/, '$1').trim();
+/** The reply and reason from an AI answer to suggestionPrompt; null when the answer has no reply line. */
+export function parseSuggestion(text) {
+  const body = String(text || '');
+  const reply = body.match(/^[\s>*-]*(?:\*\*)?(?:권장\s*답|Reply)(?:\*\*)?\s*[:：]\s*(?:\*\*)?\s*(.+)$/im);
+  if (!reply) return null;
+  const answer = unquote(reply[1]).slice(0, 300);
+  if (!answer) return null;
+  const why = body.match(/^[\s>*-]*(?:\*\*)?(?:이유|Why)(?:\*\*)?\s*[:：]\s*(?:\*\*)?\s*(.+)$/im);
+  // A blank left for the person ([필요한 값], <link>, {key}, ___, OOO, ○○, XXX) must not be sent with one click.
+  const hasBlank = /\[[^\]]{1,40}\]|<[^>]{1,40}>|\{[^}]{1,40}\}|_{3,}|O{3,}|○{2,}|X{3,}/.test(answer);
+  return { answer, why: why ? unquote(why[1]) : '', hasBlank };
+}
+/** The newest suggestion for this question in a card's saved AI conversation: the AI message right after a
+ * suggestion prompt that carries the same question. An answer without a reply line comes back as
+ * { unparsed: true, text } so the person still sees what the AI said. */
+export function latestSuggestion(messages, question = '') {
+  const list = Array.isArray(messages) ? messages : [];
+  for (let i = list.length - 1; i > 0; i -= 1) {
+    const asked = list[i - 1], said = list[i];
+    if ((asked?.role === 'you' || asked?.role === 'user') && isSuggestionPrompt(asked.text) && promptAsks(asked.text, question)
+      && said?.role !== 'you' && said?.role !== 'user') {
+      return parseSuggestion(said?.text) || { answer: '', why: '', hasBlank: false, unparsed: true, text: String(said?.text || '').trim().slice(0, 600) };
+    }
+  }
+  return null;
+}
+/** The option a suggested reply picks on a choice card, by its own value; '' when it matches none. Without choices,
+ * the reply itself. The factory matches option values verbatim, so a near miss is not sent with one click. */
+export function suggestionValue(answer, choices = []) {
+  const options = Array.isArray(choices) ? choices.filter(Boolean) : [];
+  if (!options.length) return String(answer || '');
+  const norm = s => String(s || '').replace(/\*\*/g, '').replace(/[.。!！]+$/, '').trim().toLowerCase();
+  return options.find(option => norm(option) === norm(answer)) || '';
 }
 
 /** Sort feed run records newest-first (handles chronological oldest-first feeds safely). */

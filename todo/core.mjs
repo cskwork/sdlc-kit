@@ -571,6 +571,13 @@ function briefPath(value) {
   if (brief && !path.isAbsolute(brief)) fail('brief must be an absolute path');
   return brief;
 }
+export function adviceIdOf(item) {
+  for (const e of item?.events || []) {
+    const m = typeof e?.what === 'string' ? e.what.match(/^advice:([a-z0-9_-]{1,64})$/) : null;
+    if (m) return m[1];
+  }
+  return null;
+}
 export async function add(file, text, options = {}) {
   const parsed = options.exactTitle ? { title: text, project: '', link: null } : parseText(text);
   const brief = briefPath(options.brief);
@@ -593,7 +600,10 @@ export async function add(file, text, options = {}) {
     if (!/^[^:\r\n]+$/.test(by)) fail('invalid event author');
     const item = { id: '', title, done: false, project, link: linkValue(options.link ?? parsed.link),
       sdlc: slug ? { slug, phase: 'intent', state: '', action: '' } : null, waiting: '', brief, repos: [], choices: [], pick: null, suggest: '', run: '', exec: null, execResult: null, events: [], notes: [] };
-    model.items.splice(model.items.findIndex(i => i.done) < 0 ? model.items.length : model.items.findIndex(i => i.done), 0, item);
+    const firstDone = model.items.findIndex(i => i.done);
+    const firstUnpinned = options.top === true ? model.items.findIndex(i => !i.done && !i.pin) : -1;
+    const at = firstUnpinned >= 0 ? firstUnpinned : (firstDone < 0 ? model.items.length : firstDone);
+    model.items.splice(at, 0, item);
     event(item, by, 'added');
     if (uniqueEvent) event(item, by, uniqueEvent);
     identify(model);
@@ -610,7 +620,8 @@ export const update = (file, id, fn, version) => mutate(file, async model => {
   return item;
 });
 export const edit = (file, id, changes, version) => update(file, id, item => {
-  for (const key of ['title', 'project']) if (key in changes) item[key] = line(changes[key]);
+  if ('title' in changes) item.title = line(changes.title);
+  if ('project' in changes) item.project = normalizeProject(changes.project);
   if (!item.title) fail('title required');
   if ('link' in changes) item.link = linkValue(changes.link);
   event(item, 'human', 'edited');
@@ -666,7 +677,13 @@ export async function requestFix(file, id, version, { kit = defaultKit, searchPa
   const cwd = item.project && path.isAbsolute(item.project) && fs.existsSync(item.project) ? item.project : os.homedir();
   return { item, launch: await launch(argv, cwd) };
 }
-export const wait = (file, id, words) => update(file, id, item => { item.waiting = line(words); if (!item.waiting) fail('wait text required'); item.others = ''; item.exec = null; event(item, 'agent', `waiting — ${item.waiting}`); });
+export const wait = (file, id, words, { suggest } = {}) => update(file, id, item => {
+  item.waiting = line(words); if (!item.waiting) fail('wait text required'); item.others = ''; item.exec = null;
+  if (suggest !== undefined && line(suggest)) item.suggest = line(suggest);
+  event(item, 'agent', `waiting — ${item.waiting}`);
+});
+// A question with nothing for the human to pick or send: the board shows an empty field and they cannot tell what to do.
+export const lacksSuggestion = item => Boolean(item?.waiting) && !item.suggest && !(item.choices?.length && item.pick) && !item.exec && !item.run;
 // Someone other than the human must answer first (a planner, QA). It leaves "Needs you" and agents pass it by;
 // a reply from the human or a wait clears it. No text clears it too.
 export const others = (file, id, words = '') => update(file, id, item => {

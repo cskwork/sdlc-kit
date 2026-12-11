@@ -566,7 +566,77 @@ export function updateAdvice(file, request) {
 }
 
 // ---------- To-do ----------
+const ADVICE_ID_RE = /^[a-z0-9_-]{1,64}$/;
 const adviceRef = advice => `advice:${advice.id}`;
+export const adviceBriefDir = (file = core.todoPath()) => path.join(path.dirname(file), 'todo-briefs');
+
+const PRI_LABELS = { urgent: '지금 확인 (urgent)', suggestion: '제안 (suggestion)', fyi: '참고 (fyi)' };
+const KIND_LABELS = { memory: '지식 베이스', ticket: '티켓', code: '코드', factory: '팩토리 지표' };
+
+export function renderAdviceBrief(advice, advisor = null) {
+  const who = advisor ? `${advisor.handle || `@${advisor.id}`} · ${advisor.name}` : `@${advice.advisorId || 'advisor'}`;
+  const lines = [`# ${advice.headline || advice.id}`, '', '## 한눈에 보기'];
+  lines.push(`- **조언자:** ${who}`);
+  lines.push(`- **우선순위:** ${PRI_LABELS[advice.priority] || advice.priority || 'suggestion'}`);
+  if (advice.category) lines.push(`- **분류:** ${advice.category}`);
+  if (advice.project) lines.push(`- **프로젝트:** ${advice.project}`);
+  if (advice.ticketKey) lines.push(`- **관련 티켓:** ${advice.ticketKey}${advice.ticketTitle ? ` — ${advice.ticketTitle}` : ''}`);
+  lines.push(`- **조언 ID:** \`${advice.id}\``);
+  if (advice.tldr) lines.push('', '## 핵심 요약', '', advice.tldr);
+  if (advice.whyNow) lines.push('', '## 지금 필요한 이유', '', advice.whyNow);
+  if (Array.isArray(advice.recommendations) && advice.recommendations.length) {
+    lines.push('', '## 권장 조치', '');
+    advice.recommendations.forEach((step, idx) => lines.push(`${idx + 1}. ${step}`));
+  }
+  if (advice.beforeAfter && (advice.beforeAfter.before || advice.beforeAfter.after)) {
+    lines.push('', '## 변경 전 / 후', '');
+    if (advice.beforeAfter.before) lines.push(`- **변경 전:** ${advice.beforeAfter.before}`);
+    if (advice.beforeAfter.after) lines.push(`- **변경 후:** ${advice.beforeAfter.after}`);
+  }
+  if (Array.isArray(advice.evidence) && advice.evidence.length) {
+    lines.push('', '## 확인된 근거', '');
+    for (const ev of advice.evidence) {
+      if (!isObj(ev)) continue;
+      const kind = KIND_LABELS[ev.kind] || ev.kind || 'code';
+      const loc = ev.path ? `${ev.path}${ev.line ? `:${ev.line}` : ''}` : '';
+      const head = [ev.label, loc ? `\`${loc}\`` : ''].filter(Boolean).join(' — ');
+      lines.push(`- **[${kind}]** ${head || '(근거)'}`);
+      if (ev.snippet) {
+        const fence = String(ev.snippet).includes('```') ? '~~~~' : '```';
+        lines.push('', fence, String(ev.snippet).trim(), fence, '');
+      }
+    }
+  }
+  if (Array.isArray(advice.followUps) && advice.followUps.length) {
+    lines.push('', '## 추가 질의', '');
+    for (const fu of advice.followUps) {
+      if (!fu?.q) continue;
+      lines.push(`- **Q:** ${fu.q}`);
+      if (fu.a) lines.push(`  - **A (${who}):** ${fu.a}`);
+    }
+  }
+  return `${lines.join('\n').trimEnd()}\n`;
+}
+
+export function writeAdviceBrief(file, advice, advisor = null) {
+  const id = typeof advice?.id === 'string' ? advice.id : '';
+  if (!ADVICE_ID_RE.test(id)) throw new BriefError('invalid', 'invalid advice id', 400);
+  const dir = adviceBriefDir(file);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(dir, 0o700);
+  const target = path.join(dir, `${id}.md`);
+  const temp = `${target}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
+  const markdown = renderAdviceBrief(advice, advisor);
+  try {
+    fs.writeFileSync(temp, markdown, { mode: 0o600 });
+    fs.renameSync(temp, target);
+  } catch (err) {
+    fs.rmSync(temp, { force: true });
+    throw err;
+  }
+  return target;
+}
+
 // The task an advice already made: the one whose history names advice:<id> (it survives a rename or a move), else the
 // one its todoItemId still names.
 export function linkedTodoItem(items, advice) {
@@ -590,25 +660,77 @@ export async function adviceToTodo(file, request) {
       advice.fresh = false;
       advice.updatedAt = new Date().toISOString();
     };
+    const briefFile = writeAdviceBrief(file, advice, advisorById(file, advice.advisorId));
     const existing = linkedTodoItem(core.load(file).items, advice);
     if (existing) {
+      if (!existing.brief) {
+        await core.update(file, existing.id, item => { if (!item.brief) item.brief = briefFile; });
+      }
       advice.todoItemId = existing.id;
       if (!['resolved', 'snoozed'].includes(advice.status)) advice.status = 'addedToTodo';
       linked();
       saveState(file, state);
-      return { ok: true, advice, itemId: existing.id, alreadyExisted: true };
+      return { ok: true, advice, itemId: existing.id, alreadyExisted: true, brief: existing.brief || briefFile };
     }
     const text = given || `${advice.ticketKey ? `[${advice.ticketKey}] ` : ''}${advice.headline || ''}`.trim();
     if (!text) throw new BriefError('invalid', 'invalid text', 400);
     const { config } = configOrOff(file);
     const project = config ? discoverProjects(config, file).find(p => advice.project && (p.name === advice.project || p.path === advice.project)) : null;
     // The task and its advice:<id> event are written in one todo.md save, so a retry after any crash finds that task.
-    const created = await core.add(file, text, { by: 'human', exactTitle: true, ...(project ? { project: project.path } : {}), uniqueEvent: adviceRef(advice) });
+    const created = await core.add(file, text, {
+      by: 'human', exactTitle: true, ...(project ? { project: project.path } : {}),
+      brief: briefFile, top: true, uniqueEvent: adviceRef(advice),
+    });
     advice.todoItemId = created.id;
     advice.status = 'addedToTodo';
+    delete advice.resolvedBy;
     linked();
     saveState(file, state);
-    return { ok: true, advice, itemId: advice.todoItemId, alreadyExisted: false };
+    return { ok: true, advice, itemId: advice.todoItemId, alreadyExisted: false, brief: briefFile };
+  });
+}
+
+// Reverse sync from todo.md mutations (done / undone / delete) back to briefs.json.
+// Never creates briefs.json on boards that have never used advisors.
+export function syncAdviceWithTodo(file, request) {
+  const adviceId = typeof request?.adviceId === 'string' ? request.adviceId.trim() : '';
+  const op = request?.op;
+  if (!ADVICE_ID_RE.test(adviceId)) throw new BriefError('invalid', 'invalid adviceId', 400);
+  if (!['done', 'undone', 'delete'].includes(op)) throw new BriefError('invalid', 'invalid operation', 400);
+  if (!fs.existsSync(briefsFile(file))) return { ok: true, changed: false };
+  return withStateLock(file, () => {
+    if (!fs.existsSync(briefsFile(file))) return { ok: true, changed: false };
+    const state = loadState(file);
+    const advice = state.advices.find(a => a.id === adviceId);
+    if (!advice) return { ok: true, changed: false };
+    let changed = false;
+    const now = new Date().toISOString();
+    if (op === 'done') {
+      if (advice.status !== 'resolved') {
+        advice.status = 'resolved';
+        advice.resolvedBy = 'todo-done';
+        advice.fresh = false;
+        advice.updatedAt = now;
+        changed = true;
+      }
+    } else if (op === 'undone') {
+      if (advice.status === 'resolved' && advice.resolvedBy === 'todo-done') {
+        advice.status = 'addedToTodo';
+        delete advice.resolvedBy;
+        if (typeof request?.todoItemId === 'string' && request.todoItemId.trim()) advice.todoItemId = clip(request.todoItemId, 200);
+        advice.updatedAt = now;
+        changed = true;
+      }
+    } else if (op === 'delete') {
+      if (advice.status === 'addedToTodo' || advice.todoItemId) {
+        advice.todoItemId = '';
+        if (advice.status === 'addedToTodo') advice.status = 'read';
+        advice.updatedAt = now;
+        changed = true;
+      }
+    }
+    if (changed) saveState(file, state);
+    return { ok: true, changed, advice };
   });
 }
 
@@ -1517,7 +1639,8 @@ async function main([command, ...rest]) {
   const flag = name => { const where = rest.indexOf(`--${name}`); return where < 0 ? '' : rest[where + 1] || ''; };
   const file = flag('file') || core.todoPath();
   const once = { show: () => show(file), config: async () => updateConfig(file, JSON.parse(await readStdinLine())), update: async () => updateAdvice(file, JSON.parse(await readStdinLine())), evidence: async () => readEvidence(file, JSON.parse(await readStdinLine())),
-    'to-todo': async () => adviceToTodo(file, JSON.parse(await readStdinLine())) };
+    'to-todo': async () => adviceToTodo(file, JSON.parse(await readStdinLine())),
+    'sync-todo': async () => syncAdviceWithTodo(file, JSON.parse(await readStdinLine())) };
   if (Object.hasOwn(once, command)) {
     let out;
     try { out = await once[command](); } catch (err) {

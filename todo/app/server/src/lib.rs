@@ -865,25 +865,64 @@ impl Server {
                 return Ok(self.stored(|out| { out.push_str(",\"exec\":"); result.write(out); }));
             }
             "/api/items" => {
-                let created = core::add(list, &line(body.get("text"), "text", usize::MAX)?)?;
+                let text = line(body.get("text"), "text", usize::MAX)?;
+                let project = match body.get("project") {
+                    None => None,
+                    Some(v) => match v.text() {
+                        Some(p) if !p.contains(['\r', '\n', '\0']) => Some(js::trim(&p).to_string()),
+                        _ => return Fail::at(400, "invalid project"),
+                    },
+                };
+                let top = matches!(body.get("top"), Some(Json::Bool(true)));
+                let created = core::add_with(list, &text, project.as_deref(), top)?;
                 return Ok(self.stored(|out| { out.push_str(",\"createdId\":"); json::quote(&created, out); }));
             }
-            "/api/item" => match body.get("op").and_then(Json::text).as_deref() {
-                Some("edit") => core::edit(list, id, version, &line(body.get("title"), "title", usize::MAX)?)?,
-                Some("move") => match body.get("delta") {
-                    Some(Json::Num(delta)) if delta.abs() == 1.0 => core::move_by(list, id, version, *delta as i64)?,
-                    _ => return Fail::at(400, "invalid delta"),
-                },
-                Some("done") => core::done(list, id, version)?,
-                Some("undone") => core::undone(list, id, version)?,
-                Some("delete") => core::remove(list, id, version)?,
-                Some("reply") => {
-                    let reply = line(body.get("text"), "reply", usize::MAX)?;
-                    if let Some(id) = core::reply(list, id, version, &reply)? { launch = Some(self.launch_prototype(&id, Some(&reply))); }
+            "/api/item" => {
+                let op = body.get("op").and_then(Json::text);
+                let advice_id_before = match op.as_deref() {
+                    Some("done" | "undone" | "delete") => core::advice_id_of_item(&self.options.file, id),
+                    _ => None,
+                };
+                match op.as_deref() {
+                    Some("edit") => {
+                        let title = match body.get("title") {
+                            None => None,
+                            Some(v) => Some(line(Some(v), "title", usize::MAX)?),
+                        };
+                        let project = match body.get("project") {
+                            None => None,
+                            Some(v) => match v.text() {
+                                Some(p) if !p.contains(['\r', '\n', '\0']) => Some(js::trim(&p).to_string()),
+                                _ => return Fail::at(400, "invalid project"),
+                            },
+                        };
+                        if title.is_none() && project.is_none() { return Fail::at(400, "invalid title"); }
+                        core::edit_fields(list, id, version, title.as_deref(), project.as_deref())?;
+                    }
+                    Some("move") => match body.get("delta") {
+                        Some(Json::Num(delta)) if delta.abs() == 1.0 => core::move_by(list, id, version, *delta as i64)?,
+                        _ => return Fail::at(400, "invalid delta"),
+                    },
+                    Some("done") => core::done(list, id, version)?,
+                    Some("undone") => core::undone(list, id, version)?,
+                    Some("delete") => core::remove(list, id, version)?,
+                    Some("reply") => {
+                        let reply = line(body.get("text"), "reply", usize::MAX)?;
+                        if let Some(id) = core::reply(list, id, version, &reply)? { launch = Some(self.launch_prototype(&id, Some(&reply))); }
+                    }
+                    Some("fix") => launch = Some(self.fix(id, version)?),
+                    _ => return Fail::at(400, "invalid operation"),
                 }
-                Some("fix") => launch = Some(self.fix(id, version)?),
-                _ => return Fail::at(400, "invalid operation"),
-            },
+                if let (Some(advice_id), Some(op_str)) = (advice_id_before, op.as_deref()) {
+                    let sync_body = object(vec![
+                        ("adviceId", Json::str(&advice_id)),
+                        ("op", Json::str(op_str)),
+                        ("todoItemId", Json::str(id.unwrap_or(""))),
+                    ]).stringify();
+                    let _ = self.advisor_brief_once("sync-todo", Some(&sync_body));
+                    self.advisor_briefs_changed();
+                }
+            }
             "/api/approve" => {
                 if let Some(id) = self.approve(&body, id, version)? { launch = Some(self.launch_prototype(&id, None)); }
             }

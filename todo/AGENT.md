@@ -36,6 +36,7 @@ Follow the sdlc loop, its gates and authority rules.
 After each phase, run `phase <id> <phase>`.
 When sdlc needs the human for a gate approval or an intent Questions for you item, report it and stop; `next` syncs that wait (exit 10).
 Use `wait` only for questions sdlc.sh does not track (which project, or a question outside an sdlc artifact).
+Every `wait` carries your recommended answer: `wait <id> "<question>" --suggest "<reply>"`, or `choices <id> "a | b" --pick N`.
 For one command only the human may run, use `exec <id> --json '{"argv":[…],"cwd":"/abs","why":"…"}'` without secrets or prod data.
 Read its outcome from `execResult`, never from reply text; it is not approval.
 When your wait ends without a human reply, run `resume <id> ["note"]`.

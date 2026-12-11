@@ -64,7 +64,7 @@ impl Server {
         if let Some(Json::Num(status)) = value.get("status") { return Fail::at(*status as u16, value.get("error").and_then(Json::text).unwrap_or_default()); }
         Ok(Reply::Json(value.stringify()))
     }
-    /// One advisor-brief.mjs call ("show", "config", "update", "evidence", "to-todo"), its JSON request on stdin.
+    /// One advisor-brief.mjs call ("show", "config", "update", "evidence", "to-todo", "sync-todo"), its JSON request on stdin.
     pub(crate) fn advisor_brief_once(&self, what: &str, stdin_json: Option<&str>) -> Result<Reply, Fail> {
         let mut command = self.script_command("advisor-brief.mjs", what);
         let input = Some(stdin_json.map_or_else(Vec::new, |line| format!("{line}\n").into_bytes()));
@@ -97,7 +97,7 @@ impl Server {
         }
     }
     /// Briefs were written: other pages see a new `advisorBriefsUpdatedAt` and fetch them again.
-    fn advisor_briefs_changed(&self) {
+    pub(crate) fn advisor_briefs_changed(&self) {
         self.advisor_briefs_updated.fetch_add(1, Ordering::SeqCst);
         if !self.broadcast(true) { self.incomplete.store(true, Ordering::SeqCst); }
     }

@@ -13,7 +13,7 @@ const usage = `Usage: node ${path.join(kit, 'todo', 'todo.mjs')} <command>
   next [--json] | take <id> [--json] | list [--json] [--no-sync] | sync
   compact [--dry-run] (move superseded state events to history; report before/after bytes)
   start <id> --slug S [--phase P] | phase <id> <phase>
-  wait <id> "what" | resume <id> ["note"] | answer <id> "chat words" | note <id> "text"
+  wait <id> "what" [--suggest "reply"] | resume <id> ["note"] | answer <id> "chat words" | note <id> "text"
   others <id> ["who answers"] (waiting on someone else, e.g. QA; leaves Needs you; empty clears)
   brief <id> <absolute .md path> (attach a markdown brief for the human; "" clears it)
   repos <id> [name,name] (repositories the work changes, shown on every view; empty clears)
@@ -35,7 +35,7 @@ const schemas = {
   add: { project: true, link: true, slug: true, by: true, brief: true },
   next: { json: false }, take: { json: false }, list: { json: false, 'no-sync': false }, sync: {},
   compact: { 'dry-run': false },
-  start: { slug: true, phase: true }, phase: {}, wait: {}, others: {}, resume: {}, answer: {}, note: {}, brief: {}, repos: {}, choices: { pick: true }, suggest: {}, run: {}, exec: { json: true, clear: false }, pin: {}, working: { off: false }, done: {},
+  start: { slug: true, phase: true }, phase: {}, wait: { suggest: true }, others: {}, resume: {}, answer: {}, note: {}, brief: {}, repos: {}, choices: { pick: true }, suggest: {}, run: {}, exec: { json: true, clear: false }, pin: {}, working: { off: false }, done: {},
   web: { port: true, open: false, lang: true }, serve: { lang: true }, help: {}, '': { 'no-web': false, lang: true, ui: true }
 };
 function argumentsFor(argv) {
@@ -66,7 +66,7 @@ async function execPaths(items) {
 function summary(item, live = core.readWorking(file), execPath = () => '') {
   return { id: item.id, title: item.title, project: item.project, link: item.link,
     slug: item.sdlc?.slug || null, phase: item.sdlc?.phase || null, state: item.sdlc?.state || null,
-    action: item.sdlc?.action || '', waiting: item.waiting, asked: core.asked(item), others: item.others || '', brief: item.brief || '', repos: item.repos || [], choices: item.choices || [], pick: item.pick ?? null, suggest: item.suggest || '', run: item.run || '', exec: item.exec || null, execPath: execPath(item), execResult: item.execResult || null, pin: !!item.pin, replies: item.replies || core.replies(item), unread: item.unread || 0, fix: !!item.fixRequested, status: item.status, working: !item.done && live[item.id] || null };
+    action: item.sdlc?.action || '', waiting: item.waiting, asked: core.asked(item), others: item.others || '', brief: item.brief || '', repos: item.repos || [], choices: item.choices || [], pick: item.pick ?? null, suggest: item.suggest || '', run: item.run || '', exec: item.exec || null, execPath: execPath(item), execResult: item.execResult || null, pin: !!item.pin, replies: item.replies || core.replies(item), unread: item.unread || 0, fix: !!item.fixRequested, status: item.status, working: !item.done && live[item.id] || null, adviceId: core.adviceIdOf(item) };
 }
 const uiNames = ['tui', 'web', 'app'];
 const appPath = () => process.env.SDLC_TODO_APP || path.join(kit, 'todo', 'app', 'target', 'release', process.platform === 'win32' ? 'sdlc-todo.exe' : 'sdlc-todo');
@@ -192,14 +192,35 @@ async function main() {
       arity(1);
       if (!flags.slug) bad('start requires --slug');
       await core.start(file, args[0], flags.slug, flags.phase || 'intent'); return;
-    case 'phase': case 'wait': case 'answer': case 'note':
+    case 'wait': {
+      arity(2);
+      if (!args[1].trim()) bad('wait requires text');
+      const item = await core.wait(file, ...args, { suggest: flags.suggest });
+      // Not an error: a factory may add its buttons right after. A question asked alone leaves the human guessing.
+      if (core.lacksSuggestion(item)) {
+        console.error(`note: ${item.id} asks without a recommended answer. Add --suggest "<reply>", or run: choices ${item.id} "a | b" --pick N`);
+      }
+      return;
+    }
+    case 'phase': case 'answer': case 'note':
       arity(2);
       if (!args[1].trim()) bad(`${command} requires text`);
       await core[command](file, ...args); return;
     case 'brief': arity(2); await core.brief(file, ...args); return;
     case 'repos': arity(1, 2); await core.repos(file, args[0], args[1] || ''); return;
     case 'choices': arity(1, 2); await core.choices(file, args[0], args[1] || '', flags.pick); return;
-    case 'done': arity(1, 2); await core.done(file, ...args); return;
+    case 'done': {
+      arity(1, 2);
+      const finished = await core.done(file, ...args);
+      const adviceId = core.adviceIdOf(finished);
+      if (adviceId) {
+        try {
+          const brief = await import('./advisor-brief.mjs');
+          brief.syncAdviceWithTodo(file, { adviceId, op: 'done', todoItemId: finished.id });
+        } catch { /* best-effort reverse sync */ }
+      }
+      return;
+    }
     case 'others': arity(1, 2); await core.others(file, args[0], args[1] || ''); return;
     case 'suggest': arity(1, 2); await core.suggest(file, args[0], args[1] || ''); return;
     case 'run': arity(1, 2); await core.run(file, args[0], args[1] || ''); return;

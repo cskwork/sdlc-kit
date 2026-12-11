@@ -1169,3 +1169,32 @@ test('core.add with uniqueEvent writes the marker in the same save and never add
   await assert.rejects(core.add(env.file, 'x', { uniqueEvent: 'a\nb' }), /invalid unique event/);
   await assert.rejects(core.add(env.file, 'x', { uniqueEvent: ' ' }), /invalid unique event/);
 });
+
+test('adviceToTodo writes grounded brief, inserts at top after pinned items, and reverse-syncs on done/undone/delete', posix, async t => {
+  const env = setupEnv(t);
+  await core.add(env.file, 'Pinned setting', { by: 'human' });
+  const pinnedId = core.load(env.file).items[0].id;
+  await core.pin(env.file, pinnedId, 'on');
+  await core.add(env.file, 'Older backlog task', { by: 'human' });
+
+  const id = (await brief.runScan(env.file, { advisors: [ADVISORS[0]] })).advices[0].id;
+  const added = await brief.adviceToTodo(env.file, { id });
+  assert.equal(added.ok, true);
+  assert.ok(added.brief && existsSync(added.brief), 'brief markdown file is written');
+  const md = readFileSync(added.brief, 'utf8');
+  assert.match(md, /재시도 경로가 검증되지 않았어요/);
+  assert.match(md, /## 확인된 근거/);
+
+  const items = core.load(env.file).items;
+  assert.equal(items[0].id, pinnedId, 'pinned item stays first');
+  assert.equal(items[1].id, added.itemId, 'new advice task is placed at top after pinned items');
+  assert.equal(items[1].brief, added.brief);
+  assert.equal(core.adviceIdOf(items[1]), id);
+
+  // Reverse sync: done -> resolved, undone -> addedToTodo, delete -> read + cleared todoItemId
+  assert.equal(brief.syncAdviceWithTodo(env.file, { adviceId: id, op: 'done', todoItemId: added.itemId }).advice.status, 'resolved');
+  assert.equal(brief.syncAdviceWithTodo(env.file, { adviceId: id, op: 'undone', todoItemId: added.itemId }).advice.status, 'addedToTodo');
+  const afterDel = brief.syncAdviceWithTodo(env.file, { adviceId: id, op: 'delete', todoItemId: added.itemId }).advice;
+  assert.equal(afterDel.status, 'read');
+  assert.equal(afterDel.todoItemId, '');
+});
