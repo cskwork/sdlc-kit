@@ -506,7 +506,14 @@ export async function mutate(file, fn, onSaved, { collapseSettings = false } = {
       const model = load(file);
       normalize(model);
       const before = new Map(model.items.map(item => [item, item.id]));
+      // Includes TUI operations, which use mutate directly for compare-before-write and undo.
+      const managed = model.items.filter(isFactoryItem).map(i => [i, i.title, i.project, i.sdlc.slug, i.done]);
       const result = await fn(model);
+      for (const [item, title, project, slug, done] of managed) {
+        if (!model.items.includes(item) || item.title !== title || item.project !== project || item.sdlc?.slug !== slug ||
+            (item.done !== done && !(item.done && item.sdlc?.state === 'DONE' && item.events.at(-1)?.who === 'sdlc')))
+          throw Object.assign(new Error('Managed goal identity and completion belong to SDLC'), { status: 409 });
+      }
       if (heartbeatError) throw heartbeatError;
       return await committing(lock, owner, async () => {
         normalize(model);
@@ -634,13 +641,18 @@ export const move = (file, id, delta, version) => update(file, id, (item, model)
   model.items.splice(target, 0, item);
 }, version);
 export const remove = (file, id, version) => update(file, id, (item, model) => { model.items.splice(model.items.indexOf(item), 1); }, version);
-export const done = (file, id, words = '', by = 'agent', version) => update(file, id, (item, model) => finish(model, item, by, `done${words ? ` — ${line(words)}` : ''}`), version);
+export const done = (file, id, words = '', by = 'agent', version) => update(file, id, (item, model) => {
+  if (isFactoryItem(item)) throw Object.assign(new Error('Factory goals close through SDLC'), { status: 409 });
+  finish(model, item, by, `done${words ? ` — ${line(words)}` : ''}`);
+}, version);
 export const reply = (file, id, words, version) => update(file, id, item => { item.waiting = ''; item.others = ''; item.suggest = ''; item.run = ''; item.exec = null; event(item, 'human', `reply — ${line(words)}`); }, version);
 // The kit never runs a model: a fix request is recorded for the next agent run, and the
 // human's own todo-agent.json may name a command that starts one now ({id} {kit} {project}).
 // What an sdlc work folder may be called: it becomes part of a path.
 export const slugPattern = /^[a-z0-9][a-z0-9._-]{0,79}$/;
 export const prototypeIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const isFactoryItem = item => /^goal-[a-f0-9]{24}$/.test(item?.sdlc?.slug) &&
+  item.events.some(e => e.what === 'factory:' + item.sdlc.slug);
 export const isPrototypeItem = item => item.sdlc?.slug.startsWith('prototype-') && prototypeIdPattern.test(item.sdlc.slug.slice('prototype-'.length));
 // The human's todo-agent.json, or null when there is none.
 export function agentConfig(file) {
@@ -663,6 +675,7 @@ function launch([program, ...args], cwd) {
 }
 export async function requestFix(file, id, version, { kit = defaultKit, searchPath } = {}) {
   const item = await update(file, id, item => {
+    if (isFactoryItem(item)) throw Object.assign(new Error('Resume the local goal in Automation'), { status: 409 });
     if (item.done || item.status !== 'blocked' || item.error) throw Object.assign(new Error('only a blocked sdlc item can be fixed by an agent'), { code: 2, status: 409 });
     event(item, 'human', fixRequest);
   }, version);
@@ -900,14 +913,15 @@ function handOut(item, prototypeWorker) {
 }
 export const next = (file, { kit = defaultKit, prototypeWorker = '' } = {}) => synced(file, kit, model => {
   // The prototype launcher owns its own work, even when it waits for a project or approval.
-  const item = model.items.find(i => !i.done && i.status !== 'others' &&
+  const item = model.items.find(i => !i.done && !isFactoryItem(i) && i.status !== 'others' &&
     (prototypeWorker ? i.sdlc?.slug === prototypeWorker : !isPrototypeItem(i)));
   return item ? handOut(item, prototypeWorker) : { code: 30, item: null };
 });
 // A worker that owns one item (not the top-down queue) reads its replies the same way.
-export const take = (file, id, { kit = defaultKit, prototypeWorker = '' } = {}) => synced(file, kit, model => {
+export const take = (file, id, { kit = defaultKit, prototypeWorker = '', factoryWorker = '' } = {}) => synced(file, kit, model => {
   const item = findItem(model, id);
   if (item.done) fail(`item is done: ${id}`, 1);
+  if (isFactoryItem(item) && factoryWorker !== item.sdlc.slug) return { code: 15, item };
   return handOut(item, prototypeWorker);
 });
 export function watch(file, onChange) {

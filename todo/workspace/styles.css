@@ -1654,3 +1654,20 @@ progress.meter.metric-bar { inline-size: 100%; }
 }
 .dec-bg-fold { margin-block-start: 4px; }
 .dec-bg-body { display: grid; gap: 12px; padding-block-start: 10px; }
+/* Local automation reuses Settings, the goal drawer and the existing decision card. */
+.factory-stack, .factory-form, .factory-job { display: grid; gap: 12px; min-inline-size: 0; text-align: start; }
+.factory-form { margin-block: 12px; }
+.factory-form fieldset { padding: 0; margin: 0; border: 0; min-inline-size: 0; }
+.factory-form fieldset label { display: inline-flex; gap: 7px; align-items: center; min-block-size: 44px; margin-inline-end: 16px; }
+.factory-form legend, .factory-form .field > label { font-weight: 600; }
+.factory-form input:not([type=checkbox], [type=radio]), .factory-form select { display: block; width: 100%; min-width: 0; background: var(--field); color: var(--ink); border: 1px solid var(--control); border-radius: var(--r-sm); padding: 10px; font: inherit; }
+.factory-form input:is([type=checkbox], [type=radio]) { width: 17px; height: 17px; }
+.factory-line { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
+.factory-line > label { flex: 1 1 155px; }
+.factory-job { border-block-start: 1px solid var(--hair); padding-block: 14px; gap: 6px; }
+.factory-job .actions { flex-wrap: wrap; }
+@media (pointer: coarse) {
+  .factory-form :is(fieldset label,button, select,input[type=number],input:not([type])) { min-block-size: 48px; }
+}
+.factory-stack pre, .factory-job pre, #factory-settings pre { white-space: pre-wrap; overflow-wrap: anywhere; max-block-size: 18rem; overflow: auto; font-family: var(--mono); }
+.factory-stack > *, .factory-job > * { min-inline-size: 0; }

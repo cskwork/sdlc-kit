@@ -321,7 +321,7 @@ def choice(cfg, spec, *, model=None, wake=None):
     if policy_key := _choice_policy_key(policy, spec):
         return _policy_disabled(cfg, base, policy_key)
     ok = accepted(cfg, verdict, {o["id"] for o in spec["options"]}, policy=policy)
-    if not ok or current != "on":
+    if not ok or current != "on" or mode(cfg) != "on":
         log(cfg, {**base, **verdict, "accepted": ok, "applied": False})
         return ESCALATE
     result = dp.decide(cfg, spec, verdict["option"], wake=wake, by="judge", message_id="judge:" + spec["decision_id"],
@@ -457,6 +457,8 @@ def promotion(cfg, spec, *, facts=None, comment=None, model=None, wake=None):
     except Exception as error:
         log(cfg, {"kind": "promotion", "key": key, "verdict": "error", "error": f"{type(error).__name__}: {error}"[:300]})
         return ESCALATE
+    if mode(cfg) != current:
+        return ESCALATE
     done_status = rule["qa_done_status"]
     base.update(status=info["status"], resultId=info["resultId"])
     if info["resultAt"] is None:
@@ -483,6 +485,8 @@ def promotion(cfg, spec, *, facts=None, comment=None, model=None, wake=None):
         if not policy["stgPromotion"]:
             return _policy_disabled(cfg, base, "stgPromotion")
         ok = accepted(cfg, verdict, {"approve"}, policy=policy)
+        if mode(cfg) != current:
+            return ESCALATE
         if ok and current == "on":
             result = _approve(cfg, spec, "comments after the result confirm QA: " + str(verdict.get("why", ""))[:200], wake)
             log(cfg, {**base, **verdict, "accepted": ok, "applied": result == APPROVED}, action_finished=True)
@@ -615,7 +619,7 @@ def _judge_risk_batch(cfg, *, model=None, blocked=(), limit=2):
                 continue
             judged += 1
             ok = accepted(cfg, verdict, {"accept"}, policy=policy)
-            applied = ok and current == "on" and _resume(cfg, key, item, verdict)
+            applied = ok and current == "on" and mode(cfg) == "on" and _resume(cfg, key, item, verdict)
             log(cfg, {**base, **verdict, "accepted": ok, "applied": applied})
             patch(cfg.state_dir, "judge-state.json", ["riskSeen", key],
                   {"hash": risk_hash(item), "day": today, "count": count + (1 if applied else 0)}, delete=("policyKey",))
@@ -645,16 +649,47 @@ def _resume(cfg, key, before, verdict):
     return bool(changed)
 
 
+def observe(stream, policy):
+    """Pure replay of recorded choices. Never open the live config, queue or adapters."""
+    totals = {"eligible": 0, "human": 0, "unknown": 0}
+    for line in stream:
+        try:
+            row = json.loads(line)
+            if not isinstance(row, dict) or row.get("kind") != "choice":
+                totals["unknown"] += 1
+            elif (row.get("humanReason") or row.get("gate") or _choice_policy_key(policy, row)
+                  or row.get("risk") == "high" or row.get("decision") == "escalate"):
+                totals["human"] += 1
+            elif (row.get("risk") == "low" and row.get("decision") == "decide"
+                  and type(row.get("confidence")) in (int, float) and 0 <= row["confidence"] <= 1
+                  and isinstance(row.get("options"), list) and row.get("option")
+                  and row["option"] in [o["id"] for o in row["options"]]):
+                totals["eligible" if row["confidence"] >= policy["minConfidence"] else "human"] += 1
+            else:
+                totals["unknown"] += 1
+        except (KeyError, TypeError, ValueError):
+            totals["unknown"] += 1
+    return totals
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config")
-    parser.add_argument("command", choices=["mode", "set", "policy", "choice", "risk"])
+    parser.add_argument("command", choices=["mode", "set", "policy", "choice", "risk", "observe"])
     parser.add_argument("target", nargs="?", help="set: off|shadow|on; choice: request JSON path")
     parser.add_argument("--open", action="store_true", help="choice: open the page in a browser on escalation")
     parser.add_argument("--timeout", type=float, default=28800)
     parser.add_argument("--max", type=int, default=2)
-    parser.add_argument("--set", nargs="+", action="extend", metavar="KEY=VALUE", help="policy: update overrides")
+    parser.add_argument("--set", nargs="+", action="extend", metavar="KEY=VALUE", help="policy: update overrides; observe: in-memory simulation only")
     args = parser.parse_args(argv)
+    if args.command == "observe":
+        if args.target or args.config or args.open:
+            parser.error("observe reads JSONL from stdin only; use --set to preview settings")
+        trial = {**POLICY_TOGGLES, "minConfidence": 0.8}
+        if args.set:
+            trial.update(parse_policy_command("policy " + " ".join(args.set)))
+        print(json.dumps(observe(sys.stdin, trial)))
+        return 0
     if args.set and args.command != "policy":
         parser.error("--set is only available for policy")
     cfg = load_config(args.config)

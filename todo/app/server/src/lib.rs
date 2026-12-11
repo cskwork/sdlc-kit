@@ -681,7 +681,7 @@ impl Server {
             let origin = request.only("origin").and_then(|o| o.strip_prefix("http://"));
             let json = request.all("content-type").first().is_some_and(|kind| js::trim(kind.split(';').next().unwrap_or("")).eq_ignore_ascii_case("application/json"));
             if !origin.is_some_and(|o| hosts.iter().any(|h| h == o)) || !json { return forbidden(); }
-            if matches!(path.as_str(), "/api/workspace" | "/api/prototypes" | "/api/advisor-briefs" | "/api/wiki" | "/api/fullqa") && origin != host { return forbidden(); }
+            if matches!(path.as_str(), "/api/factory" | "/api/workspace" | "/api/prototypes" | "/api/advisor-briefs" | "/api/wiki" | "/api/fullqa") && origin != host { return forbidden(); }
             return self.change(request, stream, &path);
         }
         if let Some((name, kind)) = asset(&path) {
@@ -777,6 +777,8 @@ fn asset(path: &str) -> Option<(&'static str, &'static str)> {
         "/workspace/icons.js" => ("workspace/icons.js", JS),
         "/workspace/i18n.js" => ("workspace/i18n.js", JS),
         "/workspace/decision-view.mjs" => ("workspace/decision-view.mjs", JS),
+        "/workspace/factory-view.mjs" => ("workspace/factory-view.mjs", JS),
+        "/workspace/goal-model.mjs" => ("workspace/goal-model.mjs", JS),
         "/workspace/defaults.js" => ("workspace/defaults.js", JS),
         "/workspace/plannotator.js" => ("workspace/plannotator.js", JS),
         "/workspace/prototypes.js" => ("workspace/prototypes.js", JS),
@@ -840,6 +842,16 @@ impl Server {
         };
         let Some(body @ Json::Obj(_)) = json::parse(&String::from_utf8_lossy(&body)) else { return Fail::at(400, "invalid JSON object") };
         if request.method != "POST" { return Ok(Reply::Error(405, "method not allowed".into())); }
+        if path == "/api/factory" || (path == "/api/items" && body.get("goal").is_some()) {
+            if request.only("origin").and_then(|v| v.strip_prefix("http://")) != request.only("host") {
+                return Fail::at(403, "Forbidden");
+            }
+            if (path == "/api/items") != (body.get("op").and_then(Json::text).as_deref() == Some("create")) {
+                return Fail::at(400, "Invalid factory operation");
+            }
+            if self.closing.load(Ordering::SeqCst) { return Fail::at(503, "server is closing"); }
+            return self.json_bridge("factory.mjs", &body, 75).map(|v| Reply::Json(v.stringify()));
+        }
         let list = &self.list;
         let (id, version) = (body.get("id").and_then(Json::text), body.get("version").and_then(Json::text));
         let (id, version) = (id.as_deref(), version.as_deref());
@@ -927,6 +939,13 @@ impl Server {
                 if let Some(id) = self.approve(&body, id, version)? { launch = Some(self.launch_prototype(&id, None)); }
             }
             _ => return Ok(Reply::Error(404, "not found".into())),
+        }
+        if path == "/api/approve" || body.get("op").and_then(Json::text).as_deref() == Some("reply") {
+            let board = core::load(&self.options.file)?;
+            if let Some(slug) = id.and_then(|id| board.by_id(id)).and_then(|at| core::factory_slug(&board.items[at])) {
+                let wake = json::object(vec![("op", Json::str("wake")), ("slug", Json::str(slug))]);
+                if let Err(error) = self.json_bridge("factory.mjs", &wake, 15) { launch = Some(format!("failed: {}", error.message)); }
+            }
         }
         Ok(self.stored(|out| if let Some(launch) = &launch { out.push_str(",\"launch\":"); json::quote(launch, out); }))
     }

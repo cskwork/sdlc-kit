@@ -169,6 +169,7 @@ problems() { [ -z "$1" ] || { while IFS= read -r p; do [ -z "$p" ] || err "$p"; 
 gate_intent() {
   greason=; ihash=
   if [ -z "$intent" ]; then greason='intent not approved'
+  elif human_gate intent && [ "$iwho" != human ]; then greason='project now requires human intent approval'
   elif [ ! -f "$F/intent.md" ]; then greason='intent.md changed after approval'
   else ihash=$(sha < "$F/intent.md"); [ "$ish" = "$ihash" ] || greason='intent.md changed after approval'; fi
   [ -z "$greason" ]
@@ -184,6 +185,7 @@ gate_plan() {
   if pending_plan; then greason='Evidence routed to plan: update PLAN.md and approve plan'; return 1; fi
   if ! gate_intent; then greason="intent gate closed: $greason"; return 1; fi
   if [ -z "$plan" ]; then greason='plan not approved'
+  elif human_gate plan && [ "$pwho" != human ]; then greason='project now requires human plan approval'
   elif [ "$pish" != "$ihash" ]; then greason='intent.md changed since plan approval'
   elif [ ! -f "$F/PLAN.md" ] || [ "$psh" != "$(sha < "$F/PLAN.md")" ]; then greason='PLAN.md changed after approval'; fi
   [ -z "$greason" ]
@@ -253,7 +255,8 @@ derive() {
     if [ -n "$iproblems" ]; then action=$(joined "$iproblems")
     elif [ -n "$questions" ]; then STATE=NEEDS-HUMAN; action=$(joined "$questions")
     elif ! gate_intent; then if [ -n "$cproblems" ]; then action="$greason; $(joined "$cproblems")"; else action="$greason; approve intent --agent"; if human_gate intent; then STATE=NEEDS-HUMAN; action="$greason; approve intent --human"; fi; fi
-    elif pending_plan; then phase=plan; action="re-scout ($reason), update PLAN.md, approve plan"
+    # A revised plan must pass the same document checks and approval gates as a first plan.
+    elif pending_plan && { [ ! -f "$F/PLAN.md" ] || [ "$psh" = "$(sha < "$F/PLAN.md")" ]; }; then phase=plan; action="re-scout ($reason), update PLAN.md, approve plan"
     else
       phase=plan; read_plan
       if [ -n "$pproblems" ]; then action=$(joined "$pproblems")
@@ -500,7 +503,7 @@ case "$command" in
       read_intent; problems "$iproblems" || exit 1; problems "$questions" || exit 1
       if [ "$which" = intent ]; then
         if [ "$who" = agent ] && human_gate intent; then die 'intent needs --human approval'; fi; if [ "$who" = human ] && lnote=$(printf '%s' "${note//[\`*]/}" | tr '[:upper:]' '[:lower:]') && [ "$(printf '%s' "$lnote" | LC_ALL=C wc -c)" -ge 12 ] && [[ $answers == *"$lnote"* ]]; then die 'that note answers a blocking question; it does not approve this intent: show the human At a glance, Risks and any assumed How sure we are area, ask "is this what you want?" and record their reply'; fi
-        hash=$(sha < "$F/intent.md"); [ "$#" -eq 4 ] || [ "$hash" = "$(printf '%s' "$6" | tr 'A-F' 'a-f')" ] || die 'intent.md changed since it was shown'; if [ "$ish" = "$hash" ]; then printf 'intent already approved\n'; exit; fi; problems "$cproblems" || exit 1
+        hash=$(sha < "$F/intent.md"); [ "$#" -eq 4 ] || [ "$hash" = "$(printf '%s' "$6" | tr 'A-F' 'a-f')" ] || die 'intent.md changed since it was shown'; if [ "$ish" = "$hash" ] && ! { human_gate intent && [ "$iwho" != human ] && [ "$who" = human ]; }; then printf 'intent already approved\n'; exit; fi; problems "$cproblems" || exit 1
         event; intent="$hash $who $seq $ts $note"
       else
         gate_intent || die "$greason"; read_plan; problems "$pproblems" || exit 1
@@ -514,7 +517,15 @@ case "$command" in
         fi
         hash=$(sha < "$F/PLAN.md"); [ "$#" -eq 4 ] || [ "$hash" = "$(printf '%s' "$6" | tr 'A-F' 'a-f')" ] || die 'PLAN.md changed since it was shown'
         if [ "$who" = agent ] && pending_plan && [ "$psh" = "$hash" ]; then die 'PLAN.md unchanged since Evidence routed to plan'; fi
-        if [ "$psh" = "$hash" ] && [ "$pish" = "$ihash" ] && [ -z "$removed" ] && ! pending_plan && ! stopped; then printf 'plan already approved\n'; exit; fi; problems "$uproblems" || exit 1
+        if [ "$psh" = "$hash" ] && [ "$pish" = "$ihash" ] && [ -z "$removed" ] && ! pending_plan && ! stopped; then
+          if human_gate plan && [ "$pwho" != human ] && [ "$who" = human ]; then
+            # Same inputs: upgrade the receipt without invalidating review or resetting its failure cap.
+            problems "$uproblems" || exit 1
+            event; plan="$hash $ihash $who $seq $ts $note"; save_state; log_event approve plan "human: $note"
+            printf 'plan approved by human.\n'; exit
+          fi
+          printf 'plan already approved\n'; exit
+        fi; problems "$uproblems" || exit 1
         # Only the human or a counted return to plan resets the review FAIL cap; an agent re-approval keeps it.
         keep=$fails; if [ "$who" = human ] || pending_plan; then keep=0; fi
         # The build's review PASS carries over when nothing it judged moved: every HEAD it bound is unchanged

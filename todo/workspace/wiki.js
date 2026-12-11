@@ -14,7 +14,7 @@
 //   { op: 'sync', project, mode, focus, engine, lang }          -> NDJSON stream
 //   { op: 'ask', project, path, question, engine, lang }        -> NDJSON stream
 
-import { isProjectPath } from './prototypes.js';
+import { isProjectPath } from './defaults.js';
 
 const copy = {
   en: {

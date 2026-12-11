@@ -80,7 +80,11 @@ class BoardFeedTest(Fixture):
         self.assertNotIn("discoveries", baseline)
         self.cfg.data.update(judge={}, discovery={})
         payload = self.snapshot()
+        self.assertRegex(payload["judge"]["policyVersion"], r"^[0-9a-f]{12}$")
         self.assertEqual(payload["judge"], {
+            "policyVersion": payload["judge"]["policyVersion"],
+            "policyKeys": ["devPromotion", "lowRiskChoices", "minConfidence", "stgPromotion",
+                           "ticketFiling", "ticketFilingMinConfidence"],
             "mode": "off", "minConfidence": 0.8, "accuracy": None, "recent": [],
             "policy": {"ticketFiling": False, "devPromotion": True, "stgPromotion": True, "lowRiskChoices": True,
                        "minConfidence": 0.8, "ticketFilingMinConfidence": 0.9, "updatedAt": ""},

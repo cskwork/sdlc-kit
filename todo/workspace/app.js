@@ -7,7 +7,7 @@ import {
   MODELS, MODEL_SHORT, PROVIDERS, EFFORTS,
   DEFAULT_PREFS, PREF_CHOICES, GOAL_ROOM_ID, ROOMS, DECOMPOSE_PRESETS,
   GOAL_TRACK, AUTO_STAGES, stageById, defaultState,
-  createAutoGoalRecord, advanceGoalStep, requestPrototypeRevision, approvePrototypeAndLaunch, prototypePlan,
+  requestPrototypeRevision, approvePrototypeAndLaunch, prototypePlan,
   decomposeGoal, DEFAULT_JUDGE_POLICY, JUDGE_POLICY_SWITCHES, JUDGE_CONFIDENCE_RANGE,
 } from './defaults.js';
 import {
@@ -15,9 +15,8 @@ import {
   EN_ROOMS, EN_ADVISORS, EN_PRESETS, EN_COMMON_SKILLS, EN_SCHEDULES, EN_GOAL_STAGES,
 } from './i18n.js';
 import { icon } from './icons.js';
-import { createPrototypeView, isProjectPath } from './prototypes.js';
-import { createWikiView } from './wiki.js';
-import { createFullqaView } from './fullqa.js';
+import { factoryView } from './factory-view.mjs';
+import { isProjectPath } from './defaults.js';
 import { parseDoc, viewerHtml, exportMarkdown, replyLine } from './plannotator.js';
 import {
   buildDecisionModel, sortRunsNewestFirst, kitStaleInfo, criticalAlerts, findLiveJudgeItem,
@@ -264,7 +263,9 @@ function mergeWorkspace(saved) {
   }
   const hidden = Array.isArray(prefs.menuHidden) ? prefs.menuHidden.filter(id => MENU_IDS.includes(id) && !PINNED_MENUS.includes(id)) : [];
   prefs.menuOrder = order;
-  prefs.menuHidden = hidden;
+  const oldDefault = !saved.prefs?.menuLayout && !hidden.length && order.every((id, i) => id === MENU_IDS[i]);
+  prefs.menuHidden = oldDefault ? [...DEFAULT_PREFS.menuHidden] : hidden;
+  prefs.menuLayout = 2;
   prefs.defaultProject = typeof prefs.defaultProject === 'string' ? prefs.defaultProject.trim() : '';
 
   // Ensure #목표 room always exists first
@@ -485,7 +486,11 @@ async function refreshQuotasOnly() {
 
 function applyPayload(data) {
   if (!data || typeof data !== 'object') return;
-  if (Array.isArray(data.items)) S.items = data.items;
+  if (Array.isArray(data.items)) {
+    const signature = items => items.filter(it => it.sdlc?.slug?.startsWith('goal-')).map(it => it.version).join();
+    if (signature(S.items) !== signature(data.items)) void local.load();
+    S.items = data.items;
+  }
   if (data.kit && typeof data.kit === 'object') S.kit = data.kit;
   if ('feed' in data) {
     // A live snapshot is newer than any GET /api/feed still in flight, and it clears a stale manual-refresh error.
@@ -708,6 +713,7 @@ function openLayerDialog(surface, kind, id = '') {
   }
   if (kind === 'bot' && id) S.chat.advisorId = id;
   const dlg = surface === 'sheet' ? $('#layer-sheet') : $('#layer-drawer');
+  if (kind === 'adv-goals') dlg.scrollTop = 0;
   renderActiveLayer(dlg);
   openLayer(dlg);
   dlg.querySelector('.drawer-close')?.focus();
@@ -830,8 +836,10 @@ function toast(message, action) {
 const itemById = id => S.items.find(i => i.id === id) || null;
 const advisorById = id => S.ws.advisors.find(a => a.id === id) || null;
 const roomById = id => S.ws.rooms.find(r => r.id === id) || null;
-const goalById = id => S.ws.autoGoals.find(g => g.id === id) || null;
-const goalForItem = itemId => S.ws.autoGoals.find(g => g.itemId === itemId) || null;
+const local = factoryView({api, h, lang: L, paint: renderAll, toast});
+const realGoals = () => S.ws.autoGoals.filter(g => g?.executionMode === 'real' && !g.subtasks?.some(s => s.simulated));
+const goalById = id => realGoals().find(g => g.id === id) || null;
+const goalForItem = itemId => realGoals().find(g => g.itemId === itemId) || null;
 const handleOf = id => advisorById(id)?.handle || '@' + id;
 const turnOf = item => item?.turn || statusOf(item);
 const isHeld = id => S.ws.heldItemIds.includes(id);
@@ -851,7 +859,7 @@ function heldDecisionItems() {
 }
 function workingCount() {
   const realWorking = S.items.filter(it => !it.done && turnOf(it).actor === 'agent').length;
-  const activeGoals = S.ws.autoGoals.filter(g => g.status === 'running').length;
+  const activeGoals = realGoals().filter(g => g.status === 'running').length;
   return Math.max(realWorking, activeGoals);
 }
 function feedRunsFor(item) {
@@ -905,7 +913,7 @@ function renderNav() {
   const nav = $('#nav');
   if (!nav || WINDOW_KIND) return;
   const pendingCount = decisionItems().length;
-  const activeGoals = S.ws.autoGoals.filter(g => g.status === 'running' || g.stage === 'prototype_gate').length;
+  const activeGoals = realGoals().filter(g => g.status === 'running' || g.stage === 'prototype_gate').length;
   // New scheduled advice surfaces from any tab; with nothing unread the badge falls back to active goals.
   const unreadAdvice = unreadAdviceCount();
   const advisorBadge = unreadAdvice || activeGoals;
@@ -926,6 +934,8 @@ function renderNav() {
           </button>`;
         }).join('')}
       </div>
+      ${S.ws.prefs.menuHidden.length ? `<button type="button" class="nav-btn" data-action="more-tools" aria-haspopup="dialog" title="${h(tr('factory.more'))}">
+        <span class="nav-icon">${icon('more',20)}</span><span class="nav-label">${h(tr('factory.more'))}</span></button>` : ''}
       <button type="button" class="nav-btn nav-settings" data-testid="settings-btn" data-action="open-settings" aria-haspopup="dialog" title="${h(tr('nav.settingsTitle'))}">
         <span class="nav-icon">${icon('settings', 20)}</span><span class="nav-label">${h(tr('nav.settings'))}</span>
       </button>`;
@@ -974,6 +984,7 @@ function renderInbox() {
         <div class="empty-hero">
           <h2>${h(tr('inbox.emptyTitle'))}</h2>
           <p>${h(tr('inbox.emptyBody'))}</p>
+          ${local.jobs()}
           <div class="actions">
             <button type="button" class="btn btn-primary" data-action="tab" data-id="board">${h(tr('inbox.goBoard'))}</button>
             <button type="button" class="btn" data-action="open-adv-goals" aria-haspopup="dialog">${h(tr('inbox.goAdvisors'))}</button>
@@ -1213,6 +1224,7 @@ function renderDecisionDetail(item) {
             </details>` : ''}
         </div>` : ''}
 
+      ${local.jobs(item.id)}
       ${dm.needsSuggestion ? renderSuggestionBox(item) : ''}
 
       ${!dm.compactContext || hasJudgeHumanNeeded ? jFoldHtml : ''}
@@ -1830,6 +1842,7 @@ function renderBoard() {
           <button type="button" class="seg-btn" data-testid="board-view-kanban" data-action="board-view" data-id="kanban" aria-pressed="${mode === 'kanban'}">${h(tr('board.kanban'))}</button>
           <button type="button" class="seg-btn" data-testid="board-view-list" data-action="board-view" data-id="list" aria-pressed="${mode === 'list'}">${h(tr('board.list'))}</button>
         </div>
+        <button type="button" class="btn" data-action="open-adv-goals" aria-haspopup="dialog">${h(tr('advb.goalsBtn'))}</button>
         <button type="button" class="btn btn-primary" data-action="new-task" aria-expanded="${S.board.composer}" aria-controls="composer">${icon('plus', 18)}<span>${h(tr('board.newTask'))}</span></button>`)}
       <form class="composer" id="composer" data-form="decompose" novalidate ${S.board.composer ? '' : 'hidden'}>
         <label class="composer-label" for="decompose-input">${h(tr('board.composerLabel'))}</label>
@@ -2216,7 +2229,7 @@ function advHeaderButtons() {
     const sched = d.config.enabled ? tr(`advb.sched.${d.config.schedule}`) : tr('advb.autoOffShort');
     summary = tr('advb.settingsSum', { sched, who, s: briefSourceCount() });
   }
-  const goals = S.ws.autoGoals.filter(g => g.stage !== 'completed').length;
+  const goals = realGoals().filter(g => g.stage !== 'completed').length;
   return `<button type="button" class="btn btn-quiet adv-sched-sum" data-action="open-adv-settings" aria-haspopup="dialog" aria-label="${h(tr('advb.settingsBtn'))} · ${h(summary)}">
       ${icon('sliders', 18)}<span class="adv-long tnum">${h(summary)}</span><span class="adv-short">${h(tr('advb.settingsBtn'))}</span></button>
     <button type="button" class="btn btn-quiet" data-action="open-adv-goals" aria-haspopup="dialog">
@@ -2849,12 +2862,12 @@ function renderAdvGoals(host) {
   }
   // The whole retained thread, oldest first: every kept message stays reachable inside the fold.
   const recent = mergedThreadMessages({ ...(room || {}), id: GOAL_ROOM_ID, dm: false, messages: room?.messages || [] }, st);
-  const n = S.ws.autoGoals.filter(g => g.stage !== 'completed').length;
+  const n = realGoals().filter(g => g.stage !== 'completed').length;
   preserve(host, () => {
     host.innerHTML = `
       <header class="drawer-head"><div><p class="meta">${h(tr('advb.goals.kicker'))}</p><h2 id="layer-title">${h(tr('advb.goalsBtn'))}${n ? ` <span class="count">${n}</span>` : ''}</h2></div>${layerCloseBtn(host)}</header>
       <div class="drawer-body adv-goals">
-        <p class="lede-sm">${h(roomDisplay(room || ROOMS[0]).purpose)}</p>
+        <p class="lede-sm">${h(tr('factory.goalHint'))}</p>
         ${renderGoalsControlPanel()}
         ${recent.length ? `<details class="fold" data-keep="adv-goal-log" ${S.open.has('adv-goal-log') ? 'open' : ''}>
           <summary><span>${h(tr('advb.goals.activity'))}</span><span class="count">${recent.length}</span><span class="chev" aria-hidden="true">${icon('down', 18)}</span></summary>
@@ -3075,19 +3088,12 @@ function renderChat() {
 }
 
 function renderGoalsControlPanel() {
-  const goals = S.ws.autoGoals;
+  const previews = S.ws.autoGoals.filter(g => !realGoals().includes(g));
   return `<div class="goal-top">
-    ${switchRow('full-auto-toggle', 'full-auto', S.ws.fullAutoMode, tr('adv.fullAuto'), S.ws.fullAutoMode ? tr('adv.fullAutoOn') : tr('adv.fullAutoOff'))}
-    <form class="goal-form" data-form="auto-goal" novalidate>
-      <div class="field-row">
-        <label class="vh" for="auto-goal-input">${h(tr('adv.goalTitleLabel'))}</label>
-        <input id="auto-goal-input" data-testid="auto-goal-input" name="title" autocomplete="off" data-enter="auto-goal" placeholder="${h(tr('adv.goalPlaceholder'))}">
-        <label class="vh" for="auto-goal-criteria">${h(tr('adv.goalCriteria'))}</label>
-        <input id="auto-goal-criteria" name="criteria" autocomplete="off" placeholder="${h(tr('adv.goalCriteria'))}">
-        <button type="submit" class="btn btn-primary" data-testid="auto-goal-submit">${icon('plus', 18)}<span>${h(tr('adv.goalStart'))}</span></button>
-      </div>
-    </form>
-    ${goals.length ? `<div class="goal-list">${goals.map(renderGoalCard).join('')}</div>` : ''}
+    ${local.goals()}
+    ${previews.length ? `<details class="fold"><summary>${h(tr('factory.previews'))} (${previews.length})</summary>
+      ${previews.map(g => `<p class="meta">${h(g?.title)}</p>`).join('')}</details>` : ''}
+    ${realGoals().map(renderGoalCard).join('')}
   </div>`;
 }
 
@@ -3105,7 +3111,6 @@ function renderGoalCard(goal) {
       </div>
       <div class="controls">
         ${goal.stage !== 'completed' && goal.stage !== 'prototype_gate' ? `
-          <button type="button" class="btn btn-quiet" data-action="goal-step" data-id="${h(goal.id)}">${h(tr('adv.goalStep'))}</button>
           <button type="button" class="btn btn-quiet" data-action="goal-pause" data-id="${h(goal.id)}">${h(goal.status === 'paused' ? tr('adv.goalResume') : tr('adv.goalPause'))}</button>` : ''}
         ${goal.itemId ? `<button type="button" class="btn btn-quiet" data-action="open-task" data-id="${h(goal.itemId)}">${h(tr('adv.goalOpenTask'))}</button>` : ''}
       </div>
@@ -3187,6 +3192,9 @@ function renderAutomation() {
           ${switchRow('judge-toggle', 'judge', judgeOn, tr('auto.judge'), judgeDesc)}
         </div>
       </div>
+      <div class="actions"><button type="button" class="btn" data-action="open-adv-goals" aria-haspopup="dialog">${h(tr('advb.goalsBtn'))}</button>
+        <button type="button" class="btn btn-quiet" data-action="factory-config">${h(tr('factory.configure'))}</button></div>
+      ${local.jobs()}
       ${feedJudge ? '' : judgePolicySummaryHtml()}
       ${alerts.length ? `<ul class="alerts">${alerts.map(a => `<li><span class="badge ${a.level === 'bad' ? 'tone-risk' : ''}">${h(a.level === 'bad' ? tr('auto.alertBad') : tr('auto.alertWarn'))}</span><span>${h(a.text)}</span></li>`).join('')}</ul>` : ''}
       ${S.feedError ? `<p class="field-error">${h(tr('auto.feedErr', { err: S.feedError }))}</p>` : ''}
@@ -3273,6 +3281,9 @@ const pctOf = ratio => Math.round(ratio * 100);
 /** Where the saved policy stands against the factory feed: matched, waiting for a poll, or local only. */
 function judgePolicySyncState(saved = S.ws.judgePolicy) {
   const feedPolicy = normalizeFeedJudge(S.feed)?.policy || null;
+  if (feedPolicy && assessFeedFreshness(S.feed).state !== 'fresh') return 'stale';
+  if (feedPolicy?.unsupported?.length || feedPolicy && Object.keys(DEFAULT_JUDGE_POLICY).some(k =>
+      k !== 'updatedAt' && !Object.hasOwn(S.feed.judge.policy, k))) return 'partial';
   if (feedPolicy) return judgePoliciesMatch(saved, feedPolicy) ? 'match' : 'waiting';
   return findLiveJudgeItem(S.items) ? 'noFeed' : 'local';
 }
@@ -3525,7 +3536,8 @@ function judgePolicySettingsHtml() {
       <span class="meta" id="jp-dirty" data-testid="judge-policy-dirty" ${dirty ? '' : 'hidden'}>${h(tr('jp.dirty'))}</span>
     </div>
     <p class="meta" data-testid="judge-policy-sync-settings">${h(tr(`jp.sync.${sync}`))}</p>
-    <p class="set-note mono judge-cmd">${h(formatJudgePolicyCommand(draft))}</p>
+    <p class="meta">${h([normalizeFeedJudge(S.feed)?.policyVersion, ...(normalizeFeedJudge(S.feed)?.policy?.unsupported || [])].filter(Boolean).join(' · '))}</p>
+    <p class="set-note mono judge-cmd">${h(formatJudgePolicyCommand(draft, saved))}</p>
   </section>`;
 }
 
@@ -3541,24 +3553,33 @@ function updateJudgeConfLive(input) {
   const explain = document.getElementById(`jp-${key}-explain`);
   if (explain) explain.textContent = judgeConfExplain(v);
   const cmd = input.closest('.judge-policy')?.querySelector('.judge-cmd');
-  if (cmd) cmd.textContent = formatJudgePolicyCommand(S.judgeDraft);
+  if (cmd) cmd.textContent = formatJudgePolicyCommand(S.judgeDraft, S.ws.judgePolicy);
   const dirty = document.getElementById('jp-dirty');
   if (dirty) dirty.hidden = judgePoliciesMatch(S.judgeDraft, S.ws.judgePolicy);
 }
 
 /** Save the policy to workspace.json and, when a live judge card exists, send exactly one `policy …` reply. */
 async function saveJudgePolicy(next, { draft = null } = {}) {
+  const previous = S.ws.judgePolicy;
   const policy = normalizeJudgePolicy({ ...next, updatedAt: new Date().toISOString() });
   S.ws.judgePolicy = policy;
   S.judgeDraft = draft && !judgePoliciesMatch(draft, policy) ? normalizeJudgePolicy(draft) : null;
   persistWorkspace(true);
   const live = findLiveJudgeItem(S.items);
   if (live) {
-    const command = formatJudgePolicyCommand(policy);
+    const command = formatJudgePolicyCommand(policy, previous);
+    if (!command) return;
     try {
+      const keys = normalizeFeedJudge(S.feed)?.policyKeys;
+      if (keys && command.split(' ').slice(1).some(pair => !keys.includes(pair.split('=')[0]))) {
+        throw new Error(tr('jp.sync.partial'));
+      }
       await sendItemOp('reply', live.item, { text: command });
       toast(tr('toast.judgePolicySent', { command }));
     } catch (err) {
+      S.ws.judgePolicy = previous;
+      S.judgeDraft = policy;
+      persistWorkspace(true);
       toast(tr('toast.judgePolicySendFail', { err: err?.message || String(err) }));
     }
   } else {
@@ -4114,7 +4135,11 @@ function renderSkills() {
 function renderActiveLayer(host, kind = S.layer.kind, id = S.layer.id) {
   if (!host) return;
   host.dataset.kind = kind || '';
-  if (kind === 'adv-settings') renderAdvSettings(host);
+  if (kind === 'more-tools') {
+    host.innerHTML = `<header class="drawer-head"><h2 id="layer-title">${h(tr('factory.more'))}</h2>${layerCloseBtn(host)}</header>
+      <div class="drawer-body factory-stack">${S.ws.prefs.menuOrder.filter(id => S.ws.prefs.menuHidden.includes(id)).map(id =>
+        `<button type="button" class="btn" data-action="show-tool" data-id="${id}">${icon(MENU_ICON[id])} ${h(menuLabel(id))}</button>`).join('')}</div>`;
+  } else if (kind === 'adv-settings') renderAdvSettings(host);
   else if (kind === 'adv-goals') renderAdvGoals(host);
   else if (kind === 'adv-ask') renderAdvAsk(host);
   else if (kind === 'adv-evidence') renderAdvEvidence(host);
@@ -4426,6 +4451,7 @@ function renderSettingsContent(host) {
           <div class="field"><label for="app-font">${h(tr('set.fontLabel'))}</label>
             <select id="app-font" data-change="app-font"><option value="">${h(tr('set.fontDefault'))}</option>${S.appState.fonts.map(f => `<option value="${h(f.file)}" ${S.appState.font === f.file ? 'selected' : ''}>${h(f.name)}</option>`).join('')}</select>
           </div></section>` : ''}
+        ${local.settings()}
         ${parallelSettingsHtml()}
         ${judgePolicySettingsHtml()}
         ${factoryFlagsSettingsHtml()}
@@ -4460,56 +4486,6 @@ function appendGoalRoomMessage(msg) {
   room.messages = room.messages || [];
   room.messages.push({ id: uid('gm'), from: 'bot', at: timeShort(), ...msg });
   if (room.messages.length > 80) room.messages.splice(0, room.messages.length - 80);
-}
-
-async function startAutoGoal(title, criteria = '') {
-  const clean = String(title || '').trim();
-  if (!clean) { toast(tr('toast.goalEmpty')); return; }
-  let itemId = null;
-  try {
-    const res = await api('/api/items', { method: 'POST', body: { text: clean } });
-    applyPayload(res);
-    const created = [...S.items].reverse().find(it => !it.done && it.title === clean) || S.items[0];
-    itemId = created?.id || null;
-  } catch (err) {
-    toast(tr('toast.taskAddFail', { err: err.message }));
-  }
-  const goal = createAutoGoalRecord({ itemId, title: clean, criteria });
-  S.ws.autoGoals.unshift(goal);
-  appendGoalRoomMessage({ advisorId: 'ceo', handoffTo: 'rnd', text: tr('toast.goalRegisteredMsg', { title: clean }) });
-  persistWorkspace(true);
-  renderAll();
-  toast(tr('toast.goalStarted', { title: clean }));
-}
-
-async function stepAutoGoal(goalId, manual = false) {
-  const goal = goalById(goalId);
-  if (!goal || goal.stage === 'completed') return;
-  if (goal.stage === 'prototype_gate') {
-    if (manual) toast(tr('toast.goalGateHint'));
-    return;
-  }
-  const res = advanceGoalStep(goal);
-  if (!res.changed) return;
-  if (res.event) appendGoalRoomMessage(res.event);
-  if (res.stageChanged === 'prototype_gate') {
-    if (goal.itemId) {
-      S.artifacts.set(goal.itemId, { loading: false, error: '', data: { gate: 'prototype', file: `prototype-v${goal.revision}.md`, markdown: prototypePlan(goal), sha: '' } });
-    }
-    toast(tr('toast.goalProtoReady', { title: goal.title, rev: goal.revision }));
-  }
-  if (res.completed && goal.itemId) {
-    const it = itemById(goal.itemId);
-    if (it && !it.done) {
-      try {
-        const out = await api('/api/item', { method: 'POST', body: { op: 'done', id: it.id, version: it.version } });
-        applyPayload(out);
-      } catch { /* ignore */ }
-    }
-    toast(tr('toast.goalDone', { title: goal.title }));
-  }
-  persistWorkspace();
-  renderAll();
 }
 
 async function handleGoalApprove(goalId) {
@@ -4776,8 +4752,40 @@ async function revealPrototypeItem(id) {
   return true;
 }
 
+// Defer both the stylesheet and the module. One in-flight request per panel, including SSE repaints.
+const panelImports = {
+  prototypes: () => import('./prototypes.js'),
+  wiki: () => import('./wiki.js'),
+  fullqa: () => import('./fullqa.js'),
+};
+const readyPanels = new Map(), loadingPanels = new Set();
+function loadPanel(name) {
+  if (loadingPanels.has(name)) return;
+  loadingPanels.add(name);
+  const panel = $('#panel-' + name);
+  panel.innerHTML = `<p role="status">${h(menuLabel(name))}…</p>`;
+  const css = document.createElement('link');
+  css.rel = 'stylesheet';
+  css.href = '/workspace/' + name + '.css';
+  const styleReady = new Promise((resolve, reject) => { css.onload = resolve; css.onerror = reject; });
+  document.head.append(css);
+  Promise.all([panelImports[name](), styleReady]).then(([module]) => {
+    readyPanels.set(name, module);
+    if (S.tab !== name) return;
+    renderCurrentPanel();
+    const view = { prototypes: prototypeView, wiki: wikiView, fullqa: fullqaView }[name];
+    void view?.refresh();
+  }).catch(() => {
+    css.remove();
+    readyPanels.delete(name);
+    panel.innerHTML = `<p role="alert">${h(tr('err.generic'))}</p><button type="button" class="btn" data-action="tab" data-id="${name}">${h(menuLabel(name))}</button>`;
+  }).finally(() => loadingPanels.delete(name));
+}
+
 function renderCurrentPanel() {
   if (WINDOW_KIND) { renderOpenDetail(); return; }
+  if (Object.hasOwn(panelImports, S.tab) && !readyPanels.has(S.tab)) { loadPanel(S.tab); return; }
+  const { createPrototypeView, createWikiView, createFullqaView } = readyPanels.get(S.tab) || {};
   if (S.tab === 'inbox') renderInbox();
   else if (S.tab === 'board') renderBoard();
   else if (S.tab === 'advisors') renderAdvisors();
@@ -5096,7 +5104,7 @@ const ACTIONS = {
   'sub-advance': el => {
     const itemId = WINDOW_KIND === 'task' ? WINDOW_ID : S.layer.id;
     const goal = goalForItem(itemId);
-    if (goal) { void stepAutoGoal(goal.id, true); return; }
+    if (goal) return;
     mutateSub(el.dataset.id, (s, list) => {
       s.status = 'done'; s.stepRatio = '3/3'; s.currentStep = tr('toast.subDoneStep');
       s.logTail.push(tr('toast.subDoneLog', { at: timeShort() }));
@@ -5143,7 +5151,7 @@ const ACTIONS = {
   },
   'open-adv-settings': () => { openLayerDialog('drawer', 'adv-settings'); if (!S.briefs.loading) void loadBriefs(); },
   'open-adv-goals': () => {
-    if (!WINDOW_KIND && S.tab !== 'advisors') setTab('advisors');
+    void local.refresh();
     openLayerDialog('drawer', 'adv-goals');
   },
   'open-adv-ask': () => { openLayerDialog('sheet', 'adv-ask'); $('#chat-input')?.focus(); },
@@ -5242,8 +5250,16 @@ const ACTIONS = {
       toast(err.message);
     }
   },
-  'full-auto-toggle': () => { S.ws.fullAutoMode = !S.ws.fullAutoMode; persistWorkspace(true); renderAll(); toast(S.ws.fullAutoMode ? tr('toast.fullAutoOn') : tr('toast.fullAutoOff')); },
-  'goal-step': el => stepAutoGoal(el.dataset.id, true),
+  'more-tools': () => openLayerDialog('sheet', 'more-tools'),
+  'show-tool': async el => { await closeLayer(activeDetailDialog()); setTab(el.dataset.id); },
+  'factory-config': () => {
+    ACTIONS['open-settings']();
+    $('#factory-settings')?.scrollIntoView();
+  },
+  'factory-refresh': () => local.refresh(),
+  'factory-inherit': () => local.apply(null),
+  'factory-resume': el => local.action(el, 'resume'),
+  'factory-confirm': el => local.action(el, 'confirm'),
   'goal-pause': el => {
     const g = goalById(el.dataset.id);
     if (!g) return;
@@ -5787,12 +5803,8 @@ document.addEventListener('submit', async e => {
   e.preventDefault();
   switch (form.dataset.form) {
     case 'decompose': await submitDecompose($('#decompose-input')?.value, { clearInput: true }); break;
-    case 'auto-goal': {
-      const data = Object.fromEntries(new FormData(form));
-      await startAutoGoal(data.title, data.criteria);
-      form.reset();
-      break;
-    }
+    case 'auto-goal': await local.submit(form); break;
+    case 'factory-policy': await local.apply(form); break;
     case 'inbox-reply': {
       const input = $('#inbox-reply-input');
       const text = input?.value?.trim();
@@ -5914,6 +5926,7 @@ document.addEventListener('submit', async e => {
 });
 
 document.addEventListener('input', e => {
+  if (e.target.type === 'number' && e.target.form?.dataset.form === 'factory-policy') local.change(e.target);
   if (e.target.dataset?.judgeConf) { updateJudgeConfLive(e.target); return; }
   S.lastTypingAt = Date.now();
   if (e.target.id === 'chat-input') updateMentionUi(e.target);
@@ -5923,6 +5936,7 @@ document.addEventListener('input', e => {
 });
 
 document.addEventListener('change', e => {
+  local.change(e.target);
   const t = e.target;
   if (t.dataset.change === 'composer-project') {
     S.ws.prefs.defaultProject = t.value || '__none__';
@@ -6245,13 +6259,6 @@ globalThis.todoPage = {
   askQuit: askQuitWorkspace,
   sendHeld: () => {},
 };
-
-/* ───────────── Full-Auto Background Stepper (respects prototype_gate strictly) ───────────── */
-setInterval(() => {
-  if (WINDOW_KIND || !S.ws.fullAutoMode) return;
-  const active = S.ws.autoGoals.find(g => g.fullAuto && g.status === 'running' && g.stage !== 'prototype_gate' && g.stage !== 'completed');
-  if (active) void stepAutoGoal(active.id, false);
-}, 6000);
 
 /* ───────────── Advisor brief refresh ─────────────
    A scheduled tick runs in a detached process, so while a check is due or running the page re-reads the briefs

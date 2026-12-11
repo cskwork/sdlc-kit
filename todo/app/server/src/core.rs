@@ -821,6 +821,7 @@ pub fn edit(list: &List, id: Option<&str>, version: Option<&str>, title: &str) -
 }
 pub fn edit_fields(list: &List, id: Option<&str>, version: Option<&str>, title: Option<&str>, project: Option<&str>) -> Result<(), Fail> {
     update(list, id, version, &mut |model, at| {
+        if factory_slug(&model.items[at]).is_some() { return Fail::at(409, "Managed goal identity and completion belong to SDLC"); }
         let item = &mut model.items[at];
         if let Some(title) = title { item.title = line(title)?; }
         if let Some(project) = project {
@@ -846,13 +847,31 @@ pub fn move_by(list: &List, id: Option<&str>, version: Option<&str>, delta: i64)
     })
 }
 pub fn remove(list: &List, id: Option<&str>, version: Option<&str>) -> Result<(), Fail> {
-    update(list, id, version, &mut |model, at| { model.items.remove(at); Ok(()) })
+    update(list, id, version, &mut |model, at| {
+        if factory_slug(&model.items[at]).is_some() { return Fail::at(409, "Managed goal identity and completion belong to SDLC"); }
+        model.items.remove(at);
+        Ok(())
+    })
+}
+pub fn factory_slug(item: &Item) -> Option<&str> {
+    let slug = &item.sdlc.as_ref()?.slug;
+    (slug.starts_with("goal-") && slug.len() == 29 &&
+        slug[5..].bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) &&
+        item.events.iter().any(|e| e.what == format!("factory:{slug}"))).then_some(slug.as_str())
 }
 pub fn done(list: &List, id: Option<&str>, version: Option<&str>) -> Result<(), Fail> {
-    update(list, id, version, &mut |model, at| { finish(model, at, "human", "done"); Ok(()) })
+    update(list, id, version, &mut |model, at| {
+        let item = &model.items[at];
+        if factory_slug(item).is_some() {
+            return Fail::at(409, "Factory goals close through SDLC");
+        }
+        finish(model, at, "human", "done");
+        Ok(())
+    })
 }
 pub fn undone(list: &List, id: Option<&str>, version: Option<&str>) -> Result<(), Fail> {
     update(list, id, version, &mut |model, at| {
+        if factory_slug(&model.items[at]).is_some() { return Fail::at(409, "Managed goal identity and completion belong to SDLC"); }
         let mut item = model.items.remove(at);
         item.done = false;
         item.events.push(Event { at: stamp(), who: "human".into(), what: "undone".into() });
@@ -873,6 +892,7 @@ pub fn reply(list: &List, id: Option<&str>, version: Option<&str>, words: &str) 
 pub fn request_fix(list: &List, id: Option<&str>, version: Option<&str>) -> Result<(String, String, bool), Fail> {
     update(list, id, version, &mut |model, at| {
         let item = &mut model.items[at];
+        if factory_slug(item).is_some() { return Fail::at(409, "Resume the local goal in Automation"); }
         if item.done || item.status != Status::Blocked || item.relative { return Fail::at(409, "only a blocked sdlc item can be fixed by an agent"); }
         event(item, "human", FIX_REQUEST);
         Ok((item.id.clone(), item.project.clone(), item.sdlc.as_ref().is_some_and(|sdlc| is_prototype_slug(&sdlc.slug))))

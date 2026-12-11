@@ -10,6 +10,7 @@ import * as core from './core.mjs';
 import { defaultLanguage, isLanguage, languages, translator } from './i18n.mjs';
 import { evidenceLinks, glanceOf, shellWord, statusOf, visibleText } from './status.mjs';
 import { TEXT_MAX } from './ask.mjs';
+import { factoryRequest } from './factory.mjs';
 import { discoverHermesProfiles, discoverQuotas, isWorkspaceState, readWorkspaceState, workspacePath, writeWorkspaceState } from './workspace-store.mjs';
 import { prototypeRequest } from './prototype-bridge.mjs';
 import { fullqaRequest } from './fullqa-bridge.mjs';
@@ -106,6 +107,8 @@ const assets = new Map([
   ['/workspace/decision-view.mjs', ['workspace/decision-view.mjs', js]],
   ['/workspace/icons.js', ['workspace/icons.js', js]],
   ['/workspace/i18n.js', ['workspace/i18n.js', js]],
+  ['/workspace/factory-view.mjs', ['workspace/factory-view.mjs', js]],
+  ['/workspace/goal-model.mjs', ['workspace/goal-model.mjs', js]],
   ['/workspace/defaults.js', ['workspace/defaults.js', js]],
   ['/workspace/plannotator.js', ['workspace/plannotator.js', js]],
   ['/workspace/prototypes.js', ['workspace/prototypes.js', js]],
@@ -671,7 +674,7 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
       if ((url.pathname === '/api' || url.pathname.startsWith('/api/')) && !authorized(req.headers['x-todo-token'])) fail(403, 'Forbidden');
       if (url.pathname === '/events' && !authorized(url.searchParams.get('t'))) fail(403, 'Forbidden');
       if (req.method !== 'GET' && (!origins.includes(req.headers.origin) ||
-        (['/api/workspace', '/api/prototypes', '/api/advisor-briefs', '/api/wiki', '/api/fullqa'].includes(url.pathname) && req.headers.origin !== `http://${req.headers.host}`) ||
+        (['/api/factory', '/api/workspace', '/api/prototypes', '/api/advisor-briefs', '/api/wiki', '/api/fullqa'].includes(url.pathname) && req.headers.origin !== `http://${req.headers.host}`) ||
           typeof req.headers['content-type'] !== 'string' || req.headers['content-type'].split(';')[0].trim().toLowerCase() !== 'application/json')) fail(403, 'Forbidden');
       if (req.method === 'GET') {
         if (assets.has(url.pathname)) {
@@ -734,6 +737,12 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
       }
       const body = await readBody(req);
       if (req.method !== 'POST') { json(405, { error: 'method not allowed' }); return; }
+      if (url.pathname === '/api/factory' || (url.pathname === '/api/items' && Object.hasOwn(body, 'goal'))) {
+        if (req.headers.origin !== `http://${req.headers.host}`) fail(403, 'Forbidden');
+        if ((url.pathname === '/api/items') !== (body.op === 'create')) fail(400, 'Invalid factory operation');
+        json(200, await factoryRequest(file, body, { kit }));
+        return;
+      }
       if (url.pathname === '/api/workspace') {
         if (!isWorkspaceState(body.state)) fail(400, 'invalid state');
         const state = writeWorkspaceState(wsFile, body.state);
@@ -869,6 +878,11 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
         await core.sync(file, { kit });
         if (core.isPrototypeItem(item)) launch = await launchPrototype(file, item.id, { kit, searchPath: askEnv.PATH, resume: true });
       } else { json(404, { error: 'not found' }); return; }
+      if (url.pathname === '/api/approve' || body.op === 'reply') {
+        const item = core.load(file).items.find(i => i.id === body.id);
+        if (core.isFactoryItem(item)) await factoryRequest(file, {op:'wake', slug:item.sdlc.slug}, {kit})
+          .catch(error => { launch = 'failed: ' + error.message; });
+      }
       json(200, launch ? { ...payload(), launch } : payload());
     } catch (error) {
       if (res.headersSent) { res.end(); return; }

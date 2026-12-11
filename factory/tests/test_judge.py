@@ -207,6 +207,26 @@ class Model(Base):
 
 
 class Choice(Base):
+    def test_revocation_while_judging_stops_application(self):
+        def revoke(_):
+            judge.set_mode(self.cfg, "off")
+            return verdict()
+
+        self.assertEqual(judge.choice(self.cfg, self.choice(), model=revoke), judge.ESCALATE)
+        self.assertEqual(self.decisions(), [])
+
+    def test_observe_never_connects_or_applies_even_for_promotions(self):
+        from io import StringIO
+        rows = [{"kind": "approval", "status": DONE}, {"kind": "choice", "gate": "plan"},
+                {"kind": "choice", "options": [{"id": "b"}], **verdict("b")}]
+        source = StringIO("".join(json.dumps(row) + "\n" for row in rows))
+        with patch.object(judge, "load_config") as load, patch.object(judge, "_approve") as approve, \
+                patch("sys.stdin", source), patch("sys.stdout", new_callable=StringIO) as out:
+            self.assertEqual(judge.main(["observe"]), 0)
+            self.assertEqual(json.loads(out.getvalue()), {"unknown": 1, "human": 1, "eligible": 1})
+            load.assert_not_called()
+            approve.assert_not_called()
+
     def test_policy_blocks_dev_and_low_risk_choices_before_asking(self):
         judge.save_policy(self.cfg, {"devPromotion": False})
         for metadata in ({"stage": "dev"}, {"stage": "dev-deploy"}, {"stage": "deploy-dev"}, {"stage": "dev-e2e"},
