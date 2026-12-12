@@ -2,7 +2,7 @@
 
 ## Why
 - The unified `/` workspace launched in v3.15.0 rendered in Korean only, while English is the default across the rest of sdlc-kit (`TUI` and `/legacy`).
-- `@rnd` (GPT-6.2 Astra xhigh) and `@proto` (GPT-6.2 Astra high) defaulted to unnecessarily heavy models for routine research and prototyping, and `#roundtable` included only 5 of the 11 specialist advisors.
+- `@rnd` (Astra xhigh) and `@proto` (Astra high) defaulted to unnecessarily heavy models for routine research and prototyping, and `#roundtable` included only 5 of the 11 specialist advisors.
 - Human-wait items carrying `- run:` / `- exec:` commands (or commands mentioned inside waiting notes) needed consistent Open Terminal and Copy command buttons in both Decisions and the Task Detail drawer.
 
 ## What changed

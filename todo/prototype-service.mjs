@@ -75,7 +75,7 @@ function generateDraft(file, source, title, lang, skill, options) {
   if (!program) fail(503, open ? 'OpenCode CLI is required for prototype generation.' : 'Codex CLI is required to generate a prototype with GPT-6.3 Astra.');
   const cwd = os.tmpdir();
   const args = open
-    ? ['run', '--standalone', '--format', 'json', '--agent', 'sdlc-draft', '--model', 'openai/gpt-6.2-astra#high']
+    ? ['run', '--standalone', '--format', 'json', '--agent', 'sdlc-draft', '--model', `openai/${model}#high`]
     : codexArgs({ engine: { model, effort: 'high', tier: prototypeTier(file) }, config: { deny: neverRead }, roots: [], system: skill.instructions, cwd });
   const input = JSON.stringify({ source: { kind: source.kind, text: source.text, label: source.label }, title, locale: lang });
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^SDLC_TODO|^CODEX_(?:THREAD_ID|SESSION_ID)/.test(key)));
