@@ -274,6 +274,17 @@
     .btn:active { transform: none; }
     .skip, .btn, .lang, .ws-tab { transition: opacity 100ms ease-out; }
   }
+  #models .section-lede { max-width: 76ch; }
+  .routes { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,26rem),1fr)); gap: 2rem 4rem; }
+  .routes h3 { border-bottom: 1px solid var(--line-strong); padding-bottom: .8rem; }
+  .routes ol { padding-inline-start: 2.25rem; list-style: decimal-leading-zero; }
+  .routes li { padding: 0 0 1.35rem 1.25rem; border-inline-start: 1px solid var(--line-strong); }
+  .routes li::marker, .routes b { font: 600 .875rem/1.6 var(--mono); color: var(--accent); }
+  .routes strong, .routes b { display: block; }
+  .routes strong { font-size: 1.125rem; }
+  .routes p, #models details p { color: var(--text-2); margin: .35rem 0 0; }
+  #models details { padding-block: 1rem; border-block: 1px solid var(--line-strong); }
+  #models summary { cursor: pointer; color: var(--accent); }
 </style>
 </head>
 <body>
@@ -309,6 +320,7 @@
           <a class="btn btn-primary" href="#loop"><span data-i18n="cta-how">See how it works</span>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12l7 7 7-7"/></svg>
           </a>
+          <a class="btn btn-ghost" href="#models"><span data-i18n="models-link">Who handles a ticket?</span></a>
           <a class="btn btn-ghost" href="#install" data-i18n="cta-setup">How to set it up</a>
         </p>
         <p class="harnesses"><b>Claude Code</b><span class="dot">·</span><b>Codex</b><span class="dot">·</span><b>Gemini</b><span class="dot">·</span><b>pi</b><br><span data-i18n="tools-note">Works in any project and any field, with any AI tool for writing software that can read files and run commands.</span></p>
@@ -400,6 +412,54 @@
   </section>
 
   <!-- ============ workspace & desktop app ============ -->
+  <section class="band" id="models" aria-labelledby="models-h">
+    <div class="wrap">
+      <h2 id="models-h" data-i18n="models-h">Who handles a ticket?</h2>
+      <p class="section-lede"><span data-i18n="models-intro">Routing on 2026-12-12. This setup labels each model with its reasoning effort. Other installations can choose different models and thresholds.</span></p>
+      <div class="routes">
+        <div><h3 data-i18n="jira">Jira · Ticket factory</h3>
+          <ol>
+            <li><strong data-i18n="jira0">File a production issue</strong>
+              <b>Claude Opus 5.5 · medium</b>
+              <p data-i18n="jira0-note">The scout checks user impact and counterevidence. Filing requires at least 85% confidence, duplicate and prior-fix checks, and policy approval. Existing tickets skip this step.</p></li>
+            <li><strong data-i18n="jira1">Sort incoming work</strong>
+              <b>GPT-6 Luna · low → Claude Opus 5.5 · medium</b>
+              <p data-i18n="jira1-note">Scripts filter events. Luna screens comments only, before coordinators dispatch work to Opus. Backlog tickets go straight to Opus for intake. Below 90% intent clarity, pause coding. Try to reproduce observable gaps first. Ask if reproduction fails or only policy or intent remains unclear.</p></li>
+            <li><strong data-i18n="jira2">Assign and track</strong>
+              <b>Claude Opus 5.5 · high</b>
+              <p data-i18n="jira2-note">A coordinator dispatches work and reports progress. A separate coordinator per ticket reads its history, reserves resources and selects the next step.</p></li>
+            <li><strong data-i18n="jira3">Reproduce, fix and verify</strong>
+              <b>GPT-6.2 Sol · high / Claude Opus 5.5 · medium</b>
+              <p data-i18n="jira3-note">Codex Sol handles non-web repositories and Opus handles web changes. A separate reviewer checks the diff. Evidence checks gate development deployment and the results go on the ticket.</p></li>
+            <li><strong data-i18n="jira4">Judge staging readiness</strong>
+              <b>Claude Opus 5.5 · medium</b>
+              <p data-i18n="jira4-note">An independent read-only judge weighs QA comments or eligible self-reported evidence. Model decisions require at least 80% confidence and policy checks. Missing proof goes to QA or a person.</p></li>
+          </ol>
+        </div>
+        <div><h3 data-i18n="board">OpenCode · Personal tasks</h3>
+          <ol>
+            <li><strong data-i18n="board0">Pick up an eligible item</strong>
+              <b>GPT-6.3 Astra · high</b>
+              <p data-i18n="board0-note">Lead takes one available item. It skips tickets owned by the factory, duplicates and work awaiting a reply.</p></li>
+            <li><strong data-i18n="board1">Set the scope</strong>
+              <b>GPT-6.3 Astra · high</b>
+              <p data-i18n="board1-note">Lead sets acceptance checks and can ask the adviser for a diagnosis. Small tasks stay with Lead. A prototype draft needs approval before implementation.</p></li>
+            <li><strong data-i18n="board2">Implement and verify</strong>
+              <b>GPT-6.3 Astra · medium</b>
+              <p data-i18n="board2-note">Two native OpenCode roles split the work. The implementer changes backend code, CLI tools or data. The verifier independently checks results and records evidence.</p></li>
+            <li><strong data-i18n="board3">Design the interface and review changes</strong>
+              <b>Claude Opus 5.5 · medium</b>
+              <p data-i18n="board3-note">Lead calls Claude Code for UI work and formal review. On request, Gemini 4 Neon XHigh via AGY gives a second opinion. Lead checks the live result before closing.</p></li>
+            <li><strong data-i18n="board4">Only for planning or persistent failures</strong>
+              <b>GPT-6.3 Astra · max</b>
+              <p data-i18n="board4-note">Lead can request a plan before implementation, or a diagnosis after two different fixes fail. Routine work stays at high or medium.</p></li>
+          </ol>
+        </div>
+      </div>
+      <details><summary><span data-i18n="judge-more">When can staging proceed without a model?</span></summary><p data-i18n="judge-detail">With promotion enabled, another person marking development QA complete after the results comment can satisfy the rule. A self-transition needs human review. Approval allows the next step. Deployment and production release need separate evidence.</p></details>
+    </div>
+  </section>
+
   <section class="band band-alt" id="workspace" aria-labelledby="ws-h">
     <div class="wrap">
       <h2 id="ws-h" data-i18n="ws-h">A desktop app and workspace for everything waiting on you</h2>
