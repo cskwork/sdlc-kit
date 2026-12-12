@@ -334,7 +334,7 @@ commit unless you said more. Windows: run `sdlc.sh` in Git Bash or WSL.
 
 ## Personal to-do
 
-**Local automation** runs an owner-authorized local change from a goal and acceptance criteria through independent review and verified closure. Choose Essential only, Custom or Paused in Settings. [Connect a runner and set the limits](docs/local-automation.md). The primary views are Decisions, Tasks and Automation. More tools contains the other views.
+**Local automation** runs an owner-authorized local change from a goal and acceptance criteria through independent review and verified closure. Connect a project in Settings and choose Investigate only or Local edits and commits. New goals use isolated worktrees, bounded repair attempts and project-level cost and completion reports. [Connect a runner and set the limits](docs/local-automation.md). The primary views are Decisions, Tasks and Automation. More tools contains the other views.
 
 Keep work across projects in one human-readable `~/.sdlc/todo.md`.
 A tray badge, a TUI, a desktop app, and a localhost web workspace show and update the same file live.
@@ -355,7 +355,7 @@ node ~/sdlc-kit/todo/todo.mjs list --json --no-sync # fast (<100ms) queue read w
 node ~/sdlc-kit/todo/todo.mjs take <id> --json    # one item a worker owns, with its replies
 ```
 
-As of **v3.25.0**, `/` opens the **Quiet Monolith unified workspace** in **English by default** with a **Language (`English` | `한국어`)** switcher in Settings (Light / Obsidian / Cyberpunk / System themes, 4-edge navigation dock, customizable detail open modes: sidebar, popup, or native Tauri new window, persisted atomically in `workspace.json` (`0600`)). The classic board remains available at `/legacy`.
+As of **v3.26.0**, `/` opens the **Quiet Monolith unified workspace** in **English by default** with a **Language (`English` | `한국어`)** switcher in Settings (Light / Obsidian / Cyberpunk / System themes, 4-edge navigation dock, customizable detail open modes: sidebar, popup, or native Tauri new window, persisted atomically in `workspace.json` (`0600`)). The classic board remains available at `/legacy`.
 
 | Decisions | Tasks (Kanban) | Advisors (Split Desk Reader) |
 | :---: | :---: | :---: |

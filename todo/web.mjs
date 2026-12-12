@@ -108,6 +108,7 @@ const assets = new Map([
   ['/workspace/icons.js', ['workspace/icons.js', js]],
   ['/workspace/i18n.js', ['workspace/i18n.js', js]],
   ['/workspace/factory-view.mjs', ['workspace/factory-view.mjs', js]],
+  ['/workspace/factory-panels.mjs', ['workspace/factory-panels.mjs', js]],
   ['/workspace/goal-model.mjs', ['workspace/goal-model.mjs', js]],
   ['/workspace/defaults.js', ['workspace/defaults.js', js]],
   ['/workspace/plannotator.js', ['workspace/plannotator.js', js]],

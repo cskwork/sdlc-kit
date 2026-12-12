@@ -778,6 +778,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static str)> {
         "/workspace/i18n.js" => ("workspace/i18n.js", JS),
         "/workspace/decision-view.mjs" => ("workspace/decision-view.mjs", JS),
         "/workspace/factory-view.mjs" => ("workspace/factory-view.mjs", JS),
+        "/workspace/factory-panels.mjs" => ("workspace/factory-panels.mjs", JS),
         "/workspace/goal-model.mjs" => ("workspace/goal-model.mjs", JS),
         "/workspace/defaults.js" => ("workspace/defaults.js", JS),
         "/workspace/plannotator.js" => ("workspace/plannotator.js", JS),

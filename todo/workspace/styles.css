@@ -1720,3 +1720,19 @@ progress.meter.metric-bar { inline-size: 100%; }
 }
 .factory-stack pre, .factory-job pre, #factory-settings pre { white-space: pre-wrap; overflow-wrap: anywhere; max-block-size: 18rem; overflow: auto; font-family: var(--mono); }
 .factory-stack > *, .factory-job > * { min-inline-size: 0; }
+
+.factory-project, .factory-check, .factory-report {
+  padding: 16px; border-radius: var(--r); background: var(--plate); min-inline-size: 0;
+}
+.factory-project .actions, .factory-check button { margin-block-start: 10px; }
+.factory-project .mono, .factory-job .mono { overflow-wrap: anywhere; }
+.factory-check { display: grid; gap: 8px; background: var(--accent-tint); }
+.factory-check button { justify-self: start; }
+.factory-form input:user-invalid { border-color: var(--risk); }
+.factory-report { margin-block: 18px; }
+.factory-report .actions { flex-wrap: wrap; min-inline-size: 0; }
+.factory-report select { width: min(100%, 280px); }
+.factory-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); gap: 12px; }
+.factory-figures > div { padding: 12px; border-radius: var(--r-sm); background: var(--raised); }
+.factory-figures dt { font-size: 14px; color: var(--ink-2); }
+.factory-figures dd:first-of-type { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
