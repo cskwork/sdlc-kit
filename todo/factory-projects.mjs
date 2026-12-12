@@ -16,6 +16,9 @@ const optional = file => { try { return fs.lstatSync(file); } catch (e) { if (e.
 const fileId = name => { const s = fs.statSync(name,{bigint:true}); return s.dev + ':' + s.ino; };
 const inside = (dir,file) => { const rel=path.relative(dir,file); return !rel || (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..'+path.sep)); };
 const git = async (cwd,...args) => (await exec('git',args,{cwd,timeout:30000,windowsHide:true})).stdout.trim();
+// Git for Windows can expand an 8.3 name or change drive-letter case. Ask Git
+// whether cwd is the worktree root instead of comparing two spellings of it.
+const isRoot = async cwd => (await git(cwd,'rev-parse','--is-inside-work-tree','--show-prefix'))==='true';
 const configPath = root => path.join(root,'.sdlc','config.md');
 const grantMode = (config, project) => config.permissions?.[project]?.access ?? 'local';
 
@@ -72,8 +75,7 @@ async function inspect(file, body) {
     conflict('Keep project, board and owner settings in separate folders');
   let head;
   try {
-    const top = await git(physical,'rev-parse','--show-toplevel');
-    if (fs.realpathSync(top)!==physical) throw new Error();
+    if (!await isRoot(physical)) throw new Error();
     head = await git(physical,'rev-parse','--verify','HEAD^{commit}');
   } catch { conflict('Select the root of a Git project with at least one commit'); }
   const config = safeStore(physical);
@@ -151,7 +153,7 @@ export async function allocate(file,job) {
   const workspace=location(file,slug);
   if (inside(project,workspace) || inside(workspace,project)) conflict('The board must be outside the project');
   if (optional(workspace)) conflict('This worktree location is already occupied');
-  if (fs.realpathSync(await git(project,'rev-parse','--show-toplevel'))!==project)
+  if (!await isRoot(project))
     conflict('Connect the repository root for worktree isolation');
   const base=await git(project,'rev-parse','--verify','HEAD^{commit}');
   if (await git(project,'ls-tree',base,'--','.sdlc')) conflict('A tracked .sdlc folder cannot be used as a job store');
@@ -165,7 +167,7 @@ function gitPointer(root) {
   if (!optional(pointer)?.isFile()) conflict('Missing isolated checkout');
   const value=fs.readFileSync(pointer,'utf8').trim();
   if (!value.startsWith('gitdir: ')) conflict('Invalid worktree pointer');
-  return fs.realpathSync(path.resolve(root,value.slice(8)));
+  return fs.realpathSync.native(path.resolve(root,value.slice(8)));
 }
 
 export function checkWorkspace(file, job) {
@@ -187,7 +189,7 @@ export async function prepareWorkspace(file,job) {
   if (fs.realpathSync(parent)!==parent) conflict('The worktree parent must not be a link');
   if (!optional(workspace)) await git(project,'worktree','add','-q','-b',job.branch,workspace,base);
   const meta=gitPointer(workspace);
-  const common=fs.realpathSync(path.resolve(project,await git(project,'rev-parse','--git-common-dir')));
+  const common=fs.realpathSync.native(path.resolve(project,await git(project,'rev-parse','--git-common-dir')));
   if (fs.realpathSync(workspace)!==workspace || !inside(path.join(common,'worktrees'),meta) ||
       fs.readFileSync(path.join(meta,'HEAD'),'utf8').trim()!=='ref: refs/heads/'+job.branch ||
       await git(workspace,'rev-parse','HEAD')!==base) conflict('Cannot adopt a different checkout');
