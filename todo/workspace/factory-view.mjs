@@ -3,7 +3,17 @@ export function factoryView({ api, h, lang, paint, toast }) {
   const t = (ko, en) => lang() === 'ko' ? ko : en;
   const post = body => api('/api/factory', { method: 'POST', body });
   let snapshot, pending, again = false, error = '', scope = '', draft, chosen = '', kind = 'change', saving = false;
-  let preview;
+  let preview, panels, importing, panelError;
+  function loadPanels() {
+    if (!importing) importing=import('./factory-panels.mjs').then(({factoryPanels})=>{
+      panels=factoryPanels({h,t,post,paint,toast,refresh,label});
+    }).catch(e=>{panelError=e.message;}).finally(paint);
+    return panelError ? `<p role="alert">${h(panelError)}</p>` : '';
+  }
+  function dashboard() {return panels?.dashboard() ?? loadPanels();}
+  function reloadMetrics() {panels?.invalidate();paint();}
+  const project=(action,el)=>panels?.project(action,el);
+
   async function readGates(project) {
     const state = preview = { project };
     try { state.required = (await post({op:'gates',project})).required; }
@@ -23,18 +33,15 @@ export function factoryView({ api, h, lang, paint, toast }) {
     review: t('독립 리뷰', 'Review'), recheck: t('환경 점검', 'Environment check'),
   });
   const label = key => h(labels()[key] || key);
-  const noConnection = () => `<p class="set-note" role="status">${t(
-    '실행기 연결 필요 · todo-agent.json에 허용할 프로젝트와 실행기를 지정하세요. 연결 전에는 작업을 시작하지 않습니다.',
-    'Runner required. Configure local projects and a runner in todo-agent.json before starting.')}</p>
-    <details class="fold"><summary>${t('연결 예시','Connection example')}</summary>
-      <pre><code>{"factory":{"runner":"codex","projects":["/path/to/project"]}}</code></pre>
-      <p>${t('로컬 변경과 커밋이 허용된 Git 저장소에서 sdlc.sh init을 먼저 실행하세요.','Initialize SDLC first. Only list Git projects where local edits and commits are authorized.')}</p>
-    </details>`;
+  const noConnection = () => `<p class="set-note" role="status">${t('실행기 연결 필요 · 설정에서 프로젝트와 허용 범위를 지정하세요.','Connect a project and choose its permission in Settings.')}</p>
+    <button type="button" class="btn" data-action="factory-config">${t('프로젝트 연결','Connect project')}</button>`;
   const retry = () => `<button class="btn btn-quiet" type="button" data-action="factory-refresh">${t('새로고침','Refresh')}</button>`;
   function load() {
     if (pending) { again = true; return pending; }
     pending = post({ op: 'show' }).then(data => {
       snapshot = data;
+      panels?.invalidate();
+      if (scope && !data.projects.includes(scope)) {scope='';draft=null;}
       error = '';
       if (!data.projects.includes(chosen)) chosen = data.projects[0] || '';
     }).catch(e => { error = e.message; }).finally(() => { pending = null; paint(); if (again) { again = false; void load(); } });
@@ -60,6 +67,8 @@ export function factoryView({ api, h, lang, paint, toast }) {
         <div class="factory-line"><b>${h(job.title)}</b><span class="meta">${label(job.status)}${job.step !== 'done' ? ' · ' + label(job.step) : ''}</span></div>
         <p class="set-note">${h(job.criteria)}</p>
         ${job.review && job.step !== 'start' ? `<details class="fold"><summary>${t('확인할 변경','Review changes')} · ${h(job.confirmation?.slice(0,8))}</summary><pre>${h(job.review)}</pre></details>` : ''}
+        ${job.workspace ? `<details class="fold"><summary>${t('전용 작업 폴더','Isolated worktree')} · <span class="mono">${h(job.base.slice(0,8))}</span></summary>
+          <p class="mono">${h(job.branch)}</p><p class="meta mono">${h(job.workspace)}</p></details>` : ''}
         ${job.commit || job.result ? `<p class="meta">${h([job.commit?.slice(0,10),job.result].filter(Boolean).join(' · '))}</p>` : ''}
         ${job.reason && job.status !== 'confirm' ? `<p class="meta">${h(job.reason)}</p>` : ''}
         <div class="actions">
@@ -73,6 +82,9 @@ export function factoryView({ api, h, lang, paint, toast }) {
     const state = loading();
     if (state) return state;
     const p = profile(chosen);
+    const grant=snapshot.connections?.find(c=>c.project===chosen);
+    const investigations=grant?.access==='investigate';
+    if (investigations) kind='investigation';
     if (chosen && preview?.project !== chosen) void readGates(chosen);
     const required = (preview?.required || []).filter(k => kind !== 'investigation' || k === 'intent');
     const checks = kind === 'investigation' ? ['start'] : ['start','plan','ui','commit'];
@@ -94,8 +106,9 @@ export function factoryView({ api, h, lang, paint, toast }) {
         <div class="field"><label for="auto-goal-criteria">${t('완료 조건','Acceptance criteria')}</label>
         <input id="auto-goal-criteria" name="criteria" autocomplete="off" maxlength="1000" required></div>
         <fieldset><legend>${t('작업 유형','Task type')}</legend>
-        ${['change','ui','investigation'].map(k => `<label><input type="radio" name="kind" data-fresh value="${k}" ${kind === k ? 'checked' : ''}>${k === 'ui' ? t('화면 수정','UI change') : label(k)}</label>`).join('')}</fieldset>
-        <p class="set-note" role="status">${hint}</p>
+        ${(investigations?['investigation']:['change','ui','investigation']).map(k => `<label><input type="radio" name="kind" data-fresh value="${k}" ${kind === k ? 'checked' : ''}>${k === 'ui' ? t('화면 수정','UI change') : label(k)}</label>`).join('')}</fieldset>
+        <p class="set-note" role="status">${hint}
+        ${grant?.isolated ? t('작업별 전용 Git 폴더를 사용합니다.',' Uses an isolated Git worktree.') : ''}</p>
         <button class="btn btn-primary" data-testid="auto-goal-submit" type="submit" ${saving || paused(chosen) || !preview?.required ? 'disabled' : ''}>${t('작업 시작','Start work')}</button>
       </form>` : noConnection()}
       <div class="factory-line"><h3>${t('실행 기록','Local runs')}</h3>${retry()}</div>${jobs(null,true)}
@@ -106,8 +119,8 @@ export function factoryView({ api, h, lang, paint, toast }) {
     if (state) return state;
     const p = draft?.policy || profile(scope);
     return `<section class="set" id="factory-settings"><h3 class="sub-title" id="factory-title">${t('로컬 작업 자동화','Local automation')}</h3>
+      ${panels?.connections(snapshot) ?? loadPanels()}
       <form class="factory-form" data-form="factory-policy" action="/api/factory" method="post" aria-labelledby="factory-title">
-      ${snapshot.projects.length ? '' : noConnection()}
       <div class="field"><label for="factory-scope">${t('설정 범위','Applies to')}</label>
       <select id="factory-scope" name="project"><option value="">${t('전체 프로젝트 기본값','Default for all projects')}</option>${options(scope)}</select></div>
       <fieldset><legend>${t('사람에게 확인할 때','When to ask')}</legend>
@@ -117,18 +130,27 @@ export function factoryView({ api, h, lang, paint, toast }) {
       <fieldset ${p.mode === 'custom' ? '' : 'hidden'}><legend>${t('추가 확인','Also ask')}</legend>
         ${['start','plan','ui','commit'].map(k => `<label><input type="checkbox" name="${k}" ${p[k] ? 'checked' : ''}>${label(k)}</label>`).join('')}
       </fieldset>
-      <div class="factory-line">${[['retries',t('환경 재점검 횟수','Probe retries'),0,5],['dailyCalls',t('프로젝트별 일일 호출 한도','Daily calls per project'),1,500]].map(([k,name,min,max]) =>
+      <div class="factory-line">${[['retries',t('자동 복구 한도','Recovery attempts'),0,5],['dailyCalls',t('프로젝트별 일일 호출 한도','Daily calls per project'),1,500]].map(([k,name,min,max]) =>
         `<label>${name}<input type="number" required min="${min}" max="${max}" name="${k}" value="${h(p[k])}"></label>`).join('')}</div>
+      <details class="fold" id="factory-pricing" ${p.rates?'open':''}>
+        <summary>${t('토큰 단가 설정 · 선택','Token prices · optional')}</summary>
+        <p class="set-note">${t('100만 토큰당 USD. 세 단가를 모두 입력하면 이후 실행부터 추정합니다. 모두 비우면 금액을 추정하지 않습니다.','USD per million tokens. Set all three prices for future estimates or clear all to disable estimates.')}</p>
+        <div class="factory-line">${[['input',t('입력','Input')],['cached',t('캐시 입력','Cached')],['output',t('출력','Output')]].map(([k,text])=>
+          `<label>${text}<input type="number" min="0" max="1000000" step="any" name="rate-${k}" value="${h(p.rates?.[k]??'')}"></label>`).join('')}</div>
+      </details>
       <div class="actions"><button type="submit" class="btn btn-primary" ${saving ? 'disabled' : ''}>${t('설정 적용','Apply settings')}</button>
       ${scope && snapshot.policy.projects[scope] ? `<button type="button" class="btn" data-action="factory-inherit">${t('기본값 사용','Use defaults')}</button>` : ''}
       <span class="meta" role="status">${t('적용 중','Effective')} · ${paused(scope) ? label('paused') : label(profile(scope).mode)} · v${snapshot.policy.revision}</span></div></form></section>`;
   }
   function readForm(form) {
     const fields = new FormData(form);
-    return { mode: fields.get('mode'), start: fields.has('start'), plan: fields.has('plan'),
+    const rates=Object.fromEntries(['input','cached','output'].map(k=>[k,fields.get('rate-'+k)??'']));
+    const priced=Object.values(rates).some(v=>v!=='');
+    return { ...(priced?{rates}:{}), mode: fields.get('mode'), start: fields.has('start'), plan: fields.has('plan'),
       ui: fields.has('ui'), commit: fields.has('commit'), retries: Number(fields.get('retries')), dailyCalls: Number(fields.get('dailyCalls')) };
   }
   function change(el) {
+    panels?.change(el);
     if (el.id === 'factory-scope') { scope = el.value; draft = null; }
     else if (el.form?.dataset.form === 'factory-policy') {
       draft = { revision: draft?.revision ?? snapshot.policy.revision, policy: readForm(el.form) };
@@ -148,7 +170,14 @@ export function factoryView({ api, h, lang, paint, toast }) {
         toast(t('다른 창에서 설정이 변경되어 최신 값을 표시합니다. 다시 확인하세요.', 'Settings changed. Review the latest values.'));
         return;
       }
-      const data = await post({op:'policy', project:scope, revision, policy:form ? readForm(form) : null});
+      const policy=form ? readForm(form) : null;
+      if (policy?.rates) {
+        for (const [key,value] of Object.entries(policy.rates)) {
+          if (value==='') {toast(t('세 단가를 모두 입력하거나 모두 비워 주세요.','Enter all three prices or clear all three.'));return;}
+          policy.rates[key]=Number(value);
+        }
+      }
+      const data = await post({op:'policy', project:scope, revision, policy});
       snapshot = data;
       draft = null;
       toast(t('설정을 적용했습니다.','Settings applied.'));
@@ -182,5 +211,5 @@ export function factoryView({ api, h, lang, paint, toast }) {
     catch (e) { toast(e.message); }
     finally { el.disabled = false; await load(); }
   }
-  return { load, refresh, goals, settings, change, apply, submit, action, jobs };
+  return { load, refresh, goals, settings, change, apply, submit, action, jobs, project, dashboard, reloadMetrics };
 }

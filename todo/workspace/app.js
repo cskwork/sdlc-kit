@@ -3193,6 +3193,7 @@ function renderAutomation() {
       </div>
       <div class="actions"><button type="button" class="btn" data-action="open-adv-goals" aria-haspopup="dialog">${h(tr('advb.goalsBtn'))}</button>
         <button type="button" class="btn btn-quiet" data-action="factory-config">${h(tr('factory.configure'))}</button></div>
+      ${S.tab==='automation' ? local.dashboard() : ''}
       ${local.jobs()}
       ${feedJudge ? '' : judgePolicySummaryHtml()}
       ${alerts.length ? `<ul class="alerts">${alerts.map(a => `<li><span class="badge ${a.level === 'bad' ? 'tone-risk' : ''}">${h(a.level === 'bad' ? tr('auto.alertBad') : tr('auto.alertWarn'))}</span><span>${h(a.text)}</span></li>`).join('')}</ul>` : ''}
@@ -5261,11 +5262,18 @@ const ACTIONS = {
   },
   'more-tools': () => openLayerDialog('sheet', 'more-tools'),
   'show-tool': async el => { await closeLayer(activeDetailDialog()); setTab(el.dataset.id); },
-  'factory-config': () => {
-    ACTIONS['open-settings']();
+  'factory-config': async () => {
+    await local.load();
+    if (!$('#settings')?.open) ACTIONS['open-settings']();
     $('#factory-settings')?.scrollIntoView();
   },
   'factory-refresh': () => local.refresh(),
+  'metrics-refresh': () => local.reloadMetrics(),
+  'project-connect': el => local.project('project-connect',el),
+  'project-cancel': el => local.project('project-cancel',el),
+  'project-edit': el => local.project('project-edit',el),
+  'project-revoke': el => local.project('project-revoke',el),
+  'project-remove': el => local.project('project-remove',el),
   'factory-inherit': () => local.apply(null),
   'factory-resume': el => local.action(el, 'resume'),
   'factory-confirm': el => local.action(el, 'confirm'),
@@ -5813,6 +5821,7 @@ document.addEventListener('submit', async e => {
   switch (form.dataset.form) {
     case 'decompose': await submitDecompose($('#decompose-input')?.value, { clearInput: true }); break;
     case 'auto-goal': await local.submit(form); break;
+    case 'project-check': await local.project('project-check',form); break;
     case 'factory-policy': await local.apply(form); break;
     case 'inbox-reply': {
       const input = $('#inbox-reply-input');
@@ -5935,7 +5944,7 @@ document.addEventListener('submit', async e => {
 });
 
 document.addEventListener('input', e => {
-  if (e.target.type === 'number' && e.target.form?.dataset.form === 'factory-policy') local.change(e.target);
+  if (e.target.id === 'project-path' || (e.target.type === 'number' && e.target.form?.dataset.form === 'factory-policy')) local.change(e.target);
   if (e.target.dataset?.judgeConf) { updateJudgeConfLive(e.target); return; }
   S.lastTypingAt = Date.now();
   if (e.target.id === 'chat-input') updateMentionUi(e.target);
