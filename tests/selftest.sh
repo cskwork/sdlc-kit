@@ -1896,6 +1896,16 @@ if [ "$#" -gt 0 ]; then
   printf 'PASS: %s checks\n' "$COUNT"
   exit
 fi
+# The Windows runner spends most of its time starting Git Bash processes.
+# Run the independent Node suite alongside the shell fixtures. The shell
+# lock tests use bare wait, so record success separately from the job table.
+todo_tests() { (cd "$KIT" && exec node --test "$KIT"/tests/todo*.test.mjs); }
+todo_pid=
+if [ "${RUNNER_OS:-}" = Windows ] && command -v node >/dev/null 2>&1; then
+  (todo_tests && touch "$TMP/todo.passed") > "$TMP/todo.log" 2>&1 &
+  todo_pid=$!
+  trap 'wait "$todo_pid" 2>/dev/null || :; rm -rf "$TMP"' EXIT
+fi
 run_regressions all
 
 # One memory folder: init names .sdlc/memory, an older knowledge: line still
@@ -1922,7 +1932,13 @@ ok 'memory folder: init default, older knowledge: line, stray default folder rep
 
 cd "$KIT"
 if command -v node >/dev/null 2>&1; then
-  node --test "$KIT"/tests/todo*.test.mjs || fail 'to-do node tests failed'
+  if [ -n "$todo_pid" ]; then
+    wait
+    cat "$TMP/todo.log"
+    [ -f "$TMP/todo.passed" ] || fail 'to-do node tests failed'
+  else
+    todo_tests || fail 'to-do node tests failed'
+  fi
   ok 'to-do node tests'
 else
   skip 'node is unavailable for to-do tests'

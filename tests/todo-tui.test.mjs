@@ -204,10 +204,15 @@ async function until(predicate) {
     await delay(10);
   }
 }
-async function terminal(t, seed, web = false) {
+async function terminal(t, seed, web = false, eventTime = null) {
   const root = mkdtempSync(join(tmpdir(), 'todo-tui-test-')), file = join(root, 'todo.md');
   await seed(file);
   const source = `import {runTui} from ${JSON.stringify(new URL('../todo/tui.mjs', import.meta.url).href)};
+    // Fix event timestamps only in this child. Date.now() and timers stay live.
+    const eventTime = ${JSON.stringify(eventTime)};
+    if (eventTime !== null) globalThis.Date = class extends Date {
+      constructor(...args) { super(...(args.length ? args : [eventTime])); }
+    };
     process.stdin.isTTY = true; process.stdin.setRawMode = () => {};
     process.stdout.isTTY = true; process.stdout.columns = 60; process.stdout.rows = 12;
     await runTui({file: process.env.SDLC_TODO, kit: ${JSON.stringify(fileURLToPath(new URL('../', import.meta.url)))}, web:${web}});`;
@@ -417,15 +422,16 @@ test('R7 B1: pending delete refuses a surviving identical same-minute duplicate'
 });
 
 test('R8 B1: undo refuses a surviving identical completed duplicate', async t => {
+  const eventTime = new Date(2026, 9, 26, 9, 41).getTime();
   const ui = await terminal(t, async file => {
     const first = await core.add(file, 'Duplicate', { by: 'human' });
     await core.done(file, first.id, '', 'human');
     await core.add(file, 'Duplicate', { by: 'human' });
-    // Align the seeded histories with the TUI completion's current local minute.
+    // Seed and complete in the same minute even if the child starts after a minute boundary.
     await core.mutate(file, model => {
-      for (const item of model.items) for (const event of item.events) event.at = core.stamp();
+      for (const item of model.items) for (const event of item.events) event.at = core.stamp(new Date(eventTime));
     });
-  });
+  }, false, eventTime);
   ui.send('x');
   await until(() => core.load(ui.file).items.every(item => item.done));
   const model = core.load(ui.file);
