@@ -66,14 +66,25 @@ function prototypeTier(file) {
   return 'default';
 }
 
-function generateWithSol(file, source, title, lang, skill, options) {
-  const program = findProgram('codex', options.commandPath);
-  if (!program) fail(503, 'Codex CLI is required to generate a prototype with GPT-6.3 Astra.');
+function generateDraft(file, source, title, lang, skill, options) {
+  const engine = core.agentConfig(file)?.prototypeEngine ?? 'codex';
+  if (!['codex', 'opencode'].includes(engine)) fail(400, 'Unsupported prototypeEngine.');
+  const open = engine === 'opencode';
+  const label = open ? 'OpenCode Astra high' : 'GPT-6.3 Astra';
+  const program = findProgram(engine, options.commandPath) || (open && findProgram('opencode2', options.commandPath));
+  if (!program) fail(503, open ? 'OpenCode CLI is required for prototype generation.' : 'Codex CLI is required to generate a prototype with GPT-6.3 Astra.');
   const cwd = os.tmpdir();
-  const tier = prototypeTier(file);
-  const args = codexArgs({ engine: { model, effort: 'high', tier }, config: { deny: neverRead }, roots: [], system: skill.instructions, cwd });
+  const args = open
+    ? ['run', '--standalone', '--format', 'json', '--agent', 'sdlc-draft', '--model', 'openai/gpt-6.2-astra#high']
+    : codexArgs({ engine: { model, effort: 'high', tier: prototypeTier(file) }, config: { deny: neverRead }, roots: [], system: skill.instructions, cwd });
   const input = JSON.stringify({ source: { kind: source.kind, text: source.text, label: source.label }, title, locale: lang });
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^SDLC_TODO|^CODEX_(?:THREAD_ID|SESSION_ID)/.test(key)));
+  if (open) {
+    const permissions = [{ action: '*', resource: '*', effect: 'deny' }];
+    env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
+      permissions, agent: { 'sdlc-draft': { mode: 'primary', prompt: skill.instructions, permission: 'deny', steps: 1 } }
+    });
+  }
   if (options.commandPath) env.PATH = options.commandPath;
   return new Promise((resolve, reject) => {
     const detached = process.platform !== 'win32';
@@ -91,18 +102,31 @@ function generateWithSol(file, source, title, lang, skill, options) {
       setTimeout(() => kill('SIGKILL'), 1000).unref();
       reject(error);
     }
-    const timer = setTimeout(() => stop(problem(504, 'GPT-6.3 Astra timed out while generating the prototype.')), 180000);
-    child.once('error', () => stop(problem(503, 'Codex CLI could not start GPT-6.3 Astra.')));
-    child.stdin.on('error', () => { /* Codex exited before reading the source */ });
+    const timer = setTimeout(() => stop(problem(504, label + ' timed out while generating the prototype.')), 180000);
+    child.once('error', () => stop(problem(503, label + ' could not start.')));
+    child.stdin.on('error', () => { /* The CLI exited before reading the source */ });
     child.stdin.end(input);
     child.stdout.on('data', chunk => {
       bytes += chunk.length;
-      if (bytes > 1024 * 1024) stop(problem(502, 'GPT-6.3 Astra returned too much prototype output.'));
+      if (bytes > 1024 * 1024) stop(problem(502, label + ' returned too much prototype output.'));
     });
     stream.on('line', line => {
       if (finished) return;
       let event;
-      try { event = JSON.parse(line); } catch { return; }
+      try { event = JSON.parse(line); } catch {
+        if (open) stop(problem(502, 'Invalid OpenCode event.'));
+        return;
+      }
+      if (open) {
+        if (event.type === 'text' && typeof event.part?.text === 'string') {
+          message += event.part.text;
+          completed = true;
+        } else if (!['step_start', 'reasoning'].includes(event.type) &&
+                   !(event.type === 'step_finish' && event.part?.reason === 'stop')) {
+          stop(problem(502, 'OpenCode prototype failed or requested a tool.'));
+        }
+        return;
+      }
       const item = event.item;
       if (item && !['agent_message', 'reasoning', 'todo_list', 'error'].includes(item.type)) {
         stop(problem(502, 'Prototype generation requested a tool. Retry with the feature requirements only.'));
@@ -114,11 +138,11 @@ function generateWithSol(file, source, title, lang, skill, options) {
       if (finished) return;
       finished = true;
       if (code !== 0 || !completed || typeof message !== 'string' || !message.trim()) {
-        reject(problem(502, 'GPT-6.3 Astra could not generate the prototype. Check that the local Codex CLI can run this model.'));
+        reject(problem(502, open ? 'OpenCode could not generate the prototype.' : 'GPT-6.3 Astra could not generate the prototype. Check that the local Codex CLI can run this model.'));
         return;
       }
       try { resolve(JSON.parse(message.trim().replace(/^\x60\x60\x60(?:json)?\s*/i, '').replace(/\s*\x60\x60\x60$/, ''))); }
-      catch { reject(problem(502, 'GPT-6.3 Astra returned an unreadable prototype. Retry generation.')); }
+      catch { reject(problem(502, label + ' returned an unreadable prototype. Retry generation.')); }
     });
   });
 }
@@ -237,7 +261,7 @@ export async function prototypeAction(file, request, options = {}) {
     const hint = cleanPrototypeTitle(request.title);
     const lang = ['en', 'ko'].includes(request.lang) ? request.lang : '';
     const skill = prototypeSkill();
-    const spec = await generateWithSol(file, source, hint, lang, skill, options);
+    const spec = await generateDraft(file, source, hint, lang, skill, options);
     const { title, html } = prototypeHtml(spec, hint, lang);
     const saved = { id: randomUUID(), title, createdAt: new Date().toISOString(), source, skillSource: skill.source, sha: hash(html) };
     const where = publishDraft(root, saved, html);
