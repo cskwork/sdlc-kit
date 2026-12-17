@@ -9,8 +9,9 @@ usage() {
 Usage: sdlc.sh init [--memory path] | new slug [--from parent] | status [slug] [--json]
        sdlc.sh next slug | check intent|plan|ship|shipping slug
        sdlc.sh approve intent|plan slug --human words|--agent review [--sha hex]
-       sdlc.sh review slug pass|fail [--uncommitted] [--repos "path ..."] note
-       sdlc.sh score slug | stats [--json] [--since YYYY-MM-DD]
+       sdlc.sh review-scope slug [--final]
+       sdlc.sh review slug pass|fail [--full] [--local-cause id] [--uncommitted] [--repos "path ..."] note
+       sdlc.sh score slug [--attempt N] | stats [--json] [--since YYYY-MM-DD]
        sdlc.sh ship slug stage sha [repo] --checked command --output line
        sdlc.sh close slug shipped [--at stage | --no-change] reason | close slug dropped reason
        sdlc.sh memory index | dream [--check|--done|--force] | help | --version
@@ -74,11 +75,13 @@ feature() {
   load_state
 }
 load_state() {
+  baseline=; local_causes=; proof_retries=0; rescue=; repair_cap=0
+  case "${SDLC_LOCAL_REPAIRS:-}" in 1|2) repair_cap=$SDLC_LOCAL_REPAIRS;; esac
   seq=0; entry=0; fails=0; rp=0; rb=0; lastfail=; intent=; plan=; review=; route=; score=; closed=; planned=; scored=; rounds=0; withdrawn=; heads=; planbody=; stagerecs=; repoids=; ts=
   if [ -f "$F/.state" ]; then
     while IFS= read -r line; do
       key=${line%%:*}; val=${line#*:}; val=${val# }
-      case "$key" in seq) seq=$val;; entry) entry=$val;; fails) fails=$val;; returns_plan) rp=$val;; returns_build) rb=$val;; lastfail) lastfail=$val;; intent) intent=$val;; plan) plan=$val;; review) review=$val;; route) route=$val;; score) score=$val;; closed) closed=$val;; planned) planned=$val;; scored) scored=$val;; rounds) rounds=$val;; withdrawn) withdrawn=$val;; heads) heads=$val;; planbody) planbody=$val;; stage) stagerecs="${stagerecs}${val}"$'\n';; repo) repoids="${repoids}${val}"$'\n';; esac
+      case "$key" in baseline) baseline=$val;; local_causes) local_causes=$val;; proof_retries) proof_retries=$val;; rescue) rescue=$val;; seq) seq=$val;; entry) entry=$val;; fails) fails=$val;; returns_plan) rp=$val;; returns_build) rb=$val;; lastfail) lastfail=$val;; intent) intent=$val;; plan) plan=$val;; review) review=$val;; route) route=$val;; score) score=$val;; closed) closed=$val;; planned) planned=$val;; scored) scored=$val;; rounds) rounds=$val;; withdrawn) withdrawn=$val;; heads) heads=$val;; planbody) planbody=$val;; stage) stagerecs="${stagerecs}${val}"$'\n';; repo) repoids="${repoids}${val}"$'\n';; esac
     done < "$F/.state"
   fi
   read -r ish iwho iseq its inote < <(printf '%s\n' "$intent")
@@ -91,7 +94,8 @@ save_state() {
   {
     printf 'seq: %s\nentry: %s\nfails: %s\nreturns_plan: %s\nreturns_build: %s\nlastfail: %s\n' "$seq" "$entry" "$fails" "$rp" "$rb" "$lastfail"
     printf 'planned: %s\nscored: %s\nrounds: %s\nwithdrawn: %s\n' "$planned" "$scored" "$rounds" "$withdrawn"
-    for key in intent plan planbody review route score closed heads; do eval 'val=$'"$key"; [ -z "$val" ] || printf '%s: %s\n' "$key" "$val"; done; [ -z "$stagerecs" ] || printf '%s' "$stagerecs" | sed 's/^/stage: /'; [ -z "$repoids" ] || printf '%s\n' "$repoids" | awk 'NF{print "repo: " $0}'
+    [ "${proof_retries:-0}" -eq 0 ] || printf 'proof_retries: %s
+' "$proof_retries"; for key in baseline local_causes rescue intent plan planbody review route score closed heads; do eval 'val=$'"$key"; [ -z "$val" ] || printf '%s: %s\n' "$key" "$val"; done; [ -z "$stagerecs" ] || printf '%s' "$stagerecs" | sed 's/^/stage: /'; [ -z "$repoids" ] || printf '%s\n' "$repoids" | awk 'NF{print "repo: " $0}'
   } > "$tmp"
   mv "$tmp" "$F/.state"
 }
@@ -176,7 +180,9 @@ gate_intent() {
 }
 stopped() {
   stopreason=
-  if [ "$fails" -ge 3 ]; then stopreason='3 review FAILs this build: stop, the human decides'
+  if [ "$fails" -ge 3 ]; then
+    if [ -n "$local_causes" ]; then stopreason='local repair budget exhausted or same cause failed three times'
+    else stopreason='3 review FAILs this build: stop, the human decides'; fi
   elif [ "$dest" = human ] && [ "$rentry" = "$entry" ]; then stopreason=$reason; fi
   [ -n "$stopreason" ]
 }
@@ -244,6 +250,12 @@ qa_action() {
   local need= id
   for id in $scenarios $scored; do case " $need " in *" $id "*) :;; *) need="${need}${need:+ }$id";; esac; done
   action="run QA on $need, fill evidence.md, sdlc.sh score"
+  if [ "$dest" = evidence ] && [ "$rentry" = "$entry" ]; then
+    if [ "$proof_retries" -ge 1 ] && [ "$proof_retries" -gt "$repair_cap" ]; then
+      STATE=NEEDS-HUMAN; action="local retry disabled by the current budget; resume with sdlc.sh approve plan $slug --human"; return
+    fi
+    action="Recheck local evidence only ($reason). Keep the same revision and all rows. After independent QA: sdlc.sh score $slug --attempt $proof_retries"
+  fi
 }
 derive() {
   STATE=READY; phase=intent; action=; exitcode=0
@@ -263,7 +275,7 @@ derive() {
       elif ! gate_plan; then action="$greason; approve plan --agent"; if [ -n "$uproblems" ]; then action="edit PLAN.md: $(joined "$uproblems"); $greason; then approve plan --human $risks"; elif human_gate plan || [ -n "$risks" ]; then STATE=NEEDS-HUMAN; action="$greason; approve plan --human $risks"; fi
       else
         read_evidence
-        if [ "$verdict" != pass ] || [ "$ventry" != "$entry" ]; then phase=build; action='implement PLAN.md, commit any change, review'; if [ "$dest" = build ] && [ "$entry" -eq "$((rentry+1))" ]; then action="fix $(printf '%s' "$lastfail" | tr ',' ' ') (return $rb/3), commit, review"; fi
+        if [ "$verdict" != pass ] || [ "$ventry" != "$entry" ]; then phase=build; action='implement PLAN.md, commit any change, review'; if [ "$dest" = build ] && [ "$entry" -eq "$((rentry+1))" ]; then action="fix $(printf '%s' "$lastfail" | tr ',' ' ') (return $rb/3), commit, review"; fi; [ -z "$rescue" ] || action="request astra-rescue for $rescue before next local fix; $action"
         elif [ ! -f "$F/evidence.md" ]; then phase=evidence; qa_action
         elif [ -n "$eproblems" ]; then phase=evidence; action=$(joined "$eproblems")
         elif ! route_current; then phase=evidence; qa_action
@@ -527,7 +539,7 @@ case "$command" in
           printf 'plan already approved\n'; exit
         fi; problems "$uproblems" || exit 1
         # Only the human or a counted return to plan resets the review FAIL cap; an agent re-approval keeps it.
-        keep=$fails; if [ "$who" = human ] || pending_plan; then keep=0; fi
+        keep=$fails; if [ "$who" = human ] || pending_plan; then keep=0; baseline=; local_causes=; proof_retries=0; rescue=; fi
         # The build's review PASS carries over when nothing it judged moved: every HEAD it bound is unchanged
         # and so is PLAN.md outside Scenarios, as when only a scenario or its procedure is retried.
         # A plan gap check that passed may add a round; any later round that is not PASS stops the carry.
@@ -544,20 +556,39 @@ case "$command" in
       save_state; log_event approve "$which" "$who: $note"; printf '%s approved. Run sdlc.sh next %s.\n' "$which" "$slug"
       [ -z "${carry:-}" ] || printf 'review PASS carried: the reviewed HEADs and PLAN.md outside Scenarios are unchanged. Phase 4: run QA, fill evidence.md, score.\n'
     fi;;
+  review-scope)
+    { [ "$#" -eq 1 ] || { [ "$#" -eq 2 ] && [ "$2" = --final ]; }; } || die 'review-scope slug [--final]' 2
+    feature "$1"; mutable; gate_plan || die "$greason"
+    read_intent; read_plan
+    . "$KIT/lib/review-scope.sh"
+    if [ -z "${2:-}$risks$uproblems" ] && [ "$itarget" = local ] && review_delta 2>/dev/null; then :
+    else printf 'FULL review all changes, callers and unresolved findings independently.\n'; fi;;
   review)
     rusage='review <slug> pass|fail note, or review <slug> pass --uncommitted note; --repos "path ..." before the note names the repositories to bind'
     [ "$#" -ge 3 ] || die "$rusage" 2
-    rslug=$1; rverdict=$2; shift 2; uncommitted=; rrepos=
+    rslug=$1; rverdict=$2; shift 2; full_review=; cause_id=; uncommitted=; rrepos=
     # --repos replaces config repos: for this review only.
-    while [ "$#" -gt 1 ]; do case "$1" in --uncommitted) [ -z "$uncommitted" ] || die "$rusage" 2; uncommitted=1; shift;;
+    while [ "$#" -gt 1 ]; do case "$1" in --full) [ -z "$full_review" ] || die "$rusage" 2; full_review=1; shift;;
+      --local-cause)
+      [ "$rverdict" = fail ] && [ -z "$cause_id" ] && [ "$#" -gt 2 ] && is_slug "$2" || die "$rusage" 2
+      cause_id=$2; shift 2;;
+      --uncommitted) [ -z "$uncommitted" ] || die "$rusage" 2; uncommitted=1; shift;;
       --repos) [ "$#" -gt 2 ] && [ -z "$rrepos" ] || die "$rusage" 2; rrepos=1; bound=$(one_line "$2"); boundby='review --repos'; shift 2;; *) die "$rusage" 2;; esac; done
-    case "$1" in --uncommitted|--repos) die "$rusage" 2;; esac
+    case "$1" in --full|--local-cause|--uncommitted|--repos) die "$rusage" 2;; esac
     [ -z "$rrepos" ] || [ -n "$bound" ] || die 'review --repos lists no repository: name one, or leave --repos out' 2
     set -- "$rslug" "$rverdict" "$1"; feature "$1"; mutable
     case "$2" in pass|fail) :;; *) die 'review verdict must be pass or fail' 2;; esac
     [ -z "$uncommitted$rrepos" ] || [ "$2" = pass ] || die '--uncommitted binds a PASS, as --repos does: review <slug> fail note' 2
     note=$(one_line "$3"); [ -n "$note" ] || die 'review note required' 2
     gate_plan || die "$greason"
+    if [ "$2" = pass ] && [ -n "$local_causes" ] && [ -z "$full_review" ]; then
+      die 'full independent final review required before PASS: review <slug> pass --full note'
+    fi
+    baseline=
+    if [ -n "$cause_id" ]; then
+      read_intent; read_plan
+      [ "$itarget" = local ] && [ -z "$risks$uproblems" ] || repair_cap=0
+    fi
     read -r nrounds _ actual_verdict < <(printf '%s\n' "$(verdicts)")
     [ -n "$actual_verdict" ] || die 'review.md has no VERDICT line'
     [ "$nrounds" -gt "$rounds" ] || die 'review.md has no new round since the last review or plan approval: the reviewer appends one'
@@ -566,28 +597,61 @@ case "$command" in
     # Only a PASS binds heads: score needs one, and a FAIL is never scored.
     heads=; [ "$2" != pass ] || heads=$(review_heads)
     event; review="$2 $entry $seq $vsha $note"; rounds=$nrounds
-    if [ "$2" = fail ]; then fails=$((fails+1)); printf 'review FAIL %s/3\n' "$fails"; [ "$fails" -lt 3 ] || printf '3 review FAILs this build: stop, the human decides\n'
+    rescue=
+    if [ "$rverdict" = fail ]; then
+      # Unknown findings keep the conservative cap. Never reset a previous cap by changing mode.
+      if [ -n "$cause_id" ] && [ "$repair_cap" -gt 0 ] && { [ "$fails" -eq 0 ] || [ -n "$local_causes" ]; }; then
+        . "$KIT/lib/review-scope.sh"
+        baseline=$(review_snapshot 2>/dev/null) || baseline=
+        local_causes="${local_causes:+$local_causes }$cause_id"
+        read -r total_local repeated < <(awk -v k="$cause_id" '{for(i=1;i<=NF;i++)if($i==k)n++;print NF,n}' <<< "$local_causes")
+        if [ "$repeated" -eq 2 ] && [ "$total_local" -lt "$((3+repair_cap))" ]; then rescue=$cause_id; printf 'RESCUE astra-rescue %s\n' "$rescue"; fi
+        if [ "$repeated" -gt "$fails" ]; then fails=$repeated; fi
+        if [ "$total_local" -ge "$((3+repair_cap))" ]; then fails=3; fi
+        printf 'local findings %s/%s, current cause %s (%s/3)\n' "$total_local" "$((3+repair_cap))" "$cause_id" "$repeated"
+      else
+        if [ -n "$local_causes" ]; then fails=$(awk '{print NF}' <<< "$local_causes"); local_causes=; fi
+        fails=$((fails+1))
+      fi
+      printf 'review FAIL %s/3\n' "$fails"; [ "$fails" -lt 3 ] || printf '3 review FAILs this build: stop, the human decides\n'
     else printf 'review PASS. Phase 4: run QA, fill evidence.md, score.\n'; if printf '%s' "$heads" | awk -F'\t' '{for(j=1;j<NF;j+=2)if($j~/^[0-9a-f]+\+[0-9a-f]+$/)f=1}END{exit !f}'; then printf 'Uncommitted changes are bound, untracked unignored files included: a Commit must hold exactly those inside its path, on top of the reviewed HEAD. Amending or rebasing the reviewed HEAD itself needs a new review; a commit made on top of it may be reworded.\n'; fi; fi
-    save_state; log_event review "$2" "round $nrounds: $note";;
+    save_state; log_event review "$2" "round $nrounds${cause_id:+ cause=$cause_id}${rescue:+ adviser=astra-rescue}: $note";;
   score)
-    [ "$#" -eq 1 ] || die 'score <slug>' 2; feature "$1"; mutable; gate_plan || die "$greason"
+    attempt=
+    if [ "$#" -eq 3 ] && [ "$2" = --attempt ]; then
+      case "$3" in 1|2) attempt=$3;; *) die 'invalid retry number' 2;; esac
+    else [ "$#" -eq 1 ] || die 'score <slug> [--attempt N]' 2; fi
+    feature "$1"; mutable; gate_plan || die "$greason"
+    if [ -n "$attempt" ]; then
+      [ "$dest" = evidence ] && [ "$rentry" = "$entry" ] && [ "$attempt" = "$proof_retries" ] && [ "$attempt" -le "$repair_cap" ] || die 'stale evidence retry'
+    elif [ "$dest" = evidence ] && [ "$rentry" = "$entry" ]; then
+      read_intent; read_plan; read_evidence
+      route_current || die "score $slug --attempt $proof_retries required"
+    fi
     read_intent; read_plan; read_evidence
     replay=0
     # A build return increments entry, so its unchanged evidence can replay until the next review.
     if [ "$rid" = "$eid" ] && [ "$dest" = build ] && [ "$entry" -eq "$((rentry+1))" ] && [ "$ventry" != "$entry" ]; then replay=1; fi
     if ! { [ "$verdict" = pass ] && [ "$ventry" = "$entry" ]; } && [ "$replay" -ne 1 ]; then die 'review PASS required for current build entry'; fi
     validate_evidence || exit 1; validate_commits; score_counts
-    if route_current || [ "$replay" -eq 1 ]; then show_score; exit; fi
+    if { route_current && [ -z "$attempt" ]; } || [ "$replay" -eq 1 ]; then show_score; exit; fi
     scoring_entry=$entry
+    local_gaps=1
+    [ "$itarget" = local ] && [ "$target" = local ] && [ -z "$risks$uproblems" ] || local_gaps=0
+    for ((i=0;i<total;i++)); do
+      if [ "${results[i]}" = BLOCKED ] && [ "${causes[i]}" != local-evidence ]; then local_gaps=0; fi
+    done
     if [ -n "$plan_ids" ]; then want=plan; reason="plan failures: $plan_ids"
     elif [ -n "$repeat_ids" ]; then want=plan; reason="$repeat_ids failed again after a build return"
     elif [ "$must_pass" -eq "$must_total" ] && [ "$((passed*100))" -ge "$((95*total))" ]; then want=deliver; reason='every must PASS; threshold met'
+    elif [ "$nfails" -eq 0 ] && [ "$local_gaps" = 1 ] && [ -n "$blocked_display" ] && [ "$proof_retries" -lt "$repair_cap" ]; then
+      proof_retries=$((proof_retries+1)); want=evidence; reason="local evidence $proof_retries/$repair_cap: $blocked_display"
     elif [ "$must_blocked" -eq 1 ] || [ "$nfails" -eq 0 ]; then want=human; reason='BLOCKED scenarios need the human'
     else want=build; reason="code failures: $code_ids"; fi
     dest=$want
     case "$want" in
       plan) if [ "$rp" -ge 3 ]; then dest=human; reason="cap: 3 returns to plan; $reason"; else rp=$((rp+1)); reason="return $rp/3; $reason"; lastfail=; fi;;
-      build) if [ "$rb" -ge 3 ]; then dest=human; reason="cap: 3 returns to build; $reason"; else rb=$((rb+1)); reason="return $rb/3: $(printf '%s' "$code_ids" | tr ',' ' ')"; entry=$((entry+1)); fails=0; lastfail=$code_ids; fi;;
+      build) if [ "$rb" -ge 3 ]; then dest=human; reason="cap: 3 returns to build; $reason"; else rb=$((rb+1)); reason="return $rb/3: $(printf '%s' "$code_ids" | tr ',' ' ')"; entry=$((entry+1)); fails=0; local_causes=; rescue=; lastfail=$code_ids; fi;;
       deliver) lastfail=;;
     esac
     for id in "${ids[@]}"; do case " $scored " in *" $id "*) :;; *) scored="${scored}${scored:+ }$id";; esac; done

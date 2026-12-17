@@ -1810,3 +1810,27 @@ test('wait without a recommended answer notes it; --suggest fills the reply in t
   assert.equal(core.lacksSuggestion({ waiting: 'q', choices: ['a', 'b'] }), true);
   assert.equal(core.lacksSuggestion({ waiting: '' }), false);
 });
+
+test('linked assignments retain the original id through start, progress, reply, compact and completion', async t => {
+  const {root,file}=scratch(t);
+  const link='https://example.atlassian.net/browse/PROJ-7';
+  const original=await core.add(file,'Local integration',{project:root,link});
+  await core.working(file,original.id,'planning');
+  await core.start(file,original.id,'proj-7-integration');
+  assert.equal(core.load(file).items[0].id,original.id);
+  assert.equal(core.readWorking(file)[original.id].what,'planning');
+  await core.note(file,original.id,'checked');
+  await core.reply(file,original.id,'continue');
+  await core.compact(file);
+  const same=await core.add(file,'',{project:root,slug:'proj-7-integration'});
+  assert.equal(same.id,original.id);
+  assert.equal(same.unread,1);
+  assert.equal(core.load(file).items.length,1);
+  const other=await core.add(file,'Other task',{project:root,link});
+  await assert.rejects(core.start(file,other.id,'proj-7-integration'),/already owns/);
+  const unlinked=await core.add(file,'No link',{project:root});
+  await assert.rejects(core.start(file,unlinked.id,'proj-7-integration'),/already owns/);
+  await core.working(file,original.id,undefined,{off:true});
+  await core.done(file,original.id,'verified');
+  assert.equal(core.load(file).items.find(i=>i.done).id,original.id);
+});

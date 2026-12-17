@@ -63,7 +63,7 @@ governs phase order, gates and proof.
    log. No environment to run it in is BLOCKED, never PASS; a unit test never
    stands in for the real interface. A bug fix needs a test that fails before
    the fix for the reported reason and passes after.
-6. **Caps.** Three review FAILs in one build, three returns to Plan, three
+6. **Caps.** Three review FAILs in one build (for bounded local repairs see phase 3), three returns to Plan, three
    returns to Build — then stop and show the human the trail; only
    `sdlc.sh approve plan <slug> --human` resumes. The script counts; never
    work around it.

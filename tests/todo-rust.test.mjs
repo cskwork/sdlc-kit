@@ -65,6 +65,7 @@ const cases = () => {
 
 test('rust: parsing and rendering any list gives core.mjs bytes, version hashes, ids and status', needsRust, async t => {
   const dir = scratch(t), file = join(dir, 'todo.md'), sources = cases();
+  sources.push('## Open\n- [ ] Renamed\n  - project: /project\n  - sdlc: proj-7-local · intent\n  - assignment-title: Original\n');
   const child = spawn(rustServer, ['--render', '--kit', kit, '--node', process.execPath], { stdio: ['pipe', 'pipe', 'inherit'] });
   let text = '';
   child.stdout.setEncoding('utf8').on('data', chunk => { text += chunk; });

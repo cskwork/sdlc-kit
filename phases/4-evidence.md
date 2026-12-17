@@ -20,9 +20,14 @@ checked out — then counts and routes:
 1. a `plan` failure, or a `code` failure that also failed last round →
    **plan** (phase 2)
 2. every must scenario PASS and PASS/total ≥ 95% → **deliver** (ship)
-3. a must scenario BLOCKED, or only BLOCKED rows keep it under 95% →
+3. only missing reproducible local observations (BLOCKED with Cause `local-evidence`)
+   on a risk-free local plan with remaining recovery budget → **evidence**.
+   Dispatch independent QA on the same revision, keep all prior logs and rows,
+   and use the exact `score <slug> --attempt N` shown by next.
+   Never use this tag for approvals, permissions, infrastructure, secrets or external access.
+4. a must scenario BLOCKED, or only BLOCKED rows keep it under 95% →
    **human** (an environment is missing)
-4. otherwise → **build** (phase 3)
+5. otherwise → **build** (phase 3)
 
 On a human route, show score lines, failing rows and logs; resume via
 `sdlc.sh approve plan <slug> --human` or drop. For BLOCKED, offer remove

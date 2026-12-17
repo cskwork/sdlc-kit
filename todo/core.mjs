@@ -40,8 +40,12 @@ export function stamp(date = new Date()) {
   const pad = n => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
+// An assigned ticket can acquire a slug while a worker and a mirrored thread still hold its ID.
+// Only a new attachment records the original title. Existing lists keep their current IDs.
+const assignmentSeed = '  - assignment-title: ';
 export function itemId(item) {
-  return createHash('sha1').update(`${item.project || ''}\0${item.sdlc?.slug || item.title}`).digest('hex').slice(0, 6);
+  const seed = item.notes?.find(note => note.startsWith(assignmentSeed))?.slice(assignmentSeed.length);
+  return createHash('sha1').update(`${item.project || ''}\0${seed || item.sdlc?.slug || item.title}`).digest('hex').slice(0, 6);
 }
 const isAnswer = event => (event.who === 'human' && event.what.startsWith('reply — ')) ||
   (event.who === 'agent' && event.what.startsWith('chat answer — '));
@@ -806,7 +810,17 @@ export const pin = (file, id, value = 'on') => update(file, id, item => {
   item.pin = on;
   event(item, 'agent', on ? 'pinned' : 'unpinned');
 });
-export const start = (file, id, slug, phase = 'intent') => update(file, id, item => { item.sdlc = { slug: line(slug), phase: line(phase), state: '', action: '' }; event(item, 'agent', `started ${item.sdlc.slug}`); });
+export const start = (file, id, slug, phase = 'intent') => update(file, id, (item, model) => {
+  const name = line(slug);
+  if (item.project && name) {
+    if (model.items.some(other => other !== item && other.project === item.project && other.sdlc?.slug === name))
+      fail('another item already owns this project and slug');
+    if (item.link && !item.sdlc?.slug && !item.notes.some(note => note.startsWith(assignmentSeed)))
+      item.notes.push(assignmentSeed + safeLine(item.title));
+  }
+  item.sdlc = { slug: name, phase: line(phase), state: '', action: '' };
+  event(item, 'agent', `started ${name}`);
+});
 export const phase = (file, id, value) => update(file, id, item => { if (!item.sdlc) fail('item has no slug'); item.sdlc.phase = line(value); event(item, 'agent', `phase ${item.sdlc.phase}`); });
 export const approved = (file, id, gate, words) => update(file, id, item => event(item, 'human', `approved ${line(gate)} — "${line(words)}"`));
 // `only` limits the status calls to one item id; the rest keep their last synced state.

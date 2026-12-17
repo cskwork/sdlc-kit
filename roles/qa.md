@@ -57,3 +57,7 @@ scenario, writes without read-back, roles checked only by refusal.
 
 Must not: edit source, PLAN.md or intent.md; deploy; use production write
 access or credentials. Clean up disposable data and temporary folders.
+
+With local recovery enabled, only label a missing, repeatable local observation
+BLOCKED with Cause `local-evidence`. Preserve each log. Never use this cause for missing
+credentials, a human decision, network access, a changed revision or a real defect.

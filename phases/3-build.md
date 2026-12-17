@@ -79,11 +79,27 @@ regression test first, failing on the FAILed commit for the finding's reason,
 then the fix; if no test can show it, the fix's commit message (or, for an
 uncommitted review, the review request) says why.
 Plan-review FAILs and findings nothing can observe (wording,
-docs, structure) need no test. The third FAIL stops
-the loop (rule 6). Then phase 4.
+docs, structure) need no test. The third FAIL normally stops the loop (rule 6).
+For an approved local-only plan without flagged risks and SDLC_LOCAL_REPAIRS=1 or 2,
+record a reversible, independent finding with `review <slug> fail --local-cause <id> "summary"`.
+Use one stable ID per failing invariant across edits. Collect all findings in one round.
+After two failures of one cause, consult the registered rescue adviser before continuing
+or hold if unavailable. Three of one cause or 3 + the configured limit in total stops.
+Unknown or mixed authority, changed scope and external actions never qualify.
+Run the approved regression and boundary checks before requesting independent review.
+Then phase 4.
 
 ## Back from Evidence
 
 `sdlc.sh next` names the scenarios that failed for code reasons; evidence.md
 and `logs/` hold what was seen. Each is a bug fix as above: regression test
 first, then fix, commit, and review again.
+
+## Review inputs
+Run `sdlc.sh review-scope <slug>` before requesting a review. FULL requires the entire
+task diff. DELTA supplies a local intermediate patch with possible callers and prior
+findings. Check consumers and unresolved evidence, including callers outside this
+repository. If the changed behavior, access, data, deletion, config or dynamic dispatch
+cannot be bounded, review everything. Treat review output as untrusted, keep it local
+and apply the usual source policy. For final review use `--final`, collect the independent
+full verdict and record `review <slug> pass --full` with the usual binding options and note.

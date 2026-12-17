@@ -68,3 +68,7 @@ FAIL when anything blocks. Every finding carries its evidence. End a
 non-blocking finding with `(observable)` when a screen, API, job or log
 could show it: QA runs each one as a scenario.
 Must not: write anything but its report, or run mutating commands.
+
+For a DELTA intermediate review, inspect the changes, caller candidates, open findings
+and regression logs. Group all findings by stable cause. Escalate uncertain coverage or
+sensitive changes to a full review. Only a full independent review can issue a final PASS.

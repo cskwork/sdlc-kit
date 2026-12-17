@@ -141,7 +141,7 @@ test('each engine gets the plain prompt unless the question explicitly asks for 
 });
 
 test('an engine that shows anything but reading tools is stopped, and nothing is kept', posix, async t => {
-  for (const [engine, options] of [['claude', { claude: claudeSays(['Read', 'Bash']) }], ['claude', { claude: claudeSays(['Read'], [{ name: 'clm' }]) }],
+  for (const [engine, options] of [['claude', { claude: claudeSays(['Read', 'Bash']) }], ['claude', { claude: claudeSays(['Read'], [{ name: 'other' }]) }],
     ['codex', { codex: codexSays({ type: 'command_execution', command: 'ls' }) }], ['codex', { codex: codexSays({ type: 'mcp_tool_call', server: 'other', tool: 'x', arguments: {} }) }], ['codex', { codex: codexSays({ type: 'file_change' }) }]]) {
     const b = await board(t, options);
     await assert.rejects(question(b, { engine }), error => error.code === 'engine' && /reading tools/.test(error.detail));

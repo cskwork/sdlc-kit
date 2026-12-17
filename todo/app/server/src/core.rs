@@ -144,7 +144,11 @@ pub fn derive(item: &mut Item) {
     item.fix_requested = item.status == Status::Blocked && !item.relative && fix_pending(item);
 }
 fn item_id(item: &Item) -> String {
-    let name = match &item.sdlc { Some(s) if !s.slug.is_empty() => &s.slug, _ => &item.title };
+    // Same opt-in identity as the CLI. Preserve the field across desktop saves.
+    let name = item.notes.iter().find_map(|s| s.strip_prefix("  - assignment-title: "))
+        .filter(|s| !s.is_empty())
+        .or_else(|| item.sdlc.as_ref().map(|s| s.slug.as_str()).filter(|s| !s.is_empty()))
+        .unwrap_or(&item.title);
     js::sha1(format!("{}\0{name}", item.project).as_bytes())[..6].into()
 }
 pub fn identify(model: &mut Model) {
