@@ -856,6 +856,51 @@ function decisionItems() {
 function heldDecisionItems() {
   return S.items.filter(it => needsHuman(it) && isHeld(it.id));
 }
+
+/* ───────────── Other computers (peers.mjs) ─────────────
+   Items another machine's list waits on, read through hc and answered on that machine. Their key is
+   `peer:<machine>:<id>`, so they never meet a local id; this board shows and answers them, nothing more. */
+const PEER_POLL_MS = 30000;
+// machines as the server sent them, items flattened once per answer, shown the text of the last answer.
+const P = { machines: [], items: [], shown: '', loading: false, again: false, fetchedAt: 0 };
+const peerDecisionItems = () => P.items;
+const peerItemByKey = key => P.items.find(it => it.id === key) || null;
+async function loadPeers(force = false) {
+  // A forced load during a poll runs after it: that poll may have read the list before an answer.
+  if (P.loading && force) P.again = true;
+  if (WINDOW_KIND || P.loading || (!force && Date.now() - P.fetchedAt < PEER_POLL_MS - 1000)) return;
+  P.loading = true;
+  let text = P.shown;
+  try {
+    const data = await api('/api/peers');
+    text = JSON.stringify(Array.isArray(data.machines) ? data.machines : []);
+  } catch { /* an older server has no /api/peers; other computers stay hidden */ }
+  finally { P.loading = false; P.fetchedAt = Date.now(); }
+  if (P.again) { P.again = false; P.shown = ''; void loadPeers(true); return; }
+  if (text === P.shown) return;
+  P.shown = text;
+  P.machines = JSON.parse(text);
+  P.items = P.machines.flatMap(m => (Array.isArray(m.items) ? m.items : [])
+    .filter(it => it && !it.done && turnOf(it).actor === 'you')
+    .map(it => ({ ...it, id: `peer:${m.machine}:${it.id}`, peer: { machine: m.machine, host: m.host || '', id: it.id, answerHere: it.answerHere !== false } })));
+  renderNav();
+  if (S.tab === 'inbox') renderInbox();
+}
+async function sendPeerReply(key, text) {
+  const it = peerItemByKey(key);
+  const words = String(text || '').trim();
+  if (!it || !words) return false;
+  try {
+    const out = await api('/api/peers', { method: 'POST', body: { op: 'reply', machine: it.peer.machine, id: it.peer.id, version: it.version, text: words } });
+    toast(tr(out.waking ? 'peers.repliedWaking' : 'peers.replied', { machine: it.peer.machine }));
+    // 6: it no longer waits on the human; the next answer from that machine confirms it.
+    P.items = P.items.filter(other => other.id !== key);
+    renderNav();
+    if (S.tab === 'inbox') renderInbox();
+    await loadPeers(true);
+    return true;
+  } catch (err) { toast(err.message); return false; }
+}
 function workingCount() {
   const realWorking = S.items.filter(it => !it.done && turnOf(it).actor === 'agent').length;
   const activeGoals = realGoals().filter(g => g.status === 'running').length;
@@ -911,7 +956,7 @@ function orderedMenu() {
 function renderNav() {
   const nav = $('#nav');
   if (!nav || WINDOW_KIND) return;
-  const pendingCount = decisionItems().length;
+  const pendingCount = decisionItems().length + peerDecisionItems().length;
   const activeGoals = realGoals().filter(g => g.status === 'running' || g.stage === 'prototype_gate').length;
   // New scheduled advice surfaces from any tab; with nothing unread the badge falls back to active goals.
   const unreadAdvice = unreadAdviceCount();
@@ -975,7 +1020,8 @@ function renderInbox() {
   if (!panel) return;
   const pending = decisionItems();
   const held = heldDecisionItems();
-  const all = [...pending, ...held];
+  const remote = peerDecisionItems();
+  const all = [...pending, ...remote, ...held];
   if (!all.length) {
     preserve(panel, () => {
       panel.innerHTML = `
@@ -994,14 +1040,15 @@ function renderInbox() {
     return;
   }
   const prevId = S.inbox.id;
-  const current = all.find(it => it.id === S.inbox.id) || pending[0] || held[0];
+  const current = all.find(it => it.id === S.inbox.id) || pending[0] || remote[0] || held[0];
   if (current) S.inbox.id = current.id;
   if (prevId && current && current.id !== prevId) {
     S.replyWarn = null;
     if ($('#inbox-reply-input')) $('#inbox-reply-input').value = '';
     if ($('#inbox-ask-input')) $('#inbox-ask-input').value = '';
+    if ($('#peer-reply-input')) $('#peer-reply-input').value = '';
   }
-  ensureArtifact(current.id);
+  if (!current.peer) ensureArtifact(current.id);
 
   if (!$('#decision', panel)) {
     panel.innerHTML = `<div id="inbox-head"></div>
@@ -1010,12 +1057,13 @@ function renderInbox() {
         <article class="reading" id="decision" aria-labelledby="decision-q"></article>
       </div>`;
   }
-  const sub = pending.length
-    ? tr('inbox.waitingSub', { pending: pending.length, held: held.length ? tr('inbox.heldPart', { n: held.length }) : '' })
+  const waitingCount = pending.length + remote.length;
+  const sub = waitingCount
+    ? tr('inbox.waitingSub', { pending: waitingCount, held: held.length ? tr('inbox.heldPart', { n: held.length }) : '' })
     : tr('inbox.heldOnlySub', { n: held.length });
   $('#inbox-head').innerHTML = viewHead('inbox', tr('inbox.title'), sub);
-  renderDecisionList(pending, held);
-  renderDecisionDetail(current);
+  renderDecisionList(pending, held, remote);
+  if (current.peer) renderPeerDetail(current); else renderDecisionDetail(current);
   applyCarriedToDom();
   tellUnsent();
 }
@@ -1030,7 +1078,7 @@ function decisionModelFor(item, { art = null, goal = null, gate = '', ticketLabe
   return buildDecisionModel({ item, art, goal, gate, ticketLabel, lang: L(), embeddedCmd: embeddedCommandOf(item), canOpenTerminal, escapedWarn });
 }
 
-function renderDecisionList(pending, held) {
+function renderDecisionList(pending, held, remote = []) {
   const host = $('#dlist');
   if (!host) return;
   const rowHtml = (it, heldFlag) => {
@@ -1046,9 +1094,24 @@ function renderDecisionList(pending, held) {
       <span class="dl-meta">${h(dm.kindLabel)}</span>
     </button></li>`;
   };
+  const peerRow = it => {
+    const cur = S.inbox.id === it.id;
+    return `<li><button type="button" class="dl-item${cur ? ' is-selected' : ''}" data-action="select-decision" data-id="${h(it.id)}" ${cur ? 'aria-current="true"' : ''}>
+      <span class="dl-key">${h(it.peer.machine)}</span>
+      <span class="dl-title">${h(it.title)}</span>
+      <span class="dl-meta">${h(it.waiting || it.sdlc?.action || tr('peers.kind', { machine: it.peer.machine }))}</span>
+    </button></li>`;
+  };
+  const waiting = new Map();
+  for (const it of remote) waiting.set(it.peer.machine, (waiting.get(it.peer.machine) || 0) + 1);
+  const machineState = P.machines.length ? `<p class="meta dl-peers">${h(tr('peers.title'))} · ${P.machines.map(m => m.error
+    ? `<span title="${h(m.error)}">${h(m.machine)} ${h(tr('peers.failed'))}</span>`
+    : `<span>${h(m.machine)} ${h(tr('peers.count', { n: waiting.get(m.machine) || 0 }))}</span>`).join(' · ')}</p>` : '';
   preserve(host, () => {
     host.innerHTML = `
       <ul class="dl">${pending.map(it => rowHtml(it, false)).join('')}</ul>
+      ${remote.length ? `<ul class="dl" aria-label="${h(tr('peers.title'))}">${remote.map(peerRow).join('')}</ul>` : ''}
+      ${machineState}
       ${held.length ? `<details class="fold held" data-keep="held-list" ${S.open.has('held-list') ? 'open' : ''}>
         <summary><span>${h(tr('inbox.heldTitle'))}</span><span class="count">${held.length}</span>${icon('down', 18, 'chev')}</summary>
         <ul class="dl">${held.map(it => rowHtml(it, true)).join('')}</ul>
@@ -1126,6 +1189,44 @@ function renderTerminalCard(item, { stepped = false, primary = true } = {}) {
       </div>
     </details>
   </div>`;
+}
+
+function renderPeerDetail(item) {
+  const host = $('#decision');
+  if (!host || !item) return;
+  const { machine, answerHere } = item.peer;
+  const asked = item.waiting || item.sdlc?.action || '';
+  const choices = Array.isArray(item.choices) ? item.choices : [];
+  const gate = item.turn?.gate || '';
+  const recent = (Array.isArray(item.events) ? item.events : []).slice(-6).reverse();
+  const historyKey = `peer-history:${item.id}`;
+  preserve(host, () => {
+    host.innerHTML = `
+      <div class="meta-line">
+        <span class="mono">${h(machine)}</span>
+        <span class="sep mono">${h(item.peer.id)}</span>
+        ${item.project ? `<span class="sep">${h(item.project.split(/[\\/]/).pop())}</span>` : ''}
+      </div>
+      <h2 class="question" id="decision-q" tabindex="-1">${h(item.title)}</h2>
+      ${asked ? `<div class="decision-ask"><p class="decision-ask-kicker">${h(tr('inbox.askKicker'))}</p><p class="decision-ask-body">${h(asked)}</p></div>` : ''}
+      ${!answerHere ? `<p class="meta" role="note">${h(tr('peers.answerThere', { machine }))}</p>` : `
+        ${gate ? `<p class="meta" role="note">${h(tr('peers.approveThere', { machine }))}</p>` : ''}
+        ${choices.length || item.suggest ? `<div class="actions" role="group" aria-label="${h(tr('inbox.actionsAria'))}">
+          ${choices.map((c, i) => `<button type="button" class="btn${item.pick === i + 1 ? ' btn-primary btn-lg' : ''}" data-action="peer-reply" data-id="${h(item.id)}" data-opt="${h(c)}">${item.pick === i + 1 ? icon('check', 18) : ''}<span>${h(c)}</span></button>`).join('')}
+          ${!choices.length && item.suggest ? `<button type="button" class="btn btn-primary btn-lg" data-action="peer-reply" data-id="${h(item.id)}" data-opt="${h(item.suggest)}">${icon('check', 18)}<span>${h(item.suggest)}</span></button>` : ''}
+        </div>` : ''}
+        <div class="composer-box">
+          <form class="field-row" data-form="peer-reply" data-id="${h(item.id)}" novalidate>
+            <label class="vh" for="peer-reply-input">${h(tr('inbox.replyLabel'))}</label>
+            <input id="peer-reply-input" autocomplete="off" placeholder="${h(tr('inbox.replyPlaceholder'))}">
+            <button type="submit" class="btn">${icon('send', 18)}<span>${h(tr('send'))}</span></button>
+          </form>
+        </div>`}
+      ${recent.length ? `<details class="fold" data-keep="${h(historyKey)}" ${S.open.has(historyKey) ? 'open' : ''}>
+        <summary><span>${h(tr('peers.history'))}</span>${icon('down', 16, 'chev')}</summary>
+        <ul class="meta">${recent.map(e => `<li><span class="mono">${h(e.at)} ${h(e.who)}</span> ${h(e.what)}</li>`).join('')}</ul>
+      </details>` : ''}`;
+  });
 }
 
 function renderDecisionDetail(item) {
@@ -4908,15 +5009,19 @@ const ACTIONS = {
   },
 
   /* Decision Inbox */
+  'peer-reply': async el => { await sendPeerReply(el.dataset.id, el.dataset.opt); },
   'select-decision': el => {
     const switched = el.dataset.id !== S.inbox.id;
     if (switched) stashInboxDrafts(true);
     S.inbox.id = el.dataset.id;
     S.inbox.composerLine = null;
+    // Another computer's item (peers.mjs) has no ticket or artifact here.
     const it = itemById(el.dataset.id);
-    const ti = ticketInfoOf(it);
-    if (ti) followTicket(ti.url);
-    ensureArtifact(el.dataset.id);
+    if (it) {
+      const ti = ticketInfoOf(it);
+      if (ti) followTicket(ti.url);
+      ensureArtifact(el.dataset.id);
+    } else if (switched && $('#peer-reply-input')) $('#peer-reply-input').value = '';
     renderInbox();
     // Only a different decision brings its question into view; re-clicking the current one keeps the scroll.
     if (switched) $('#decision-q')?.scrollIntoView({ block: 'nearest' });
@@ -5823,6 +5928,12 @@ document.addEventListener('submit', async e => {
     case 'auto-goal': await local.submit(form); break;
     case 'project-check': await local.project('project-check',form); break;
     case 'factory-policy': await local.apply(form); break;
+    case 'peer-reply': {
+      const input = $('#peer-reply-input');
+      const text = input?.value?.trim();
+      if (text && await sendPeerReply(form.dataset.id, text) && input.value.trim() === text) input.value = '';
+      break;
+    }
     case 'inbox-reply': {
       const input = $('#inbox-reply-input');
       const text = input?.value?.trim();
@@ -6061,8 +6172,9 @@ function reconcileInboxSelection() {
   const pending = decisionItems();
   const held = heldDecisionItems();
   const prevInboxId = S.inbox.id;
-  if (!S.inbox.id || (!pending.some(d => d.id === S.inbox.id) && !held.some(d => d.id === S.inbox.id))) {
-    S.inbox.id = pending[0]?.id || held[0]?.id || '';
+  const remote = peerDecisionItems();
+  if (!S.inbox.id || (!pending.some(d => d.id === S.inbox.id) && !held.some(d => d.id === S.inbox.id) && !remote.some(d => d.id === S.inbox.id))) {
+    S.inbox.id = pending[0]?.id || remote[0]?.id || held[0]?.id || '';
   }
   if (prevInboxId && S.inbox.id !== prevInboxId) {
     if ($('#inbox-reply-input')) $('#inbox-reply-input').value = '';
@@ -6376,6 +6488,11 @@ async function boot() {
   if (WINDOW_KIND === 'settings') watchHost();
   connectEvents();
   if (!WINDOW_KIND) void loadBriefs();
+  if (!WINDOW_KIND) {
+    void loadPeers(true);
+    setInterval(() => { if (document.visibilityState === 'visible') void loadPeers(); }, PEER_POLL_MS);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') void loadPeers(); });
+  }
   try {
     const initial = await api('/api/items');
     applyPayload(initial);

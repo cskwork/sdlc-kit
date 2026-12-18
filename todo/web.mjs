@@ -17,6 +17,8 @@ import { fullqaRequest } from './fullqa-bridge.mjs';
 import { launchPrototype } from './prototype-worker.mjs';
 import { advisorBriefDir, isScheduleDue, scanBusy } from './advisor-brief.mjs';
 import { isWikiSyncDue, wikiBusy, wikiStateFile } from './wiki.mjs';
+import { wake as wakeAgent } from './wake.mjs';
+import { peersRequest } from './peers.mjs';
 
 const execute = promisify(execFile);
 const bytesPerGib = 1024 ** 3;
@@ -675,7 +677,7 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
       if ((url.pathname === '/api' || url.pathname.startsWith('/api/')) && !authorized(req.headers['x-todo-token'])) fail(403, 'Forbidden');
       if (url.pathname === '/events' && !authorized(url.searchParams.get('t'))) fail(403, 'Forbidden');
       if (req.method !== 'GET' && (!origins.includes(req.headers.origin) ||
-        (['/api/factory', '/api/workspace', '/api/prototypes', '/api/advisor-briefs', '/api/wiki', '/api/fullqa'].includes(url.pathname) && req.headers.origin !== `http://${req.headers.host}`) ||
+        (['/api/factory', '/api/workspace', '/api/prototypes', '/api/advisor-briefs', '/api/wiki', '/api/fullqa', '/api/peers'].includes(url.pathname) && req.headers.origin !== `http://${req.headers.host}`) ||
           typeof req.headers['content-type'] !== 'string' || req.headers['content-type'].split(';')[0].trim().toLowerCase() !== 'application/json')) fail(403, 'Forbidden');
       if (req.method === 'GET') {
         if (assets.has(url.pathname)) {
@@ -722,6 +724,8 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
           wikiReply(json, await wikiOnce('show', null, url.searchParams.get('project') || ''));
         } else if (url.pathname === '/api/fullqa') {
           json(200, await fullqaRequest(file, { op: 'overview' }, { kit, searchPath: askEnv.PATH }));
+        } else if (url.pathname === '/api/peers') {
+          json(200, await peersRequest(file, { op: 'list' }, { kit, searchPath: askEnv.PATH }));
         } else if (url.pathname === '/api/evidence') {
           const { type, bytes } = evidence(itemFor(file, url.searchParams.get('id')), url.searchParams.get('src'));
           res.writeHead(200, { 'Content-Type': type });
@@ -757,6 +761,12 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
       }
       if (url.pathname === '/api/fullqa') {
         json(200, await fullqaRequest(file, body, { kit, searchPath: askEnv.PATH }));
+        return;
+      }
+      // Another machine's item, answered on that machine as the human (peers.mjs); listing is the GET.
+      if (url.pathname === '/api/peers') {
+        if (body.op !== 'reply') fail(400, 'invalid peers operation');
+        json(200, await peersRequest(file, body, { kit, searchPath: askEnv.PATH }));
         return;
       }
       let launch;
@@ -883,6 +893,8 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
         const item = core.load(file).items.find(i => i.id === body.id);
         if (core.isFactoryItem(item)) await factoryRequest(file, {op:'wake', slug:item.sdlc.slug}, {kit})
           .catch(error => { launch = 'failed: ' + error.message; });
+        // An agent that waits in an hc terminal gets the answer as its next turn (wake.mjs); it never fails the answer.
+        else if (item && !core.isPrototypeItem(item)) { try { wakeAgent(file, item.id, { kit, searchPath: askEnv.PATH }); } catch { /* optional */ } }
       }
       json(200, launch ? { ...payload(), launch } : payload());
     } catch (error) {

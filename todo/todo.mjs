@@ -31,6 +31,11 @@ const usage = `Usage: node ${path.join(kit, 'todo', 'todo.mjs')} <command>
   serve keeps a web server for the app; launches share it through ${core.sessionPath()}.
   --lang ${languages.join('|')} sets the UI language; default SDLC_TODO_LANG, else ${defaultLanguage}.`;
 const bad = message => { throw Object.assign(new Error(`${message}\n${usage}`), { code: 2 }); };
+// In an hc terminal, the item's commands record it so a human answer wakes this agent (wake.mjs). Optional.
+async function remember(id) {
+  if (!process.env.HC_TERMINAL_ID || !id) return;
+  try { await (await import('./wake.mjs')).record(file, id); } catch { /* waking is optional */ }
+}
 const schemas = {
   add: { project: true, link: true, slug: true, by: true, brief: true },
   next: { json: false }, take: { json: false }, list: { json: false, 'no-sync': false }, sync: {},
@@ -185,17 +190,19 @@ async function main() {
         const action = launch ? `Sol prototype worker: ${launch}` : item.sdlc?.action || item.waiting;
         console.log(`${item.id} [${item.status}] ${item.title}${action ? ` — ${action}` : ''}`);
       }
+      if (result.code === 0 || result.code === 10) await remember(result.item?.id);
       process.exitCode = result.code;
       return;
     }
     case 'start':
       arity(1);
       if (!flags.slug) bad('start requires --slug');
-      await core.start(file, args[0], flags.slug, flags.phase || 'intent'); return;
+      await remember((await core.start(file, args[0], flags.slug, flags.phase || 'intent'))?.id); return;
     case 'wait': {
       arity(2);
       if (!args[1].trim()) bad('wait requires text');
       const item = await core.wait(file, ...args, { suggest: flags.suggest });
+      await remember(item.id);
       // Not an error: a factory may add its buttons right after. A question asked alone leaves the human guessing.
       if (core.lacksSuggestion(item)) {
         console.error(`note: ${item.id} asks without a recommended answer. Add --suggest "<reply>", or run: choices ${item.id} "a | b" --pick N`);
@@ -212,6 +219,7 @@ async function main() {
     case 'done': {
       arity(1, 2);
       const finished = await core.done(file, ...args);
+      try { await (await import('./wake.mjs')).forget(file, finished.id); } catch { /* nothing recorded */ }
       const adviceId = core.adviceIdOf(finished);
       if (adviceId) {
         try {
@@ -231,8 +239,11 @@ async function main() {
     case 'pin': arity(1, 2); await core.pin(file, args[0], args[1] || 'on'); return;
     case 'working':
       arity(1, flags.off ? 1 : 2);
-      await core.working(file, args[0], args[1], { off: !!flags.off }); return;
-    case 'resume': arity(1, 2); await core.resume(file, ...args); return;
+      await core.working(file, args[0], args[1], { off: !!flags.off });
+      // Outside hc there is nothing to record: skip the second read of the list.
+      if (!flags.off && process.env.HC_TERMINAL_ID) await remember(core.findItem(core.load(file), args[0]).id);
+      return;
+    case 'resume': arity(1, 2); await remember((await core.resume(file, ...args))?.id); return;
   }
 }
 main().catch(error => {

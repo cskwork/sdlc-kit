@@ -379,7 +379,7 @@ function normalize(model) {
   identify(model);
 }
 const lockLost = Symbol('lock ownership lost');
-async function atomicWrite(file, text, owns = () => true, mode) {
+export async function atomicWrite(file, text, owns = () => true, mode) {
   const temp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${randomUUID()}.tmp`);
   try {
     fs.writeFileSync(temp, text, { encoding: 'utf8', mode });

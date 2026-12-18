@@ -16,6 +16,7 @@ mod js;
 pub mod json;
 mod prototype;
 mod fullqa;
+mod peers;
 mod run;
 mod sync;
 mod wiki;
@@ -681,7 +682,7 @@ impl Server {
             let origin = request.only("origin").and_then(|o| o.strip_prefix("http://"));
             let json = request.all("content-type").first().is_some_and(|kind| js::trim(kind.split(';').next().unwrap_or("")).eq_ignore_ascii_case("application/json"));
             if !origin.is_some_and(|o| hosts.iter().any(|h| h == o)) || !json { return forbidden(); }
-            if matches!(path.as_str(), "/api/factory" | "/api/workspace" | "/api/prototypes" | "/api/advisor-briefs" | "/api/wiki" | "/api/fullqa") && origin != host { return forbidden(); }
+            if matches!(path.as_str(), "/api/factory" | "/api/workspace" | "/api/prototypes" | "/api/advisor-briefs" | "/api/wiki" | "/api/fullqa" | "/api/peers") && origin != host { return forbidden(); }
             return self.change(request, stream, &path);
         }
         if let Some((name, kind)) = asset(&path) {
@@ -711,6 +712,7 @@ impl Server {
             "/api/advisor-briefs" => self.advisor_brief_once("show", None),
             "/api/wiki" => self.wiki_once("show", None, request.param("project").as_deref()).map(|(reply, _)| reply),
             "/api/fullqa" => self.fullqa_overview().map(Reply::Json),
+            "/api/peers" => self.peers_list().map(Reply::Json),
             "/api/evidence" => self.evidence(request.param("id"), request.param("src")),
             "/events" => self.events(request, stream),
             _ => Ok(Reply::Error(404, "not found".into())),
@@ -872,6 +874,7 @@ impl Server {
             "/api/advisor-briefs" => return self.advisor_brief(&body, request, stream),
             "/api/prototypes" => return self.prototype_request(&body).map(Reply::Json),
             "/api/fullqa" => return self.fullqa_request(&body).map(Reply::Json),
+            "/api/peers" => return self.peers_request(&body).map(Reply::Json),
             "/api/wiki" => return self.wiki(&body, request, stream),
             "/api/exec" => {
                 let result = self.run_item(id, version, body.get("path").and_then(Json::text).as_deref())?;
@@ -943,9 +946,14 @@ impl Server {
         }
         if path == "/api/approve" || body.get("op").and_then(Json::text).as_deref() == Some("reply") {
             let board = core::load(&self.options.file)?;
-            if let Some(slug) = id.and_then(|id| board.by_id(id)).and_then(|at| core::factory_slug(&board.items[at])) {
+            let item = id.and_then(|id| board.by_id(id)).map(|at| &board.items[at]);
+            if let Some(slug) = item.and_then(core::factory_slug) {
                 let wake = json::object(vec![("op", Json::str("wake")), ("slug", Json::str(slug))]);
                 if let Err(error) = self.json_bridge("factory.mjs", &wake, 15) { launch = Some(format!("failed: {}", error.message)); }
+            } else if let Some(item) = item.filter(|item| !item.sdlc.as_ref().is_some_and(|s| core::is_prototype_slug(&s.slug))) {
+                // An agent that waits in an hc terminal gets the answer as its next turn (wake.mjs); it never fails the answer.
+                let wake = json::object(vec![("op", Json::str("wake")), ("id", Json::str(&item.id))]);
+                let _ = self.json_bridge("wake.mjs", &wake, 10);
             }
         }
         Ok(self.stored(|out| if let Some(launch) = &launch { out.push_str(",\"launch\":"); json::quote(launch, out); }))
