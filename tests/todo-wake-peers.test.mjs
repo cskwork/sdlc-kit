@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { peersRequest } from '../todo/peers.mjs';
 import { startWeb } from '../todo/web.mjs';
 import { rustServer, startRustWeb } from './rust-server.mjs';
 
@@ -30,6 +31,8 @@ else if (args[0] === 'machine') console.log(JSON.stringify({ machines: [{ name: 
 else if (args[0] === 'exec') {
   const at = args.indexOf('--');
   const env = { ...process.env };
+  // FAKE_HC_HOME is the other machine's home, with its own list in .sdlc/todo.md.
+  if (env.FAKE_HC_HOME) { env.HOME = env.USERPROFILE = env.FAKE_HC_HOME; delete env.SDLC_TODO; }
   for (let i = 0; i < at; i++) if (args[i] === '--env') { const [k, ...v] = args[i + 1].split('='); env[k] = v.join('='); }
   const run = spawnSync(args[at + 1], args.slice(at + 2), { input: fs.readFileSync(0), env });
   console.log(JSON.stringify({ code: run.status, stdout: run.stdout.toString('base64'), stderr: run.stderr.toString('base64'), timed_out: false }));
@@ -129,6 +132,30 @@ test('a wake for an agent on a Windows machine names that machine\'s paths', () 
     const relative = JSON.parse(execFileSync(process.execPath, [path.join(kit, 'todo', 'wake.mjs'), 'deliver', JSON.stringify({ ...job, kit: 'sdlc-kit' })], { env, encoding: 'utf8' }));
     assert.equal(relative.why, 'invalid target');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('without todo-peers.json, node finds the kit in the other machine\'s usual install place', async () => {
+  const { dir, file, cli, calls } = setup();
+  const home = path.join(dir, 'home');
+  const peerFile = path.join(home, '.sdlc', 'todo.md');
+  fs.mkdirSync(path.dirname(peerFile), { recursive: true });
+  await withFakeHc(dir, async () => {
+    process.env.FAKE_HC_HOME = home;
+    try {
+      const list = async () => (await peersRequest(file, { op: 'list' }, { kit })).machines.find(machine => machine.machine === 'peer1');
+      assert.match((await list()).error, /no sdlc-kit with peers\.mjs/);
+      const id = cli(peerFile, ['add', 'Question over there']);
+      cli(peerFile, ['wait', id, 'Yes?', '--suggest', 'yes']);
+      fs.mkdirSync(path.join(home, '.claude', 'skills'), { recursive: true });
+      fs.symlinkSync(kit, path.join(home, '.claude', 'skills', 'sdlc-kit'));
+      const found = await list();
+      assert.equal(found.error, undefined);
+      assert.deepEqual(found.items.map(item => item.id), [id]);
+      const program = calls().filter(args => args[0] === 'exec').at(-1);
+      assert.deepEqual(program.slice(program.indexOf('--') + 1, -1), ['node', '-e']);
+      assert.equal(program.at(-1).includes('"'), false, 'no double quote for Windows to escape');
+    } finally { delete process.env.FAKE_HC_HOME; }
+  });
 });
 
 for (const [name, start] of Object.entries({ Node: startWeb, Rust: startRustWeb })) {

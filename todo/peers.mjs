@@ -54,13 +54,15 @@ function readConfig(file) {
     .filter(entry => entry && machinePattern.test(entry.name || '') && absolute(entry.kit) && absolute(entry.todo));
 }
 
-// The kit on the other machine: the configured one, else the usual install places.
-const finder = 'for k in "$HOME/.agents/skills/sdlc-kit" "$HOME/.claude/skills/sdlc-kit" "$HOME/.codex/skills/sdlc-kit"; do ' +
-  'if [ -f "$k/todo/peers.mjs" ]; then exec node "$k/todo/peers.mjs" peer; fi; done; ' +
-  'printf "%s" \'{"status":501,"error":"no sdlc-kit with peers.mjs on this machine"}\'';
+// The kit on the other machine: the configured one, else the usual install places. Node finds it, not a shell:
+// Windows has no /bin/sh. The script has no double quote, which Windows would have to escape on the command line.
+const finder = "const fs = require('fs'), path = require('path'), home = require('os').homedir();" +
+  "const kit = ['.agents', '.claude', '.codex'].map(dir => path.join(home, dir, 'skills', 'sdlc-kit', 'todo', 'peers.mjs')).find(file => fs.existsSync(file));" +
+  "if (kit) process.exitCode = require('child_process').spawnSync(process.execPath, [kit, 'peer'], { stdio: 'inherit', windowsHide: true }).status ?? 1;" +
+  "else process.stdout.write(JSON.stringify({ status: 501, error: 'no sdlc-kit with peers.mjs on this machine' }));";
 
 async function onMachine(machine, body, { searchPath, timeout = 20 } = {}) {
-  const program = machine.kit ? ['node', path.join(machine.kit, 'todo', 'peers.mjs'), 'peer'] : ['/bin/sh', '-c', finder];
+  const program = machine.kit ? ['node', path.join(machine.kit, 'todo', 'peers.mjs'), 'peer'] : ['node', '-e', finder];
   const env = machine.todo ? ['--env', `SDLC_TODO=${machine.todo}`] : [];
   const out = await hcJson(['exec', '--on', machine.name, '--timeout', String(timeout), '-i', '--json', ...env, '--', ...program],
     { searchPath, timeout: (timeout + 10) * 1000, input: JSON.stringify(body) });
