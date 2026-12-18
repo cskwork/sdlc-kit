@@ -478,6 +478,84 @@ export function isRawLogText(text) {
     || /\btodo:[0-9a-f]{4,}:/i.test(s);
 }
 
+/* ───────────── Options: what each choice does ───────────── */
+// The brief's options, under `## Options` (brief.md), `## 선택지 …` (the factory) or a question block's
+// `- [ ] label — why` lines: `1. **label** (AI pick) — what it does`, with optional indented `Pros: a; b` and `Cons: a; b`.
+const OPTION_HEAD_RX = /^(?:options?|choices|선택지)\s*(?:\([^)]*\))?$/i;
+const OPTION_LINE_RX = /^ ?(?:\d{1,2}[.)]|[-*])\s+(?:\[[ xX]\]\s+)?(\S.*)$/;
+const OPTION_REC_WORDS = 'AI\\s*권장|AI\\s*pick|recommended|추천';
+const OPTION_REC_RX = new RegExp(`\\s*\\((?:${OPTION_REC_WORDS})\\)`, 'i');
+const OPTION_PICK_RX = new RegExp(`^\\s*(?:${OPTION_REC_WORDS})\\s*:\\s*(.+)$`, 'i');
+const OPTION_TRADE_RX = /^\s*(?:[-*]\s+)?(pros|cons|장점|단점)\s*:\s*(.+)$/i;
+const OPTION_DASH_RX = /\s+[—–]\s+|\s+--?\s+/;
+const optionNorm = s => normReplyText(String(s || '').replace(OPTION_REC_RX, '').replace(/[*_`"'“”‘’]/g, ''));
+// A template slot such as `<label>` that the agent left unfilled.
+const isPlaceholder = s => /^<[^>]*>$/.test(s);
+
+export function briefOptions(markdown) {
+  const { ordered } = parseMarkdownSections(markdown || '');
+  const entry = ordered.find(section => OPTION_HEAD_RX.test(section.name.trim()));
+  if (!entry) return [];
+  const options = [];
+  let named = '', current = null;
+  for (const line of entry.text.split(/\r?\n/)) {
+    const pick = line.match(OPTION_PICK_RX);
+    if (pick) { named = optionNorm(pick[1]); continue; }
+    const trade = line.match(OPTION_TRADE_RX);
+    if (trade) {
+      current?.[/^(?:pros|장점)$/i.test(trade[1]) ? 'pros' : 'cons'].push(...trade[2].split(/\s*;\s*/).filter(s => s && !isPlaceholder(s)));
+      continue;
+    }
+    const match = line.match(OPTION_LINE_RX);
+    if (!match) continue;
+    const bold = match[1].match(/^\*\*(.+?)\*\*(.*)$/);
+    let label = bold ? bold[1] : match[1].split(OPTION_DASH_RX)[0];
+    let tail = bold ? bold[2] : match[1].slice(label.length);
+    const recommended = OPTION_REC_RX.test(label) || OPTION_REC_RX.test(tail.split(/[—–]/)[0]);
+    label = label.replace(OPTION_REC_RX, '').trim();
+    tail = tail.replace(OPTION_REC_RX, '').replace(/^\s*(?:[—–:]|--?)\s*/, '').trim();
+    current = !label || isPlaceholder(label) ? null : { label, desc: isPlaceholder(tail) ? '' : tail, pros: [], cons: [], recommended };
+    if (current) options.push(current);
+  }
+  if (named) for (const option of options) if (optionNorm(option.label) === named) option.recommended = true;
+  return options.slice(0, 8);
+}
+
+/**
+ * Each choice the person can send, with what it does from the brief: matched by label (exactly, then by prefix);
+ * by order only when no label matches and the brief lists as many options as there are choices. A choice with no
+ * match shows no description rather than another option's. Without choices, a reply card's options are replies.
+ * `value` is sent verbatim (the factory parses choices word for word).
+ */
+export function decisionOptions({ choices = [], options = [], kind = 'reply', pickIdx = -1, recommendationLabel = '' }) {
+  const recNorm = optionNorm(recommendationLabel);
+  const card = (value, label, option) => ({ value, label, desc: option?.desc || '', pros: option?.pros || [], cons: option?.cons || [], marked: Boolean(option?.recommended) });
+  const picked = cards => {
+    let at = pickIdx >= 0 && pickIdx < cards.length ? pickIdx : -1;
+    if (at < 0 && recNorm) at = cards.findIndex(c => optionNorm(c.value) === recNorm);
+    if (at < 0) at = cards.findIndex(c => c.marked);
+    return cards.map(({ marked, ...c }, i) => ({ ...c, recommended: i === at }));
+  };
+  if (choices.length) {
+    if (!['choice', 'delegate', 'reply'].includes(kind)) return [];
+    const labels = options.map(option => optionNorm(option.label)), norms = choices.map(optionNorm);
+    const match = choices.map(() => -1), used = new Set();
+    for (const same of [(a, b) => a === b, (a, b) => a.startsWith(b) || b.startsWith(a)]) {
+      norms.forEach((norm, idx) => {
+        if (match[idx] >= 0 || !norm) return;
+        const at = labels.findIndex((label, i) => !used.has(i) && same(label, norm));
+        if (at >= 0) { match[idx] = at; used.add(at); }
+      });
+    }
+    const byOrder = !used.size && options.length === choices.length;
+    return picked(choices.map((choice, idx) => {
+      const at = byOrder ? idx : match[idx];
+      return card(choice, choice, at >= 0 ? options[at] : null);
+    }));
+  }
+  return kind === 'reply' ? picked(options.map(option => card(option.label, option.label, option))) : [];
+}
+
 /** Extract concise plain-language context facts (never using `item.suggest`). */
 export function extractContextFacts(item, art, lang = 'ko', headline = '') {
   const en = lang === 'en';
@@ -513,6 +591,7 @@ export function extractContextFacts(item, art, lang = 'ko', headline = '') {
     const entry = sections.get('어떤 문제가 반복됐나요') || sections.get('what keeps repeating') || sections.get('background');
     background = String(entry?.text || '').split(/\r?\n\s*\r?\n/)[0].replace(/^\s*[-*]\s+/gm, '').replace(/\s+/g, ' ').trim();
   }
+  if (fields['holds up']) pushFact(en ? 'Holds up' : '막고 있는 일', fields['holds up']);
   if (background) pushFact(en ? 'Current state' : '지금 상황', background);
   if (fields['what changes']) pushFact(en ? 'What changes' : '바뀌는 것', fields['what changes']);
   const whyClean = fields.why ? normPlain(stripFieldPrefix(fields.why)) : '';
@@ -531,7 +610,7 @@ export function extractContextFacts(item, art, lang = 'ko', headline = '') {
       pushFact(en ? 'Recorded context' : '기록된 배경', cleaned[cleaned.length - 1]);
     }
   }
-  return facts.slice(0, 3);
+  return facts.slice(0, 4);
 }
 
 /** Build the complete Decision Detail presentation model for one inbox item. */
@@ -678,6 +757,8 @@ export function buildDecisionModel({ item, art = null, goal = null, gate = '', t
       uncertain: stripFieldPrefix(fields.uncertain),
     };
   };
+  // `Assumes: a; b`: what the AI takes for granted; any of it wrong would change its pick.
+  const assumes = String(fields.assumes || '').split(/\s*;\s*/).map(s => s.trim()).filter(s => s && !isPlaceholder(s)).slice(0, 3);
   let recommendation = null;
   if (kind === 'prototype') {
     recommendation = {
@@ -695,6 +776,14 @@ export function buildDecisionModel({ item, art = null, goal = null, gate = '', t
   } else if ((kind === 'choice' || kind === 'delegate') || (!hasCommand && !messageDraft && !isManualChecklist)) {
     recommendation = parseAiPick();
   }
+
+  if (recommendation && assumes.length) recommendation.assumes = assumes;
+  const optionCards = isManualChecklist || kind === 'message' ? [] : decisionOptions({
+    choices, options: item?.brief && art?.markdown ? briefOptions(art.markdown) : [], kind, pickIdx: explicitPickIdx,
+    recommendationLabel: recommendation?.label || '',
+  });
+  // The cards say what each choice does: the ask line is then the brief's question, not the choices once more.
+  if (briefCall?.core && optionCards.some(c => c.desc || c.pros.length || c.cons.length) && norm(briefCall.core) !== norm(headline)) askText = briefCall.core;
 
   // Choice display labels (keep original option value in data-opt so factory reply parser matches verbatim!)
   const choiceButtons = choices.map((opt, idx) => {
@@ -791,6 +880,7 @@ export function buildDecisionModel({ item, art = null, goal = null, gate = '', t
     embeddedCmd: hasCommand ? '' : embeddedCmd,
     recommendation,
     choiceButtons,
+    optionCards,
     suggestText,
     suggestButtonLabel,
     actionButtonLabel,

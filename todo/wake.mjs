@@ -17,7 +17,7 @@ const defaultKit = fileURLToPath(new URL('../', import.meta.url));
 const wakePath = (file = core.todoPath()) => path.join(path.dirname(file), 'todo-wake.json');
 // `t7`, or `machine/t7` for a terminal on another machine hc reaches.
 const terminalPattern = /^(?:[A-Za-z0-9][A-Za-z0-9._-]{0,63}\/)?t[a-z0-9]{1,16}$/;
-const itemPattern = /^[a-f0-9]{6}(?:-\d{1,4})?$/;
+export const itemPattern = /^[a-f0-9]{6}(?:-\d{1,4})?$/;
 const off = env => env.SDLC_TODO_WAKE === '0';
 export const bad = (status, message) => Object.assign(new Error(message), { status });
 

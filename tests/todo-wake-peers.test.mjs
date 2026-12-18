@@ -232,4 +232,36 @@ for (const [name, start] of Object.entries({ Node: startWeb, Rust: startRustWeb 
       assert.deepEqual((await call('/api/peers')).value.machines[0].items, [], 'answered, it no longer waits on you there');
     } finally { if (server) await server.close(); } });
   });
+
+  test(`${name}: /api/peers reads another machine's brief and the pictures it names, there`, { skip: name === 'Rust' && !rustServer }, async () => {
+    const { dir, file, peerFile, cli } = setup();
+    let server;
+    await withFakeHc(dir, async () => { try {
+      fs.writeFileSync(path.join(dir, 'here', 'todo-peers.json'), JSON.stringify({ machines: [{ name: 'peer1', kit, todo: peerFile }] }));
+      const picture = path.join(dir, 'peer', 'shot.png');
+      const bytes = Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), Buffer.from('pixels')]);
+      fs.writeFileSync(picture, bytes);
+      const brief = path.join(dir, 'peer', 'q.brief.md');
+      fs.writeFileSync(brief, `# Pick a colour\n\n## At a glance\n- **Your call:** Red or blue?\n- **Evidence:** [today](${picture})\n\n## Options\n1. **red** — warm\n2. **blue** (AI pick) — calm\n`);
+      const id = cli(peerFile, ['add', 'Peer question']);
+      cli(peerFile, ['wait', id, 'Red or blue?']);
+      cli(peerFile, ['choices', id, 'red | blue', '--pick', '2']);
+      cli(peerFile, ['brief', id, brief]);
+      server = await start({ file, kit, onUrl() {} });
+      const { call, origin } = client(server.url);
+
+      const doc = await call('/api/peers', { op: 'document', machine: 'peer1', id });
+      assert.equal(doc.status, 200);
+      assert.match(doc.value.markdown, /\*\*blue\*\* \(AI pick\) — calm/);
+      assert.equal(doc.value.sha.length, 64);
+      const shot = await call('/api/peers', { op: 'evidence', machine: 'peer1', id, src: picture });
+      assert.equal(shot.status, 200);
+      assert.deepEqual([shot.value.type, Buffer.from(shot.value.data, 'base64').equals(bytes)], ['image/png', true]);
+      assert.equal((await call('/api/peers', { op: 'evidence', machine: 'peer1', id, src: '/etc/hosts' })).status, 404, 'only a picture its brief names');
+      assert.equal((await call('/api/peers', { op: 'document', machine: 'peer1', id: 'nope' })).status, 400);
+      assert.equal((await call('/api/peers', { op: 'document', machine: 'peer1', id }, { Origin: origin.replace('127.0.0.1', 'localhost') })).status, 403);
+      assert.match(fs.readFileSync(peerFile, 'utf8'), /- choices: red \| blue/, 'reading changes nothing there');
+      assert.equal(fs.readFileSync(peerFile, 'utf8').includes('human:'), false);
+    } finally { if (server) await server.close(); } });
+  });
 }

@@ -27,6 +27,8 @@ In that project, if `.sdlc/` is absent, run `bash <kit>/sdlc.sh init` and config
 If the work needs a repository but has no project, run `wait <id> "which project?"` and stop.
 Record the repositories you change with `repos <id> <a,b>`.
 To ask outside sdlc, fill `<kit>/todo/brief.md`, attach it with `brief`, offer `choices --pick` or `suggest`.
+Attach a brief to every `wait`: the human decides from its card, often on another computer, and without one sees only your line.
+Name each option as in `choices`, say what happens if it is picked, and give `Pros:` and `Cons:` when they help.
 
 For a change or fix without a slug, run `bash <kit>/sdlc.sh new <slug>`, then `start <id> --slug <slug>`.
 For an existing slug, resume through `bash <kit>/sdlc.sh next <slug>`.

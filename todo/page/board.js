@@ -756,8 +756,8 @@ function renderPanel(now) {
   $('panel-uncertain').hidden = !uncertain;
   $('panel-uncertain-text').textContent = uncertain;
   let anyContext = false;
-  for (const [id, name] of [['panel-background', 'background'], ['panel-changes', 'what changes'], ['panel-why', 'why']]) {
-    const value = formatText(fields[name]);
+  for (const [id, field] of [['panel-holds', fields['holds up']], ['panel-background', fields['background']], ['panel-changes', fields['what changes']], ['panel-why', fields['why']], ['panel-assumes', fields['assumes']]]) {
+    const value = formatText(field);
     $(id).hidden = !value;
     if (value) anyContext = true;
     $(id).replaceChildren(el('span', 'muted-label', t(`panel.${id.slice(6)}`)), document.createTextNode(value));

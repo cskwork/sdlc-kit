@@ -7,9 +7,9 @@ impl Server {
         self.peers_bridge(&json::object(vec![("op", Json::str("list"))]))
     }
 
-    /// Another machine's item, answered on that machine as the human; listing is the GET.
+    /// Another machine's item: answered there as the human, or its document and pictures read there; listing is the GET.
     pub(super) fn peers_request(&self, body: &Json) -> Result<String, Fail> {
-        if body.get("op").and_then(Json::text).as_deref() != Some("reply") { return Fail::at(400, "invalid peers operation"); }
+        if !matches!(body.get("op").and_then(Json::text).as_deref(), Some("reply" | "document" | "evidence")) { return Fail::at(400, "invalid peers operation"); }
         self.peers_bridge(body)
     }
 

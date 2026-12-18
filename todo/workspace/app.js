@@ -919,8 +919,9 @@ function splitDevSection(markdown) {
   return { plain: lines.slice(0, idx).join('\n').trim(), dev: lines.slice(idx + 1).join('\n').trim(), hasDev: true };
 }
 
+// The item's brief or work document. Another machine's item is read there (POST /api/peers op document).
 function ensureArtifact(itemId) {
-  const item = itemById(itemId);
+  const item = itemById(itemId) || peerItemByKey(itemId);
   if (!item) return;
   const goal = goalForItem(itemId);
   if (goal && goal.stage === 'prototype_gate' && !item.brief && !item.sdlc) {
@@ -931,7 +932,8 @@ function ensureArtifact(itemId) {
   const cur = S.artifacts.get(itemId);
   if (cur && (cur.loading || cur.version === item.version)) return;
   S.artifacts.set(itemId, { loading: true, error: '', data: cur?.data || null, version: item.version });
-  api(`/api/artifact?id=${encodeURIComponent(itemId)}`)
+  const peer = item.peer;
+  (peer ? api('/api/peers', { method: 'POST', body: { op: 'document', machine: peer.machine, id: peer.id } }) : api(`/api/artifact?id=${encodeURIComponent(itemId)}`))
     .then(data => {
       S.artifacts.set(itemId, { loading: false, error: '', data, version: item.version });
       // A sibling card's brief may name screenshots the open decision or task shows in its evidence gallery.
@@ -1048,7 +1050,7 @@ function renderInbox() {
     if ($('#inbox-ask-input')) $('#inbox-ask-input').value = '';
     if ($('#peer-reply-input')) $('#peer-reply-input').value = '';
   }
-  if (!current.peer) ensureArtifact(current.id);
+  ensureArtifact(current.id);
 
   if (!$('#decision', panel)) {
     panel.innerHTML = `<div id="inbox-head"></div>
@@ -1096,10 +1098,11 @@ function renderDecisionList(pending, held, remote = []) {
   };
   const peerRow = it => {
     const cur = S.inbox.id === it.id;
+    const dm = decisionModelFor(it, { art: S.artifacts.get(it.id)?.data || null, gate: it.turn?.gate || '' });
     return `<li><button type="button" class="dl-item${cur ? ' is-selected' : ''}" data-action="select-decision" data-id="${h(it.id)}" ${cur ? 'aria-current="true"' : ''}>
       <span class="dl-key">${h(it.peer.machine)}</span>
-      <span class="dl-title">${h(it.title)}</span>
-      <span class="dl-meta">${h(it.waiting || it.sdlc?.action || tr('peers.kind', { machine: it.peer.machine }))}</span>
+      <span class="dl-title"${dm.rawTitle ? ` title="${h(dm.rawTitle)}"` : ''}>${h(dm.listTitle || it.title)}</span>
+      <span class="dl-meta">${h(dm.kindLabel)}</span>
     </button></li>`;
   };
   const waiting = new Map();
@@ -1191,42 +1194,117 @@ function renderTerminalCard(item, { stepped = false, primary = true } = {}) {
   </div>`;
 }
 
+/* ───────────── Decision card parts shared by this machine's and other machines' items ───────────── */
+function askBoxHtml(dm, kicker = tr('inbox.askKicker')) {
+  return dm.askText || dm.askHint ? `
+    <div class="decision-ask${dm.cardVariant === 'env' ? ' is-env' : ''}">
+      <p class="decision-ask-kicker">${h(kicker)}</p>
+      ${dm.askText ? `<p class="decision-ask-body">${h(dm.askText)}</p>` : ''}
+      ${dm.askHint ? `<p class="meta">${h(dm.askHint)}</p>` : ''}
+    </div>` : '';
+}
+
+function factsListHtml(facts) {
+  return facts.length ? `<dl class="decision-facts">
+    ${facts.map(f => `<div class="decision-fact"><dt>${h(f.label)}</dt><dd>${h(f.text)}</dd></div>`).join('')}
+  </dl>` : '';
+}
+
+// The AI's pick with its reason, what it takes for granted (each disputed in the reply box `inputId`, when there is one) and what is least sure.
+function recommendationHtml(dm, inputId) {
+  const rec = dm.recommendation;
+  if (!rec) return '';
+  return `<div class="pick" data-testid="recommendation-box">
+    <p class="pick-kicker">${h(tr('inbox.aiPick'))}</p>
+    <h3 class="pick-label" id="pick-label">${h(rec.label)}</h3>
+    ${rec.rationale ? `<p class="pick-why">${h(rec.rationale)}</p>` : ''}
+    ${rec.assumes?.length ? `<div class="pick-assumes">
+      <p class="pick-kicker">${h(tr('inbox.aiAssumes'))}</p>
+      <ul>${rec.assumes.map(a => `<li><span>${h(a)}</span>${inputId ? `<button type="button" class="btn btn-quiet btn-inline" data-action="dispute-assumption" data-input="${h(inputId)}" data-text="${h(a)}" aria-label="${h(tr('inbox.notTrueAria', { text: a }))}">${h(tr('inbox.notTrue'))}</button>` : ''}</li>`).join('')}</ul>
+    </div>` : ''}
+    ${rec.uncertain ? `
+      <details class="fold" data-keep="why" ${S.open.has('why') ? 'open' : ''}>
+        <summary><span>${h(tr('inbox.aiWhy'))}</span>${icon('down', 18, 'chev')}</summary>
+        <dl class="why">
+          <div><dt>${h(tr('inbox.aiUnsureDt'))}</dt><dd>${h(rec.uncertain)}</dd></div>
+        </dl>
+      </details>` : ''}
+  </div>`;
+}
+
+// Each choice with what it does, its pros and cons and the AI's pick; its own button sends it. Only when the brief
+// says what the choices do: otherwise the plain choice buttons stay.
+function optionCardsHtml(item, cards, action) {
+  if (!cards?.some(c => c.desc || c.pros.length || c.cons.length)) return '';
+  const titleId = `opt-title-${item.id.replace(/[^A-Za-z0-9_-]/g, '-')}`;
+  return `<section class="opt-cards" aria-labelledby="${h(titleId)}">
+    <h3 class="sub-title" id="${h(titleId)}">${h(tr('inbox.options'))}</h3>
+    <ol class="opt-list">${cards.map((c, i) => `<li><article class="opt-card${c.recommended ? ' is-recommended' : ''}">
+      <h4 class="opt-label"><span class="opt-letter" aria-hidden="true">${String.fromCharCode(65 + i)}</span><span class="opt-name">${h(c.label)}</span>${c.recommended ? `<span class="opt-rec">${h(tr('inbox.optRecommended'))}</span>` : ''}</h4>
+      ${c.desc ? `<p class="opt-desc">${h(c.desc)}</p>` : ''}
+      ${c.pros.length || c.cons.length ? `<dl class="opt-trade">
+        ${c.pros.length ? `<div class="is-pro"><dt>${h(tr('inbox.optPros'))}</dt><dd>${c.pros.map(x => h(x)).join(' · ')}</dd></div>` : ''}
+        ${c.cons.length ? `<div class="is-con"><dt>${h(tr('inbox.optCons'))}</dt><dd>${c.cons.map(x => h(x)).join(' · ')}</dd></div>` : ''}
+      </dl>` : ''}
+      <button type="button" class="btn${c.recommended ? ' btn-primary' : ''}" data-action="${h(action)}" data-id="${h(item.id)}" data-opt="${h(c.value)}" aria-label="${h(tr('inbox.optSendAria', { label: c.label }))}">${icon('check', 16)}<span>${h(tr('inbox.optSend'))}</span></button>
+    </article></li>`).join('')}</ol>
+  </section>`;
+}
+
+// Another machine's item, as this machine's card shows its own: what is asked, the facts, the pictures, the AI's
+// pick and the choices, read from that machine's brief. Gates, commands, factory and prototype items stay there.
 function renderPeerDetail(item) {
   const host = $('#decision');
   if (!host || !item) return;
   const { machine, answerHere } = item.peer;
-  const asked = item.waiting || item.sdlc?.action || '';
-  const choices = Array.isArray(item.choices) ? item.choices : [];
+  const entry = S.artifacts.get(item.id);
+  const art = entry?.data || null;
   const gate = item.turn?.gate || '';
+  const dm = decisionModelFor(item, { art, gate });
+  // At a gate a reply here is feedback, not approval (the note says so); approval stays on that machine.
+  const canAnswer = answerHere;
+  const optionHtml = canAnswer ? optionCardsHtml(item, dm.optionCards, 'peer-reply') : '';
+  const choiceHtml = canAnswer && !optionHtml ? dm.choiceButtons.map(c => `<button type="button" class="btn${c.isPrimary ? ' btn-primary btn-lg' : ''}" data-action="peer-reply" data-id="${h(item.id)}" data-opt="${h(c.value)}">${c.isPrimary ? icon('check', 18) : ''}<span>${h(c.label)}</span></button>`).join('') : '';
+  const suggestHtml = canAnswer && !dm.choiceButtons.length && dm.suggestText ? `<button type="button" class="btn btn-primary btn-lg" data-action="peer-reply" data-id="${h(item.id)}" data-opt="${h(dm.suggestText)}">${icon('check', 18)}<span>${h(dm.suggestButtonLabel)}</span></button>` : '';
   const recent = (Array.isArray(item.events) ? item.events : []).slice(-6).reverse();
   const historyKey = `peer-history:${item.id}`;
+  const docKey = `peer-doc:${item.id}`;
   preserve(host, () => {
     host.innerHTML = `
       <div class="meta-line">
-        <span class="mono">${h(machine)}</span>
+        <span class="peer-machine">${icon('cpu', 14)}<span>${h(machine)}</span></span>
         <span class="sep mono">${h(item.peer.id)}</span>
         ${item.project ? `<span class="sep">${h(item.project.split(/[\\/]/).pop())}</span>` : ''}
+        <span class="sep">${h(dm.modeTag || dm.kindLabel)}</span>
       </div>
-      <h2 class="question" id="decision-q" tabindex="-1">${h(item.title)}</h2>
-      ${asked ? `<div class="decision-ask"><p class="decision-ask-kicker">${h(tr('inbox.askKicker'))}</p><p class="decision-ask-body">${h(asked)}</p></div>` : ''}
-      ${!answerHere ? `<p class="meta" role="note">${h(tr('peers.answerThere', { machine }))}</p>` : `
-        ${gate ? `<p class="meta" role="note">${h(tr('peers.approveThere', { machine }))}</p>` : ''}
-        ${choices.length || item.suggest ? `<div class="actions" role="group" aria-label="${h(tr('inbox.actionsAria'))}">
-          ${choices.map((c, i) => `<button type="button" class="btn${item.pick === i + 1 ? ' btn-primary btn-lg' : ''}" data-action="peer-reply" data-id="${h(item.id)}" data-opt="${h(c)}">${item.pick === i + 1 ? icon('check', 18) : ''}<span>${h(c)}</span></button>`).join('')}
-          ${!choices.length && item.suggest ? `<button type="button" class="btn btn-primary btn-lg" data-action="peer-reply" data-id="${h(item.id)}" data-opt="${h(item.suggest)}">${icon('check', 18)}<span>${h(item.suggest)}</span></button>` : ''}
-        </div>` : ''}
+      <h2 class="question" id="decision-q" tabindex="-1"${dm.rawTitle ? ` title="${h(dm.rawTitle)}"` : ''}>${h(dm.headline)}</h2>
+      ${askBoxHtml(dm)}
+      ${factsListHtml(dm.contextFacts)}
+      ${evidenceGalleryHtml(evidenceFor(item), { heading: tr('ev.title') })}
+      ${entry?.loading && !art ? `<p class="meta" role="status">${h(tr('peers.docLoading', { machine }))}</p>` : ''}
+      ${entry?.error ? `<p class="meta" role="status">${h(tr('peers.docFailed', { machine, err: entry.error }))}</p>` : ''}
+      ${recommendationHtml(dm, canAnswer ? 'peer-reply-input' : '')}
+      ${!answerHere ? `<p class="meta" role="note">${h(tr('peers.answerThere', { machine }))}</p>` : gate ? `<p class="meta" role="note">${h(tr('peers.approveThere', { machine }))}</p>` : ''}
+      ${optionHtml}
+      ${choiceHtml || suggestHtml ? `<div class="actions" role="group" aria-label="${h(tr('inbox.actionsAria'))}">${choiceHtml}${suggestHtml}</div>` : ''}
+      ${canAnswer ? `
         <div class="composer-box">
           <form class="field-row" data-form="peer-reply" data-id="${h(item.id)}" novalidate>
             <label class="vh" for="peer-reply-input">${h(tr('inbox.replyLabel'))}</label>
             <input id="peer-reply-input" autocomplete="off" placeholder="${h(tr('inbox.replyPlaceholder'))}">
             <button type="submit" class="btn">${icon('send', 18)}<span>${h(tr('send'))}</span></button>
           </form>
-        </div>`}
+        </div>` : ''}
+      ${art?.markdown ? `<details class="fold" data-keep="${h(docKey)}" ${gate || S.open.has(docKey) ? 'open' : ''}>
+        <summary><span>${h(tr(gate ? 'peers.gateDoc' : 'peers.fullDoc'))}</span>${icon('down', 16, 'chev')}</summary>
+        <div class="doc">${renderMarkdown(art.markdown)}</div>
+      </details>` : ''}
       ${recent.length ? `<details class="fold" data-keep="${h(historyKey)}" ${S.open.has(historyKey) ? 'open' : ''}>
         <summary><span>${h(tr('peers.history'))}</span>${icon('down', 16, 'chev')}</summary>
         <ul class="meta">${recent.map(e => `<li><span class="mono">${h(e.at)} ${h(e.who)}</span> ${h(e.what)}</li>`).join('')}</ul>
       </details>` : ''}`;
   });
+  hydrateEvidenceImages(host);
 }
 
 function renderDecisionDetail(item) {
@@ -1259,10 +1337,8 @@ function renderDecisionDetail(item) {
     <ol class="dec-progress" aria-label="${h(tr('inbox.progressAria'))}">
       ${dm.stageProgress.steps.map(st => `<li class="dec-step is-${st.state}"><span class="dec-step-dot" aria-hidden="true"></span><span>${h(st.label)}</span></li>`).join('')}
     </ol>` : '';
-  const factsHtml = dm.contextFacts.length ? `
-    <dl class="decision-facts">
-      ${dm.contextFacts.map(f => `<div class="decision-fact"><dt>${h(f.label)}</dt><dd>${h(f.text)}</dd></div>`).join('')}
-    </dl>` : '';
+  const factsHtml = factsListHtml(dm.contextFacts);
+  const optionHtml = isGateAction ? '' : optionCardsHtml(item, dm.optionCards, 'pick-choice');
   const evGalleryHtml = evidenceGalleryHtml(allEvImgs, { heading: tr('ev.title') });
   const jKey = ticketOf(item) || item?.link?.label || ti?.label || '';
   const hasJudgeHumanNeeded = Boolean(judgeVerdictsForKey(S.feed, jKey)[0]?.humanNeeded);
@@ -1285,17 +1361,9 @@ function renderDecisionDetail(item) {
       <h2 class="question" id="decision-q" tabindex="-1"${dm.rawTitle ? ` title="${h(dm.rawTitle)}"` : ''}>${h(dm.headline)}</h2>
       ${prototypeWorkerNotice(item)}
 
-      ${dm.askText || dm.askHint ? `
-        <div class="decision-ask${dm.cardVariant === 'env' ? ' is-env' : ''}">
-          <p class="decision-ask-kicker">${h(askKicker)}</p>
-          ${dm.askText ? `<p class="decision-ask-body">${h(dm.askText)}</p>` : ''}
-          ${dm.askHint ? `<p class="meta">${h(dm.askHint)}</p>` : ''}
-        </div>` : ''}
+      ${askBoxHtml(dm, askKicker)}
 
-      ${!dm.compactContext && dm.contextFacts.length ? `
-        <dl class="decision-facts">
-          ${dm.contextFacts.map(f => `<div class="decision-fact"><dt>${h(f.label)}</dt><dd>${h(f.text)}</dd></div>`).join('')}
-        </dl>` : ''}
+      ${!dm.compactContext ? factsHtml : ''}
 
       ${evidenceGalleryHtml(evImgs, { heading: tr('ev.title') })}
 
@@ -1310,19 +1378,8 @@ function renderDecisionDetail(item) {
           ${dm.replyLoop.latestAgentNote ? `<p class="meta">${h(tr('inbox.loop.agentNote', { note: dm.replyLoop.latestAgentNote }))}</p>` : ''}
         </div>` : ''}
 
-      ${dm.recommendation ? `
-        <div class="pick" data-testid="recommendation-box">
-          <p class="pick-kicker">${h(tr('inbox.aiPick'))}</p>
-          <h3 class="pick-label" id="pick-label">${h(dm.recommendation.label)}</h3>
-          ${dm.recommendation.rationale ? `<p class="pick-why">${h(dm.recommendation.rationale)}</p>` : ''}
-          ${dm.recommendation.uncertain ? `
-            <details class="fold" data-keep="why" ${S.open.has('why') ? 'open' : ''}>
-              <summary><span>${h(tr('inbox.aiWhy'))}</span>${icon('down', 18, 'chev')}</summary>
-              <dl class="why">
-                <div><dt>${h(tr('inbox.aiUnsureDt'))}</dt><dd>${h(dm.recommendation.uncertain)}</dd></div>
-              </dl>
-            </details>` : ''}
-        </div>` : ''}
+      ${recommendationHtml(dm, 'inbox-reply-input')}
+      ${optionHtml}
 
       ${local.jobs(item.id)}
       ${dm.needsSuggestion ? renderSuggestionBox(item) : ''}
@@ -1342,7 +1399,7 @@ function renderDecisionDetail(item) {
         ${dm.manualMessage ? `
           <button type="button" class="btn${!isGateAction && !dm.hasCommand ? ' btn-primary btn-lg' : ''}" data-testid="btn-delegate-message" data-action="delegate-message" data-id="${h(item.id)}" data-recipient="${h(dm.manualMessage.recipient)}" data-channel="${h(dm.manualMessage.channel)}">${icon('send', 18)}<span>${h(tr('inbox.delegateMsgBtn'))}</span></button>
         ` : ''}
-        ${!isGateAction && dm.choiceButtons.length ? dm.choiceButtons.map(c => {
+        ${!isGateAction && dm.choiceButtons.length && !optionHtml ? dm.choiceButtons.map(c => {
           const primary = c.isPrimary && !dm.hasCommand && !dm.manualMessage;
           return `<button type="button" class="btn${primary ? ' btn-primary btn-lg' : ''}" data-action="pick-choice" data-id="${h(item.id)}" data-opt="${h(c.value)}">${primary ? icon('check', 18) : ''}<span>${h(c.label)}</span></button>`;
         }).join('') : ''}
@@ -1399,6 +1456,12 @@ function renderDecisionDetail(item) {
 }
 
 /* ───────────── Evidence screenshots: gallery + lightbox ───────────── */
+function base64Bytes(data) {
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(data);
+  const text = atob(data), bytes = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i += 1) bytes[i] = text.charCodeAt(i);
+  return bytes;
+}
 // The authenticated blob URL of one evidence picture; fetched once and shared by thumbnails and the lightbox.
 function evidenceBlobUrl(id, src) {
   const key = `${id}::${src}`;
@@ -1406,8 +1469,13 @@ function evidenceBlobUrl(id, src) {
   if (cached) return Promise.resolve(cached);
   if (S.evidenceFetches.has(key)) return S.evidenceFetches.get(key);
   const headers = AUTH_TOKEN ? { 'X-Todo-Token': AUTH_TOKEN } : {};
-  const job = fetch(`/api/evidence?id=${encodeURIComponent(id)}&src=${encodeURIComponent(src)}`, { headers })
-    .then(res => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.blob(); })
+  const peer = peerItemByKey(id)?.peer;
+  const picture = peer
+    ? api('/api/peers', { method: 'POST', body: { op: 'evidence', machine: peer.machine, id: peer.id, src } })
+      .then(({ type, data }) => new Blob([base64Bytes(data)], { type }))
+    : fetch(`/api/evidence?id=${encodeURIComponent(id)}&src=${encodeURIComponent(src)}`, { headers })
+      .then(res => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.blob(); });
+  const job = picture
     .then(blob => { const url = URL.createObjectURL(blob); S.evidenceBlobs.set(key, url); return url; })
     .finally(() => S.evidenceFetches.delete(key));
   S.evidenceFetches.set(key, job);
@@ -1437,6 +1505,8 @@ function evidenceSiblings(item) {
 }
 function evidenceFor(item) {
   if (!item) return [];
+  // Another machine's item shows its own brief's pictures only; this machine's cards are not its siblings.
+  if (item.peer) return collectEvidenceItems(item, S.artifacts.get(item.id)?.data || null, []);
   const sibs = evidenceSiblings(item);
   for (const sib of sibs) if (sib.brief) ensureArtifact(sib.id);
   return collectEvidenceItems(item, S.artifacts.get(item.id)?.data || null,
@@ -5010,6 +5080,16 @@ const ACTIONS = {
 
   /* Decision Inbox */
   'peer-reply': async el => { await sendPeerReply(el.dataset.id, el.dataset.opt); },
+  'dispute-assumption': el => {
+    if (el.dataset.input === 'inbox-reply-input' && !$('#inbox-reply-input')) { stashInboxDrafts(true); S.inbox.mode = 'reply'; renderInbox(); }
+    const input = $(`#${el.dataset.input}`);
+    if (!input) return;
+    // Added after what is already typed, so a draft or an earlier assumption stays.
+    const said = tr('inbox.notTrueReply', { text: el.dataset.text });
+    input.value = input.value.trim() ? `${input.value.trimEnd()} ${said}` : said;
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  },
   'select-decision': el => {
     const switched = el.dataset.id !== S.inbox.id;
     if (switched) stashInboxDrafts(true);

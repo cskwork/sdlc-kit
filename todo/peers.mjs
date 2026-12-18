@@ -2,7 +2,8 @@
 // (todo/app/server/src/lib.rs). Each machine keeps its own todo.md; this reads and answers it there through
 // `hc exec --on <machine>`, so it needs no open port and no token on either side.
 //   request --file <todo.md> <kit>   the board's server, a JSON request on stdin:
-//                                    {"op":"list"} or {"op":"reply","machine","id","version","text"}
+//                                    {"op":"list"}, {"op":"reply","machine","id","version","text"},
+//                                    {"op":"document","machine","id"} or {"op":"evidence","machine","id","src"}
 //   peer                             run on the other machine by `request`, the same ops on its own list.
 // The board's server alone calls these: an agent answers with `answer`, never with a human reply (AGENT.md).
 // todo-peers.json beside todo.md picks the machines: {"machines": ["name", {"name": "pc", "kit": "/abs/sdlc-kit", "todo": "/abs/todo.md"}]};
@@ -10,14 +11,22 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import * as core from './core.mjs';
+import { evidence, readDocument } from './documents.mjs';
 import { statusOf } from './status.mjs';
-import { bad, errorText, hcJson, readWake, runBridge, wake } from './wake.mjs';
+import { bad, errorText, hcJson, itemPattern, readWake, runBridge, wake } from './wake.mjs';
 
 const kitRoot = fileURLToPath(new URL('../', import.meta.url));
+const execute = promisify(execFile);
 const machinePattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const bodyLimit = 64 * 1024;
+// A picture crosses hc as base64 inside base64 JSON; both bridges cap a reply at 8 MB.
+const pictureLimit = 4 * 1024 * 1024;
+const validId = id => typeof id === 'string' && itemPattern.test(id);
+const textArg = value => typeof value === 'string' && value.length > 0 && value.length <= 4096 && !/[\r\n\0]/.test(value);
 // The board shows the last few events of another machine's item.
 const keptEvents = 6;
 const peersPath = (file = core.todoPath()) => path.join(path.dirname(file), 'todo-peers.json');
@@ -40,6 +49,27 @@ async function peerReply(file, { id, version, text }, kit = kitRoot) {
   if (!answerHere(item)) throw bad(409, 'answer this item on its own machine');
   await core.reply(file, id, text.trim(), version);
   return { ok: true, kit, wake: readWake(file)[id] || null };
+}
+
+function openItem(file, id) {
+  if (!validId(id)) throw bad(400, 'invalid id');
+  const item = core.load(file).items.find(candidate => candidate.id === id);
+  if (!item || item.done) throw bad(409, 'This item changed. Reload and try again.');
+  return item;
+}
+
+// The item's brief or sdlc work document, as this machine's own board shows it (/api/artifact).
+async function peerDocument(file, { id }, kit = kitRoot) {
+  const { gate, markdown, sha } = await readDocument(file, () => openItem(file, id), kit, execute);
+  return { gate, markdown, sha };
+}
+
+// A picture the item's brief names on its Evidence line, as base64.
+function peerEvidence(file, { id, src }) {
+  if (!textArg(src)) throw bad(400, 'invalid picture');
+  const { type, bytes } = evidence(openItem(file, id), src);
+  if (bytes.length > pictureLimit) throw bad(413, 'picture too large to send to another machine');
+  return { type, data: bytes.toString('base64') };
 }
 
 function readConfig(file) {
@@ -101,10 +131,26 @@ export async function peersRequest(file, request, { kit = kitRoot, searchPath = 
       } catch (error) { return { ...shown, items: [], error: error.message }; }
     })) };
   }
-  if (request?.op === 'reply') {
+  const named = async () => {
     if (!machinePattern.test(request.machine || '')) throw bad(400, 'invalid machine');
     const machine = (await machines(file, searchPath)).find(candidate => candidate.name === request.machine);
     if (!machine) throw bad(404, 'unknown machine');
+    return machine;
+  };
+  if (request?.op === 'document') {
+    if (!validId(request.id)) throw bad(400, 'invalid id');
+    const value = await onMachine(await named(), { op: 'document', id: request.id }, { searchPath, timeout: 30 });
+    if (typeof value.markdown !== 'string' || typeof value.sha !== 'string') throw bad(502, 'invalid answer from the machine');
+    return { gate: typeof value.gate === 'string' ? value.gate : '', markdown: value.markdown, sha: value.sha };
+  }
+  if (request?.op === 'evidence') {
+    if (!validId(request.id) || !textArg(request.src)) throw bad(400, 'invalid picture');
+    const value = await onMachine(await named(), { op: 'evidence', id: request.id, src: request.src }, { searchPath });
+    if (!/^image\/(?:png|jpeg|gif|webp)$/.test(value.type) || typeof value.data !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(value.data)) throw bad(502, 'invalid answer from the machine');
+    return { type: value.type, data: value.data };
+  }
+  if (request?.op === 'reply') {
+    const machine = await named();
     const { id, version, text } = request;
     const answered = await onMachine(machine, { op: 'reply', id, version, text }, { searchPath });
     // The agent there waits in a terminal of that machine: hc reaches it as `<machine>/<terminal>`.
@@ -137,6 +183,8 @@ async function main() {
   if (action === 'peer') {
     if (body.op === 'list') return peerList();
     if (body.op === 'reply') return peerReply(core.todoPath(), body);
+    if (body.op === 'document') return peerDocument(core.todoPath(), body);
+    if (body.op === 'evidence') return peerEvidence(core.todoPath(), body);
     throw bad(400, 'invalid peers operation');
   }
   if (action !== 'request' || flag !== '--file' || !file || !kit) throw bad(400, 'invalid peers arguments');

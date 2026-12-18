@@ -1141,7 +1141,7 @@ test('evidence gallery opens a CSP-clean lightbox; scroll stays put across tabs 
   assert.match(app, /lb\?\.open[\s\S]{0,200}ArrowLeft[\s\S]{0,200}lightboxStep/, 'arrow keys page the open lightbox');
   // Decision detail shows the gallery beside the facts and the overview drops the dead-text Evidence line.
   const detail = app.slice(app.indexOf('function renderDecisionDetail('), app.indexOf('function hydrateEvidenceImages('));
-  assert.match(detail, /<\/dl>` : ''\}\n\n\s*\$\{evidenceGalleryHtml\(evImgs/);
+  assert.match(detail, /\$\{!dm\.compactContext \? factsHtml : ''\}\n\n\s*\$\{evidenceGalleryHtml\(evImgs/);
   const panel = app.slice(app.indexOf('function renderEvidencePanel('), app.indexOf('const SDLC_PHASES'));
   assert.match(panel, /stripAtAGlanceEvidenceLine\(plain\)/);
   assert.doesNotMatch(panel, /evidence-grid|evidenceGalleryHtml/, 'one gallery per view');

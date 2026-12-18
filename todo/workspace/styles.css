@@ -612,6 +612,35 @@ dialog[open]:where(:not([data-closing])) {
 .pick-label { font-size: 19px; font-weight: 650; margin-block: 4px 6px; }
 .pick-why { color: var(--ink); max-inline-size: 65ch; }
 .pick .fold { margin-block-start: 10px; }
+.pick-assumes { display: grid; gap: 4px; margin-block-start: 12px; }
+.pick-assumes ul { display: grid; gap: 4px; padding-inline-start: 20px; }
+.pick-assumes li { list-style: disc; line-height: 1.55; }
+.pick-assumes li .btn-inline { margin-inline-start: 6px; }
+/* Choices with what each does: the AI's pick only changes its border color, so nothing moves. */
+.opt-cards { display: grid; gap: 10px; margin-block-start: 18px; }
+.opt-list { display: grid; gap: 10px; padding: 0; margin: 0; list-style: none; }
+.opt-card {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; align-items: start;
+  padding: 14px 18px; border-radius: var(--r); background: var(--raised); border: 2px solid var(--plate);
+}
+.opt-card.is-recommended { border-color: var(--accent-fill); }
+.opt-card > :not(.btn) { grid-column: 1; }
+.opt-card > .btn { grid-column: 2; grid-row: 1 / span 3; align-self: center; }
+.opt-label { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 17px; font-weight: 650; line-height: 1.4; }
+.opt-letter {
+  display: inline-grid; place-items: center; inline-size: 24px; block-size: 24px; border-radius: 6px;
+  background: var(--plate); color: var(--ink-2); font-size: 13px; font-weight: 650;
+}
+.opt-rec { padding: 2px 8px; border-radius: 999px; background: var(--accent-tint); color: var(--accent-text); font-size: 13px; font-weight: 600; }
+.opt-desc { line-height: 1.6; color: var(--ink); max-inline-size: 65ch; }
+.opt-trade { display: grid; gap: 4px; font-size: 15px; line-height: 1.5; }
+.opt-trade > div { display: grid; grid-template-columns: 3.5em minmax(0, 1fr); gap: 8px; }
+.opt-trade dt { font-weight: 600; color: var(--ink-2); }
+@container (max-width: 520px) {
+  .opt-card { grid-template-columns: minmax(0, 1fr); }
+  .opt-card > .btn { grid-column: 1; grid-row: auto; justify-self: start; }
+}
+.peer-machine { display: inline-flex; align-items: center; gap: 4px; font-family: var(--mono); }
 .why { display: grid; gap: 14px; padding-block-start: 4px; }
 .why dt { font-size: 14px; font-weight: 600; color: var(--ink-2); }
 .why dd { margin-block-start: 2px; }
