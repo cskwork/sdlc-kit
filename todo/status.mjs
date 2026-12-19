@@ -1,5 +1,13 @@
 // Who acts next on an item, shared by the TUI and the web page. Labels live in locales as `status.<kind>`.
-export const gateOf = item => item.sdlc?.state === 'NEEDS-HUMAN' && item.sdlc.action?.match(/\bapprove (intent|plan)\b/)?.[1] || '';
+// The person's turn to approve: sdlc asks them (NEEDS-HUMAN), or leaves the gate to an agent (READY … approve <gate>
+// --agent) that may not approve and asked them for it with `wait` (`approve intent?`, or in Korean 승인). Either way the
+// board offers it. Other READY actions that end in an approval (edit PLAN.md first, re-scout) are the agent's work,
+// and a wait about something else (a factory hold, another question) stays a question shown as asked.
+const AGENT_GATE = /\bapprove (intent|plan) --agent\b/;
+const ASKS_APPROVAL = /approv|승인/i;
+export const approvalTurn = item => item.sdlc?.state === 'NEEDS-HUMAN' || item.sdlc?.state === 'READY' &&
+  item.status === 'waiting' && ASKS_APPROVAL.test(item.waiting || '') && AGENT_GATE.test(item.sdlc.action || '');
+export const gateOf = item => approvalTurn(item) && item.sdlc.action?.match(/\bapprove (intent|plan)\b/)?.[1] || '';
 export function statusOf(item) {
   if (item.done) return { actor: 'done', kind: 'done' };
   // A block the human asked an agent to fix waits for that agent, like an unread reply.

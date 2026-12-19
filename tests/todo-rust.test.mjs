@@ -41,8 +41,8 @@ function list(r) {
     for (let n = r.int(12); n > 0; n--) item.push(r.pick([
       () => `  - project: ${r.pick(['~', '~/code', '/abs/한글', './rel', 'C:\\x', 'C:', '\\\\srv', 'rel/x', ''])}`,
       () => `  - link: [${r.pick(['', ' ', 'label', 'a](b', '한글'])}](${r.pick(urls)})${r.pick(['', '', 'x'])}`,
-      () => `  - sdlc: ${r.pick(['', 'slug', 'other-slug'])}${r.pick(['', ' · intent', ' · build · READY', ' · plan · NEEDS-HUMAN — approve plan --human', ' · build · BLOCKED — why — more · x', ' · '])}`,
-      () => `  - waiting: ${r.pick(words)}`, () => `  - others: ${r.pick(words)}`, () => `  - brief: ${r.pick(['/a.md', 'rel.md', ''])}`,
+      () => `  - sdlc: ${r.pick(['', 'slug', 'other-slug'])}${r.pick(['', ' · intent', ' · build · READY', ' · plan · NEEDS-HUMAN — approve plan --human', ' · intent · READY — intent not approved; approve intent --agent', ' · plan · READY — re-scout (S3), update PLAN.md, approve plan', ' · build · BLOCKED — why — more · x', ' · '])}`,
+      () => `  - waiting: ${r.pick([...words, 'approve intent?', 'Approve plan', '승인 버튼', 'Local delivery only'])}`, () => `  - others: ${r.pick(words)}`, () => `  - brief: ${r.pick(['/a.md', 'rel.md', ''])}`,
       () => `  - repos: ${r.pick(['web-api, admin', 'a a,b', '-bad ok', '', 'x'.repeat(101)])}`, () => `  - choices: ${r.pick(['a | b', '|', 'a||b', '1|2|3|4|5|6|7', ' 한 | 글 '])}`,
       () => `  - pick: ${r.pick(['1', '02', '9', '0', 'x', '', ' 1 ', '99999999999999999999'])}`, () => `  - suggest: ${r.pick(words)}`, () => `  - run: ${r.pick(words)}`,
       () => `  - exec: ${r.pick(execs)}`, () => `  - execResult: ${r.pick(results)}`, () => r.pick(['  - pin: yes', '  - pin: no', '  - pin: yes ']),

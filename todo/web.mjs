@@ -833,6 +833,10 @@ export async function startWeb({ file = core.todoPath(), kit = defaultKit, port 
             const store = await projectStore(item, kit, statusRunner);
             await execute('bash', [path.join(kit, 'sdlc.sh'), 'approve', body.gate, item.sdlc.slug, '--human', words, '--sha', body.sha], { cwd: path.dirname(store) });
           } catch (error) { fail(409, error.stderr || error.message); }
+          // At a gate sdlc leaves to an agent, the agent's wait asked for this approval, so the approval answers it (its
+          // suggested reply and command too). A wait beside a NEEDS-HUMAN gate is a question of its own, and a command
+          // left for the person to run (exec) is theirs still: both stay.
+          if (item.sdlc.state !== 'NEEDS-HUMAN') { item.waiting = ''; item.suggest = ''; item.run = ''; }
           item.events.push({ at: core.stamp(), who: 'human', what: `approved ${body.gate} — "${words}"` });
         }, body.version ?? null);
         await core.sync(file, { kit });

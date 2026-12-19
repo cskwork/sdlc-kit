@@ -1834,3 +1834,20 @@ test('linked assignments retain the original id through start, progress, reply, 
   await core.done(file,original.id,'verified');
   assert.equal(core.load(file).items.find(i=>i.done).id,original.id);
 });
+
+test("approval turn: an item waiting at sdlc's agent-approvable gate is the person's to approve; not waiting, it is the agent's", () => {
+  const sdlc = { slug: 's', phase: 'intent', state: 'READY', action: 'intent not approved; approve intent --agent' };
+  assert.deepEqual(statusOf({ status: 'waiting', sdlc, waiting: 'approve intent?', events: [] }), { actor: 'you', kind: 'approve-intent', gate: 'intent' });
+  assert.deepEqual(statusOf({ status: 'workable', sdlc, events: [] }), { actor: 'agent', kind: 'agent' });
+  assert.equal(statusOf({ status: 'waiting', sdlc: { ...sdlc, action: 'build it' }, waiting: 'which env?', events: [] }).kind, 'answer');
+  // Only sdlc's agent gate with the agent's own wait: a READY action that ends in an approval, or a command left to run, is not one.
+  for (const action of ['re-scout (S3), update PLAN.md, approve plan', 'edit PLAN.md: risks; then approve plan --human', 'approve intent --agentx'])
+    assert.equal(statusOf({ status: 'waiting', sdlc: { ...sdlc, action }, waiting: 'which env?', events: [] }).kind, 'answer', action);
+  assert.equal(statusOf({ status: 'waiting', sdlc, exec: { argv: ['true'] }, events: [] }).kind, 'answer', 'an exec without a wait');
+  // The wait must ask for the approval: a factory hold or another question keeps its own card and text.
+  for (const waiting of ['Local delivery only', 'Confirm plan in Automation', 'which env should QA use?'])
+    assert.equal(statusOf({ status: 'waiting', sdlc, waiting, events: [] }).kind, 'answer', waiting);
+  assert.equal(statusOf({ status: 'waiting', sdlc, waiting: '의도(O1–O5) 승인은 답글로 처리되지 않습니다. 보드 승인 버튼을 눌러 주세요.', events: [] }).kind, 'approve-intent');
+  assert.equal(statusOf({ status: 'waiting', sdlc, waiting: 'Please APPROVE the intent', events: [] }).kind, 'approve-intent');
+  assert.equal(statusOf({ status: 'waiting', sdlc: { ...sdlc, state: 'NEEDS-HUMAN', action: 'approve plan --human' }, events: [] }).gate, 'plan');
+});

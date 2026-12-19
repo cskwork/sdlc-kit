@@ -731,6 +731,43 @@ test('R7 B1: unrelated item edits keep the shown version usable', async t => {
   assert.ok(core.load(ctx.file).items.find(item => item.title === 'Keep').done);
 });
 
+test("an agent-approvable gate the item waits on is the person's: its document is approvable and approval runs --human", async t => {
+  const ctx = await web(t);
+  const stub = join(ctx.root, 'kit'), calls = join(stub, 'calls');
+  mkdirSync(stub);
+  writeFileSync(join(stub, 'sdlc.sh'), `printf '%s\\n' "$1\${4:+ $4}" >> "$(dirname "$0")/calls"
+if [ "$1" = status ]; then
+  printf '{"store":"%s/.sdlc","features":[{"slug":"probe","phase":"intent","state":"READY","action":"intent not approved; approve intent --agent"}]}\\n' "$PWD"
+fi
+`);
+  const server = await startWeb({ file: ctx.file, kit: stub, onUrl() {}, feed: join(ctx.root, 'feed.json') });
+  t.after(() => server.close());
+  const url = new URL(server.url), token = new URLSearchParams(url.hash.slice(1)).get('t');
+  const target = { ...ctx, url, token };
+  const dir = project(ctx.root), folder = feature(dir, 'probe');
+  const item = await core.add(ctx.file, 'Agent may not approve', { project: dir, slug: 'probe' });
+  const before = await request(target, `/api/artifact?id=${item.id}`);
+  assert.equal(before.status, 200, before.text);
+  assert.equal(before.json.gate, '', "not waiting: the agent's own gate, shown read-only");
+  await core.wait(ctx.file, item.id, 'approve intent?', { suggest: 'approve the intent' });
+  const listed = core.load(ctx.file); listed.items[0].run = 'sdlc.sh approve intent probe --human ok'; writeFileSync(ctx.file, core.serialize(listed));
+  const shown = await request(target, `/api/artifact?id=${item.id}`);
+  assert.equal(shown.status, 200, shown.text);
+  assert.equal(shown.json.gate, 'intent');
+  assert.equal(shown.json.markdown, readFileSync(join(folder, 'intent.md'), 'utf8'));
+  const model = core.load(ctx.file), version = core.itemVersion(model.items[0], model);
+  writeFileSync(calls, '');
+  const response = await request(target, '/api/approve', { method: 'POST', body: { id: item.id, version, gate: 'intent', sha: shown.json.sha } });
+  assert.equal(response.status, 200, response.text);
+  assert.deepEqual(readFileSync(calls, 'utf8').trim().split(/\r?\n/), ['status', 'approve --human', 'status'], 'the approval is the human\'s');
+  const after = core.load(ctx.file).items[0];
+  assert.ok(after.events.some(e => e.who === 'human' && e.what.startsWith('approved intent — ')));
+  assert.equal(after.waiting || '', '', 'the approval answers the wait that asked for it');
+  assert.equal(after.suggest || '', '');
+  assert.equal(after.run || '', '');
+  assert.notEqual(after.status, 'waiting', 'the turn goes back to the agent');
+});
+
 test('M: approval resolves its store, runs one authoritative approve and refreshes status', async t => {
   const ctx = await web(t);
   const stub = join(ctx.root, 'kit'), calls = join(stub, 'calls');

@@ -1,0 +1,9 @@
+# sdlc-kit v3.29.1
+
+Approval items no longer pile up replies. When a project's `human_gates` leaves a gate to agents, sdlc says `READY — intent not approved; approve intent --agent`. An agent that may not approve asked the person with `wait`, but the board showed only a reply box, so the person replied "approved" again and again (one item collected 24 replies) and nothing moved: a reply is not an approval.
+
+- The board now treats such an item as the person's approval: when sdlc's action is `approve <gate> --agent` and the agent's open wait asks for that approval (its text says approve or 승인), the card shows the intent or plan document and an Approve button, and approval runs `sdlc.sh approve <gate> <slug> --human … --sha …` as for a NEEDS-HUMAN gate. Other READY actions that end in an approval (edit PLAN.md first, re-scout after Evidence) stay the agent's work, and a wait about something else (a factory hold such as `Local delivery only`, another question) or a command left to run (`exec`) keeps its own card. One rule (`approvalTurn` in `todo/status.mjs`, `gate_of` in the Rust server) decides it for the list, the document and the approval.
+- That approval answers the agent's wait: the wait, its suggested reply and suggested command (`run`) go, and the turn goes back to the agent. A command left for the person to run (`exec`) stays. Beside a NEEDS-HUMAN gate a wait is a question of its own and stays, as before.
+- `todo/AGENT.md`: when sdlc says `approve <gate> --agent` but you may not approve, run `wait <id> "approve <gate>?"` and stop.
+
+Tests: status unit test for the new turn and the READY actions that are not one; web test on both servers (document is approvable once the item waits, approval runs `--human`, the wait is cleared); the Rust parity fuzz now generates both kinds of READY action.

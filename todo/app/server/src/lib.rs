@@ -825,8 +825,25 @@ fn turn(item: &Item, working: bool) -> Json {
     }
 }
 /// The gate an item waits at. The page's turn takes one space after "approve", the approval any blank.
+/// approvalTurn in todo/status.mjs: sdlc asks the person (NEEDS-HUMAN), or leaves the gate to an agent
+/// (READY … approve <gate> --agent) that may not approve and asked them with `wait`.
 fn gate_of(item: &Item, one_space: bool) -> &'static str {
-    match &item.sdlc { Some(s) if s.state == "NEEDS-HUMAN" => js::gate(&s.action, one_space), _ => "" }
+    match &item.sdlc {
+        Some(s) if s.state == "NEEDS-HUMAN" || (s.state == "READY" && item.status == Status::Waiting && asks_approval(&item.waiting) && agent_gate(&s.action)) => {
+            js::gate(&s.action, one_space)
+        }
+        _ => "",
+    }
+}
+/// `/approv|승인/i` in todo/status.mjs: the agent's wait asks for the approval.
+fn asks_approval(waiting: &str) -> bool { waiting.to_ascii_lowercase().contains("approv") || waiting.contains("승인") }
+/// `/\bapprove (intent|plan) --agent\b/` in todo/status.mjs: sdlc leaves the gate to an agent.
+fn agent_gate(action: &str) -> bool {
+    let word = |b: Option<&u8>| b.is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
+    let bytes = action.as_bytes();
+    ["approve intent --agent", "approve plan --agent"].iter().any(|needle| {
+        action.match_indices(needle).any(|(at, _)| (at == 0 || !word(bytes.get(at - 1))) && !word(bytes.get(at + needle.len())))
+    })
 }
 
 /// A request value as a trimmed line of at most `max` characters.
@@ -1038,6 +1055,12 @@ impl Server {
             let store = self.project_store(item).or_else(|(_, failed)| Fail::at(409, failed.text()))?;
             run::exec_file("bash", &[&sync::script(kit), "approve", &gate, &slug, "--human", &words, "--sha", &sha], Some(&js::dirname(&store)))
                 .or_else(|failed| Fail::at(409, failed.text()))?;
+            // At a gate sdlc leaves to an agent, the agent's wait asked for this approval, so the approval answers it (its
+            // suggested reply and command too). A wait beside a NEEDS-HUMAN gate is a question of its own, and a command
+            // left for the person to run (exec) is theirs still: both stay.
+            if item.sdlc.as_ref().is_some_and(|s| s.state != "NEEDS-HUMAN") {
+                for text in [&mut item.waiting, &mut item.suggest, &mut item.run] { text.clear(); }
+            }
             item.events.push(core::Event { at: js::stamp(), who: "human".into(), what: format!("approved {gate} — \"{words}\"") });
             Ok(core::is_prototype_slug(&slug).then(|| item.id.clone()))
         })?;

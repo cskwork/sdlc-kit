@@ -4,11 +4,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import * as core from './core.mjs';
-import { evidenceLinks, glanceOf } from './status.mjs';
+import { approvalTurn, evidenceLinks, glanceOf } from './status.mjs';
 
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const { slugPattern } = core;
-export const gateIn = item => item.sdlc?.state === 'NEEDS-HUMAN' && item.sdlc.action.match(/\bapprove\s+(intent|plan)\b/)?.[1] || '';
+export const gateIn = item => approvalTurn(item) && item.sdlc.action?.match(/\bapprove\s+(intent|plan)\b/)?.[1] || '';
 
 // Any open sdlc item can show its work document; only an approval gate makes it approvable.
 export function documentGate(item) {
