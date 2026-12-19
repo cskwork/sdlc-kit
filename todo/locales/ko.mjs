@@ -448,7 +448,7 @@ export default {
     'ask.retry': '다시 확인',
     'ask.how': '설정 방법',
     'ask.howText': '할 일 파일 옆의 todo-agent.json에 아래 내용을 넣어 주세요. 파일에 다른 설정이 있으면 ask 부분만 더해 주세요.',
-    'ask.off.config': 'AI에게 물어보기가 꺼져 있어요. 이 컴퓨터에 설치한 Claude나 Codex를 연결하면 쓸 수 있어요.',
+    'ask.off.config': 'AI에게 물어보기를 꺼 두었어요(todo-agent.json의 "ask": false). 이 컴퓨터에 설치한 Claude나 Codex를 쓰려면 "ask" 설정으로 바꿔 주세요.',
     'ask.off.missing': '연결한 AI 프로그램을 이 컴퓨터에서 찾지 못했어요. Claude Code나 Codex를 설치한 뒤 다시 확인해 주세요.',
     'ask.off.invalid': 'todo-agent.json의 ask 설정을 읽지 못했어요: {error} 파일을 고친 뒤 다시 확인해 주세요.',
     'ask.error.busy': '다른 창에서 이 카드에 대해 묻고 있어요. 그 답이 끝난 뒤 다시 물어봐 주세요.',

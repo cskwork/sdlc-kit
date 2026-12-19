@@ -457,7 +457,7 @@ export default {
     'ask.retry': 'Check again',
     'ask.how': 'How to set it up',
     'ask.howText': 'Put this in todo-agent.json beside your to-do file. If the file already has settings, add only the ask part.',
-    'ask.off.config': 'Asking the AI is turned off. Connect the Claude or Codex installed on this computer to use it.',
+    'ask.off.config': 'Asking the AI is turned off here ("ask": false in todo-agent.json). Replace it with an "ask" setting to use the Claude or Codex installed on this computer.',
     'ask.off.missing': 'The connected AI program was not found on this computer. Install Claude Code or Codex, then check again.',
     'ask.off.invalid': 'The ask settings in todo-agent.json could not be read: {error} Fix the file, then check again.',
     'ask.error.busy': 'Another window is asking about this card. Ask again when that answer is done.',

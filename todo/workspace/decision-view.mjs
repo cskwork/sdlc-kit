@@ -987,7 +987,7 @@ export function parseSuggestion(text) {
   return { answer, why: why ? unquote(why[1]) : '', hasBlank };
 }
 /** Whether an AI can answer on this computer, from a card's GET /api/ask entry: 'checking' until it answers,
- * 'ready' with the engine names, else 'off' with why (config: todo-agent.json has no "ask", missing: no Claude Code
+ * 'ready' with the engine names, else 'off' with why (config: todo-agent.json says "ask": false, missing: no Claude Code
  * or Codex found, invalid: the "ask" setting is unreadable, error: the check itself failed). */
 export function aiLink(entry) {
   if (!entry?.loaded) return { state: 'checking', reason: '', names: '' };

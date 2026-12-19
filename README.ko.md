@@ -385,7 +385,7 @@ node ~/sdlc-kit/todo/todo.mjs take <id> --json    # 작업자가 맡은 항목 �
 막힌 sdlc 항목의 **자가 조치**(앱·페이지 버튼, TUI `f`)는 `fix requested`를 남기고, 다음 `next`나 `take`가 그 막힘을 에이전트에게 한 번 넘깁니다(종료 코드 `0`, `"fix": true`). 그 뒤 풀릴 때까지는 다시 큐를 멈춥니다.
 바로 에이전트를 띄우려면 to-do 파일 옆 `todo-agent.json`에 명령을 적으세요. 예: `{"fix": ["claude", "-p", "follow {kit}/todo/AGENT.md; take {id} and clear its block"]}`. `{id}`·`{kit}`·`{project}`를 채워 프로젝트 폴더에서 분리 실행합니다.
 
-**카드에 대해 물어보기**(패널, `Q`)는 카드 한 장에 대한 대화입니다. 답변 칸과 나뉘어 있어 질문이 결정으로 기록되지 않습니다. **개발자 상세** 탭에서 물으면 답변의 근거가 되는 클래스, SQL, 테이블, 코드 줄을 짚어 줍니다. 답은 이미 설치하고 로그인한 내 CLI(Claude Code 또는 Codex)가 하며 질문마다 바꿀 수 있습니다. 앱에는 로그인이 없고 토큰도 저장하지 않습니다. `todo-agent.json`에 `ask`를 적어야 켜집니다. 카드마다 이 컴퓨터에서 답할 AI("연결된 AI: Claude · Codex")나, 쓸 수 없는 이유(`ask` 없음, Claude Code·Codex 없음, `ask` 설정 오류)를 **다시 확인** 버튼과 함께 보여 줍니다. 쓸 수 없는 동안에는 AI 버튼을 숨기고 아무것도 보내지 않습니다.
+**카드에 대해 물어보기**(패널, `Q`)는 카드 한 장에 대한 대화입니다. 답변 칸과 나뉘어 있어 질문이 결정으로 기록되지 않습니다. **개발자 상세** 탭에서 물으면 답변의 근거가 되는 클래스, SQL, 테이블, 코드 줄을 짚어 줍니다. 답은 이미 설치하고 로그인한 내 CLI(Claude Code 또는 Codex)가 하며 질문마다 바꿀 수 있습니다. 앱에는 로그인이 없고 토큰도 저장하지 않습니다. 기본으로 켜져 있어서 `ask`가 없으면 Claude Code(없으면 Codex)가 항목의 프로젝트를 읽고 답합니다. `"ask": false`로 끄고(카드 질문만, 조언자는 기본값 그대로), 아래처럼 `ask`를 적어 엔진·폴더·맥락을 바꿉니다. 카드마다 이 컴퓨터에서 답할 AI("연결된 AI: Claude · Codex")나, 쓸 수 없는 이유(`"ask": false`, Claude Code·Codex 없음, `ask` 설정 오류)를 **다시 확인** 버튼과 함께 보여 줍니다. 쓸 수 없는 동안에는 AI 버튼을 숨기고 아무것도 보내지 않습니다.
 
 ```json
 { "ask": { "engines": ["claude", { "id": "codex", "effort": "medium", "tier": "fast" }],

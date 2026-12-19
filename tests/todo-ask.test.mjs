@@ -334,9 +334,15 @@ test('a stopped question starts nothing more and leaves nothing running', posix,
 });
 
 test('a config is off, invalid or missing an engine, never half used', posix, async t => {
-  const off = await board(t, { config: null });
+  // "ask": false turns asking off; without todo-agent.json (or without "ask") it is on with the defaults.
+  const off = await board(t, { config: false });
   assert.deepEqual(ask.show(off.file, off.id), { engines: [], off: 'config', engine: '', busy: false, messages: [] });
   await assert.rejects(question(off), error => error.code === 'engine');
+  const unset = await board(t, { config: null }), shown = ask.show(unset.file, unset.id);
+  assert.deepEqual(shown.engines.map(engine => engine.id), ['claude', 'codex']);
+  assert.equal(shown.off, undefined);
+  assert.equal(shown.engine, 'claude');
+  assert.equal((await question(unset)).message.text, '답이에요');
   const missing = await board(t, { claude: '', codex: '', env: { PATH: '/nowhere' } });
   assert.equal(ask.show(missing.file, missing.id).off, 'missing');
   const b = await board(t), write = value => writeFileSync(join(b.root, 'list', 'todo-agent.json'), typeof value === 'string' ? value : JSON.stringify(value));

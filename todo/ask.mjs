@@ -32,11 +32,14 @@ const invalid = detail => { throw new AskError('invalid', detail); };
 // todo-agent.json: { "ask": { "engines": ["claude", { "id": "codex", "model": "…", "effort": "…", "tier": "fast" }], "read": ["/abs"],
 //   "deny": ["**/application*.yml"], "context": ["argv", "{key}"], "notes": "one paragraph for the engine", "timeout": 180 } }
 // `context` is a command that prints what it knows about the ticket; a first line `code: /abs/folder (label)` names where its code is.
+// Asking is on by default: without "ask" (or without the file) the defaults below hold. "ask": false turns asking about
+// cards off; the advisors (advisor-chat.mjs) keep their own defaults then.
 export function askConfig(file) {
   const where = core.agentPath(file);
   let ask;
   try { ask = core.agentConfig(file)?.ask; } catch (error) { invalid(error.message); }
-  if (ask === undefined) return null;
+  if (ask === false) return null;
+  if (ask === undefined) ask = {};
   const bad = what => invalid(`${where}: ask.${what}`);
   if (!ask || typeof ask !== 'object' || Array.isArray(ask)) invalid(`${where}: ask must be an object`);
   const texts = (name, value) => { if (!Array.isArray(value) || value.some(entry => typeof entry !== 'string' || !entry)) bad(`${name} must be a list of texts`); return value; };
