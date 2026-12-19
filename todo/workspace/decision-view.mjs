@@ -986,6 +986,16 @@ export function parseSuggestion(text) {
   const hasBlank = hasReplyPlaceholder(answer);
   return { answer, why: why ? unquote(why[1]) : '', hasBlank };
 }
+/** Whether an AI can answer on this computer, from a card's GET /api/ask entry: 'checking' until it answers,
+ * 'ready' with the engine names, else 'off' with why (config: todo-agent.json has no "ask", missing: no Claude Code
+ * or Codex found, invalid: the "ask" setting is unreadable, error: the check itself failed). */
+export function aiLink(entry) {
+  if (!entry?.loaded) return { state: 'checking', reason: '', names: '' };
+  const names = (Array.isArray(entry.engines) ? entry.engines : []).map(engine => engine?.label || engine?.id).filter(Boolean);
+  if (names.length) return { state: 'ready', reason: '', names: names.join(' · ') };
+  const reason = ['config', 'missing', 'invalid'].includes(entry.off) ? entry.off : entry.loadError ? 'error' : 'missing';
+  return { state: 'off', reason, names: '' };
+}
 /** The newest suggestion for this question in a card's saved AI conversation: the AI message right after a
  * suggestion prompt that carries the same question. An answer without a reply line comes back as
  * { unparsed: true, text } so the person still sees what the AI said. */

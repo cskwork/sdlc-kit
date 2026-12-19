@@ -19,7 +19,7 @@ import {
   assessFeedFreshness, humanizeJobSummary, buildJobObservability, jobMatchesFilter, JOB_FILTERS,
   jobScheduleSpec, slotsForDate, computeNextRun,
   suggestionPrompt, isSuggestionPrompt, parseSuggestion, latestSuggestion, suggestionValue, promptAsks,
-  hasReplyPlaceholder, analyzeReplyLoop,
+  hasReplyPlaceholder, analyzeReplyLoop, aiLink,
 } from '../todo/workspace/decision-view.mjs';
 import {
   LANES_RANGE, DEFAULT_JUDGE_POLICY, JUDGE_CONFIDENCE_RANGE, defaultState, DEFAULT_PREFS, PREF_CHOICES, SCHEDULES, MANUAL_RUNNABLE_JOBS,
@@ -2314,6 +2314,31 @@ test('a reply or choice card with no recommendation offers an AI suggestion; the
   assert.equal(promptAsks(prompt, question), true);
   assert.equal(promptAsks(prompt, '다른 질문'), false);
   assert.match(app, /suggestionPrompt\(L\(\), item\.choices, item\.waiting\)/);
+});
+
+test('a card says which AI answers on this computer, or why none can, before anyone clicks', () => {
+  assert.deepEqual(aiLink(undefined), { state: 'checking', reason: '', names: '' });
+  assert.deepEqual(aiLink({ loaded: true, engines: [{ id: 'claude', label: 'Claude' }, { id: 'codex', label: 'Codex' }] }),
+    { state: 'ready', reason: '', names: 'Claude · Codex' });
+  for (const off of ['config', 'missing', 'invalid']) assert.equal(aiLink({ loaded: true, engines: [], off }).reason, off);
+  assert.equal(aiLink({ loaded: true, engines: [], loadError: 'HTTP 500' }).reason, 'error');
+  assert.equal(aiLink({ loaded: true, engines: [] }).state, 'off');
+  for (const lang of ['en', 'ko']) for (const key of ['ai.checking', 'ai.ready', 'ai.off.config', 'ai.off.missing', 'ai.off.invalid', 'ai.off.error', 'ai.recheck', 'inbox.suggest.off', 'inbox.suggest.offHelp'])
+    assert.notEqual(wsT(lang, key), key, `${lang} ${key}`);
+
+  const app = readFileSync(new URL('../todo/workspace/app.js', import.meta.url), 'utf8');
+  // No question goes to a program this computer does not have (it used to fall back to claude).
+  assert.doesNotMatch(app, /entry\.engines\?\.\[0\]\?\.id \|\| 'claude'/);
+  assert.match(app, /if \(aiLink\(entry\)\.state !== 'ready'\) \{ renderInbox\(\); return false; \}/);
+  // A question typed while the check runs waits for it; a failed recheck drops what the last check said.
+  assert.match(app, /if \(entry\.loading && entry\.pending\) return entry\.pending;/);
+  assert.match(app, /entry\.off = '';\s*entry\.offDetail = '';\s*entry\.loadError = err\.message;/);
+  assert.match(app, /if \(await askAi\(it, text\) === false\)/);
+  assert.match(app, /const box = S\.inbox\.id === it\.id \? \$\('#inbox-ask-input'\) : null;/);
+  assert.match(app, /S\.carriedDrafts\.askById\.set\(it\.id, text\);\s*tellUnsent\(\);/);
+  assert.match(app, /if \(off\) \{\s*return `<div class="pick" data-testid="suggestion-box">\s*<p class="pick-kicker">\$\{h\(tr\('inbox\.suggest\.off'\)\)\}/);
+  assert.match(app, /'ai-recheck': el =>/);
+  assert.match(app, /aiLink\(S\.asks\.get\(it\.id\)\)\.state === 'off'\) return;/);
 });
 
 test('judge outcomeAlert, feed system flags, and health warn tone are normalized and wired', () => {

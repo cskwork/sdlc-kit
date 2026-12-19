@@ -611,6 +611,11 @@ dialog[open]:where(:not([data-closing])) {
 .pick-kicker { font-size: 14px; font-weight: 600; color: var(--ink-2); }
 .pick-label { font-size: 19px; font-weight: 650; margin-block: 4px 6px; }
 .pick-why { color: var(--ink); max-inline-size: 65ch; }
+/* Which AI answers on this computer. The words carry the state; the dot repeats it. */
+.ai-link { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-block-start: 12px; font-size: 14px; color: var(--ink-2); }
+.ai-link[data-state="ready"] .ph-dot { background: var(--live); }
+.ai-link[data-state="off"] { color: var(--risk); }
+.ai-link[data-state="off"] .ph-dot { background: var(--risk); }
 .pick .fold { margin-block-start: 10px; }
 .pick-assumes { display: grid; gap: 4px; margin-block-start: 12px; }
 .pick-assumes ul { display: grid; gap: 4px; padding-inline-start: 20px; }

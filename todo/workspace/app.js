@@ -28,7 +28,7 @@ import {
   cleanDecisionTitle, FACTORY_FIX_TAG_RX,
   LANES_RANGE, normalizeHostTelemetry, normalizeParallelLanes, formatLanesCommand, evaluateLanesLoad,
   collectEvidenceItems, stripAtAGlanceEvidenceLine,
-  suggestionPrompt, isSuggestionPrompt, latestSuggestion, suggestionValue, promptAsks,
+  suggestionPrompt, isSuggestionPrompt, latestSuggestion, suggestionValue, promptAsks, aiLink,
   hasReplyPlaceholder, analyzeReplyLoop,
 } from './decision-view.mjs';
 import { renderMarkdown, addCopyButtons } from './markdown.js';
@@ -1434,7 +1434,7 @@ function renderDecisionDetail(item) {
             <input id="inbox-reply-input" autocomplete="off" data-enter="inbox-reply" placeholder="${h(tr('inbox.replyPlaceholder'))}">
             <button type="submit" class="btn">${icon('send', 18)}<span>${h(tr('send'))}</span></button>
           </form>
-          ${S.replyWarn?.itemId === item.id ? `<p class="field-error" data-testid="reply-placeholder-warn" role="alert">${h(tr('inbox.reply.placeholderWarn'))}</p>` : ''}` : renderAskBox(item)}
+          ${S.replyWarn?.itemId === item.id ? `<p class="field-error" data-testid="reply-placeholder-warn" role="alert">${h(tr('inbox.reply.placeholderWarn'))}</p>` : ''}` : renderAskBox(item, { linked: dm.needsSuggestion })}
       </div>
 
       ${hasDevInfo ? `
@@ -1664,6 +1664,15 @@ function openRunConfirmDialog(item) {
   dlg.querySelector('[data-action="close-layer"]')?.focus();
 }
 
+// Which AI answers on this computer, or why none can. The text carries the state; the dot only repeats it.
+function aiLinkHtml(item, entry) {
+  const link = aiLink(entry);
+  const text = link.state === 'checking' ? tr('ai.checking') : link.state === 'ready' ? tr('ai.ready', { names: link.names })
+    : tr(`ai.off.${link.reason}`, { error: entry?.offDetail || entry?.loadError || '' });
+  const again = link.state === 'off' ? `<button type="button" class="btn btn-quiet" data-testid="btn-ai-recheck" data-action="ai-recheck" data-id="${h(item.id)}">${h(tr('ai.recheck'))}</button>` : '';
+  return `<p class="ai-link" data-testid="ai-link" data-state="${link.state}"><span class="ph-dot" aria-hidden="true"></span><span>${h(text)}</span>${again}</p>`;
+}
+
 // A card with no suggested reply: one click has the AI read the card and propose the line to send.
 // The suggestion lives in the card's saved AI conversation, so it is still here after a reload.
 function renderSuggestionBox(item) {
@@ -1678,6 +1687,7 @@ function renderSuggestionBox(item) {
   // On a choice card only an option's own value is sent with one click.
   const value = found && !found.unparsed ? suggestionValue(found.answer, item.choices) : '';
   const loop = analyzeReplyLoop(item);
+  const off = aiLink(entry).state === 'off', linkHtml = aiLinkHtml(item, entry);
   const norm = s => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
   const alreadySent = Boolean(value && loop.lastReply && norm(value) === norm(loop.lastReply));
   const oneClick = Boolean(value) && !found.hasBlank && !alreadySent;
@@ -1693,7 +1703,8 @@ function renderSuggestionBox(item) {
       <p class="pick-kicker">${h(tr('inbox.suggest.unparsed'))}</p>
       <div class="doc">${renderMarkdown(found.text)}</div>
       ${failedHtml}
-      <div class="actions">${getBtn(false, tr('inbox.suggest.again'))}</div>
+      ${off ? '' : `<div class="actions">${getBtn(false, tr('inbox.suggest.again'))}</div>`}
+      ${linkHtml}
     </div>`;
   }
   if (found) {
@@ -1706,19 +1717,29 @@ function renderSuggestionBox(item) {
       <div class="actions">
         ${oneClick ? `<button type="button" class="btn btn-primary btn-lg" data-testid="btn-send-suggestion" data-action="pick-choice" data-id="${h(item.id)}" data-opt="${h(value)}">${icon('check', 18)}<span>${h(tr('inbox.suggest.send'))}</span></button>` : ''}
         <button type="button" class="btn${oneClick ? '' : ' btn-primary btn-lg'}" data-testid="btn-edit-suggestion" data-action="edit-suggestion" data-id="${h(item.id)}" data-text="${h(found.answer)}">${h(tr('inbox.suggest.edit'))}</button>
-        ${getBtn(false, tr('inbox.suggest.again'))}
+        ${off ? '' : getBtn(false, tr('inbox.suggest.again'))}
       </div>
+      ${linkHtml}
     </div>`;
+  }
+  if (off) {
+    return `<div class="pick" data-testid="suggestion-box">
+    <p class="pick-kicker">${h(tr('inbox.suggest.off'))}</p>
+    <p class="pick-why">${h(tr('inbox.suggest.offHelp'))}</p>
+    ${linkHtml}
+  </div>`;
   }
   return `<div class="pick" data-testid="suggestion-box">
     <p class="pick-kicker">${h(tr('inbox.suggest.none'))}</p>
     <p class="pick-why">${h(tr('inbox.suggest.help'))}</p>
     ${failedHtml}
     <div class="actions">${getBtn(true, tr('inbox.suggest.get'))}</div>
+    ${linkHtml}
   </div>`;
 }
 
-function renderAskBox(item) {
+// linked: the suggestion box above already says which AI answers.
+function renderAskBox(item, { linked = false } = {}) {
   const entry = S.asks.get(item.id) || { loaded: false, loading: false, streaming: false, engines: [], engine: '', messages: [], text: '', step: null, error: '' };
   if (!entry.loaded && !entry.loading) void ensureAsk(item.id);
   const msgs = entry.messages || [];
@@ -1728,10 +1749,11 @@ function renderAskBox(item) {
       ${entry.streaming ? `<div class="ask-msg"><p class="chat-step"><span class="ph-dot col-working is-pulse" aria-hidden="true"></span>${h(stepLabel(entry.step))}</p>${entry.text ? `<div class="doc">${renderMarkdown(entry.text)}</div>` : ''}</div>` : ''}
     </div>` : ''}
     ${entry.error ? `<p class="field-error">${h(entry.error)}</p>` : ''}
+    ${linked ? '' : aiLinkHtml(item, entry)}
     <form class="field-row" data-form="inbox-ask" data-id="${h(item.id)}" novalidate>
       <label class="vh" for="inbox-ask-input">${h(tr('inbox.askLabel'))}</label>
       <input id="inbox-ask-input" autocomplete="off" data-enter="inbox-ask" placeholder="${h(tr('inbox.askPlaceholder'))}">
-      <button type="submit" class="btn" ${entry.streaming ? 'aria-disabled="true"' : ''}>${h(entry.streaming ? tr('inbox.asking') : tr('inbox.askBtn'))}</button>
+      <button type="submit" class="btn" ${entry.streaming || aiLink(entry).state === 'off' ? 'aria-disabled="true"' : ''}>${h(entry.streaming ? tr('inbox.asking') : tr('inbox.askBtn'))}</button>
     </form>`;
 }
 
@@ -4742,21 +4764,34 @@ async function sendItemOp(op, item, extra = {}) {
 // render: draw the card again once loaded even outside the AI tab (the suggestion box reads the saved conversation).
 async function ensureAsk(itemId, { render = false } = {}) {
   const entry = S.asks.get(itemId) || { loaded: false, loading: false, streaming: false, engines: [], engine: '', messages: [], text: '', step: null, error: '', abort: null };
-  if (entry.loading || entry.loaded) return entry;
+  if (entry.loaded) return entry;
+  // A second caller (a question typed while the check runs) waits for that check instead of reading a half-loaded entry.
+  if (entry.loading && entry.pending) return entry.pending;
   entry.loading = true;
   S.asks.set(itemId, entry);
+  entry.pending = loadAsk(itemId, entry, render);
+  return entry.pending;
+}
+async function loadAsk(itemId, entry, render) {
   try {
     const info = await api(`/api/ask?id=${encodeURIComponent(itemId)}`);
     entry.loaded = true;
     entry.engines = Array.isArray(info.engines) ? info.engines : [];
     entry.engine = info.engine || entry.engines[0]?.id || '';
+    entry.off = typeof info.off === 'string' ? info.off : '';
+    entry.offDetail = typeof info.error === 'string' ? info.error : '';
+    entry.loadError = '';
     if (!entry.streaming && Array.isArray(info.messages)) entry.messages = info.messages;
-    if (info.error) entry.error = info.error;
   } catch (err) {
+    // A failed check replaces what an earlier one said.
     entry.loaded = true;
-    entry.error = err.message;
+    entry.engines = [];
+    entry.off = '';
+    entry.offDetail = '';
+    entry.loadError = err.message;
   } finally {
     entry.loading = false;
+    entry.pending = null;
     S.asks.set(itemId, entry);
     if (S.tab === 'inbox' && S.inbox.id === itemId && (S.inbox.mode === 'ask' || render)) renderInbox();
   }
@@ -4765,8 +4800,9 @@ async function ensureAsk(itemId, { render = false } = {}) {
 
 async function askAi(item, question) {
   const entry = await ensureAsk(item.id);
-  if (entry.streaming) return;
-  const engine = entry.engine || entry.engines?.[0]?.id || 'claude';
+  if (entry.streaming) return false;
+  if (aiLink(entry).state !== 'ready') { renderInbox(); return false; }
+  const engine = entry.engine || entry.engines[0].id;
   entry.messages = [...(entry.messages || []), { role: 'you', text: question }];
   entry.lastAsked = question;
   entry.streaming = true;
@@ -5148,6 +5184,13 @@ const ACTIONS = {
       reportPrototypeLaunchFailure(item, out.launch);
       toast(tr('toast.approved'));
     } catch (err) { toast(tr('toast.approveFail', { err: err.message })); }
+  },
+  'ai-recheck': el => {
+    const entry = S.asks.get(el.dataset.id);
+    if (!entry || entry.loading || entry.streaming) return;
+    entry.loaded = false;
+    void ensureAsk(el.dataset.id, { render: true });
+    renderInbox();
   },
   'ask-suggestion': el => {
     const item = itemById(el.dataset.id);
@@ -6043,9 +6086,17 @@ document.addEventListener('submit', async e => {
       const input = $('#inbox-ask-input');
       const text = input?.value?.trim();
       const it = itemById(form.dataset.id);
-      if (!text || !it) return;
+      // With no AI on this computer the question stays in the box.
+      if (!text || !it || aiLink(S.asks.get(it.id)).state === 'off') return;
       input.value = '';
-      await askAi(it, text);
+      // Not sent (the check found no AI, or an answer is still coming): the question goes back to its own card,
+      // in the box if that card is still open, else as the card's draft.
+      if (await askAi(it, text) === false) {
+        const box = S.inbox.id === it.id ? $('#inbox-ask-input') : null;
+        if (box) { if (!box.value) box.value = text; }
+        else if (!S.carriedDrafts.askById.get(it.id)) S.carriedDrafts.askById.set(it.id, text);
+        tellUnsent(); // the app asks before quitting while the question waits
+      }
       break;
     }
     case 'pl-annotate': {
