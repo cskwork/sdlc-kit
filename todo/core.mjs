@@ -828,23 +828,100 @@ const inScope = (item, only) => !item.done && item.project && item.sdlc && (!onl
 const STATUS_READERS = 6;
 const statusReading = (item, current) => ({ id: item.id, project: item.project, previous: item.sdlc, current });
 async function statusOutput(kit, project, slugArgs) {
-  const { stdout } = await execute('bash', [path.join(kit, 'sdlc.sh'), 'status', ...slugArgs, '--json'],
-    { cwd: await nativePath(project) });
+  const cwd = await nativePath(project);
+  // A PWD naming the folder lets bash skip getcwd at start-up, which a busy synced folder can fail with EINTR;
+  // sdlc.sh finds its .sdlc/config.md from $PWD. The physical path is what getcwd would have said, so a
+  // symlinked project keeps reading the same store.
+  let physical = '';
+  if (process.platform !== 'win32') try { physical = fs.realpathSync.native(cwd); } catch { /* bash finds its own folder */ }
+  const env = physical ? { ...process.env, PWD: physical } : process.env;
+  const { stdout } = await execute('bash', [path.join(kit, 'sdlc.sh'), 'status', ...slugArgs, '--json'], { cwd, env });
   return stdout;
 }
-async function readStatus(item, kit) {
+// The shell could not start or read its own folder, so the words may say nothing about the feature: bash losing getcwd
+// to EINTR, fork hitting EAGAIN, awk (or gawk) failing to open the config.md sdlc.sh has just found. A path may hold
+// spaces (synced-drive folders). sync.rs is_environment_error matches the same words.
+const TRANSIENT_ERROR = /\bE(?:AGAIN|INTR)\b|Interrupted system call|Resource temporarily unavailable/;
+const CONFIG_OPEN_ERROR = /(?:can't|cannot) open file [\s\S]*?\.sdlc[\\/]config\.md['"]?(?:\s|$)/;
+export const isEnvironmentError = message => {
+  const text = String(message ?? '').replace(/[\r\n]+/g, ' ');
+  return TRANSIENT_ERROR.test(text) || CONFIG_OPEN_ERROR.test(text);
+};
+export const STATUS_RETRY_MS = 250;
+// How long an item keeps its last state while its status reads keep failing on the environment. A failing read at
+// least this long after the first, with no good read between, records BLOCKED with the words when it is the third or
+// later, or follows the previous failing read within this time; so a lasting fault (an unreadable config.md) still
+// shows however rarely it syncs, and two blips hours apart do not. sync.rs STATUS_KEEP_MS matches.
+export const STATUS_KEEP_MS = 10 * 60 * 1000;
+export const appLogPath = (file = todoPath()) => path.join(path.dirname(file), 'todo-app.log');
+// todo-sync-kept.json beside todo.md: { id: { slug, firstAt, lastAt, reads, blocked? } } in epoch milliseconds, for items
+// whose status read failed on the environment.
+export const syncKeptPath = (file = todoPath()) => path.join(path.dirname(file), 'todo-sync-kept.json');
+function readKept(file) {
+  try { const kept = JSON.parse(fs.readFileSync(syncKeptPath(file), 'utf8')); return kept && typeof kept === 'object' && !Array.isArray(kept) ? kept : {}; }
+  catch { return {}; }
+}
+function writeKept(file, kept) {
+  const target = syncKeptPath(file);
+  try {
+    if (!Object.keys(kept).length) { fs.rmSync(target, { force: true }); return; }
+    const temp = `${target}.${process.pid}.tmp`;
+    fs.writeFileSync(temp, `${JSON.stringify(kept)}\n`, { mode: 0o600 });
+    fs.renameSync(temp, target);
+  } catch (error) { console.error(`to-do sync count not written: ${error.message}`); }
+}
+// Records one failing read; says whether the item still keeps its state and what to log ('kept', 'blocked' or '').
+function noteKept(file, item, now = Date.now()) {
+  const kept = readKept(file), old = kept[item.id];
+  const same = old?.slug === item.sdlc.slug && Number.isFinite(old.firstAt);
+  const firstAt = same ? old.firstAt : now;
+  const reads = (same ? (Number.isInteger(old.reads) && old.reads > 0 ? old.reads : 1) : 0) + 1;
+  // Two blips hours apart (a sleeping Mac) are not a lasting fault: a third read, or two within the window, is.
+  const close = same && Number.isFinite(old.lastAt) && now - old.lastAt <= STATUS_KEEP_MS;
+  const keep = now - firstAt < STATUS_KEEP_MS || !(reads >= 3 || (reads >= 2 && close));
+  const say = !same ? 'kept' : !keep && old.blocked !== true ? 'blocked' : '';
+  kept[item.id] = { slug: item.sdlc.slug, firstAt, lastAt: now, reads, ...(keep ? {} : { blocked: true }) };
+  writeKept(file, kept);
+  return { keep, say, minutes: Math.floor((now - firstAt) / 60000) };
+}
+// The one place a good read (or a failure that is not the environment's) ends an episode.
+function clearKept(file, ids) {
+  const kept = readKept(file);
+  const gone = ids.filter(id => Object.hasOwn(kept, id));
+  if (!gone.length) return;
+  for (const id of gone) delete kept[id];
+  writeKept(file, kept);
+}
+function logStatusError(file, item, what) {
+  const text = `${new Date().toISOString()} to-do sync: ${item.id} ${item.sdlc.slug} ${what}\n`;
+  try { fs.appendFileSync(appLogPath(file), text, { mode: 0o600 }); } catch (error) { console.error(`to-do sync log not written: ${error.message}`); }
+}
+async function readStatus(item, kit, file) {
   const previous = item.sdlc;
   let current;
-  try {
-    const stdout = await statusOutput(kit, projectPath(item.project), [previous.slug]);
-    current = JSON.parse(stdout).features.find(f => f.slug === previous.slug);
-    if (!current || !current.state) throw new Error(`feature not found: ${previous.slug}`);
-  } catch (error) {
-    const message = (error.stderr || error.message).replace(/[\r\n]+/g, ' ');
-    // The prototype handoff reserves its slug before the worker creates the intent artifact.
-    const awaitingIntent = isPrototypeItem(item) && previous.phase === 'intent' && !previous.state &&
-      (message.includes(`feature not found: ${previous.slug}`) || message.includes('no .sdlc/config.md found'));
-    current = awaitingIntent ? previous : { ...previous, state: 'BLOCKED', action: line(message) };
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const stdout = await statusOutput(kit, projectPath(item.project), [previous.slug]);
+      current = JSON.parse(stdout).features.find(f => f.slug === previous.slug);
+      if (!current || !current.state) throw new Error(`feature not found: ${previous.slug}`);
+      break;
+    } catch (error) {
+      const message = (error.stderr || error.message).replace(/[\r\n]+/g, ' ');
+      if (isEnvironmentError(message)) {
+        if (attempt === 0) { await new Promise(resolve => setTimeout(resolve, STATUS_RETRY_MS)); continue; }
+        // Twice in a row: keep the last real state for a while rather than record the environment as a block.
+        const { keep, say, minutes } = noteKept(file, item);
+        if (say === 'kept') logStatusError(file, item, `kept ${previous.state || 'no state'} — ${line(message)}`);
+        if (say === 'blocked') logStatusError(file, item, `BLOCKED after ${minutes} minutes of failing reads — ${line(message)}`);
+        if (keep) return { ...statusReading(item, previous), environment: true };
+        return { ...statusReading(item, { ...previous, state: 'BLOCKED', action: line(message) }), environment: true };
+      }
+      // The prototype handoff reserves its slug before the worker creates the intent artifact.
+      const awaitingIntent = isPrototypeItem(item) && previous.phase === 'intent' && !previous.state &&
+        (message.includes(`feature not found: ${previous.slug}`) || message.includes('no .sdlc/config.md found'));
+      current = awaitingIntent ? previous : { ...previous, state: 'BLOCKED', action: line(message) };
+      break;
+    }
   }
   return statusReading(item, current);
 }
@@ -885,7 +962,8 @@ async function readStatuses(file, kit, only) {
       }
     } catch { /* The per-slug call reports the original error. */ }
   });
-  await eachStatus(items.map((_, i) => i).filter(i => !statuses[i]), async i => { statuses[i] = await readStatus(items[i], kit); });
+  await eachStatus(items.map((_, i) => i).filter(i => !statuses[i]), async i => { statuses[i] = await readStatus(items[i], kit, file); });
+  clearKept(file, statuses.filter(status => !status.environment).map(status => status.id));
   return statuses;
 }
 const syncChanged = Symbol('inbox changed during status');

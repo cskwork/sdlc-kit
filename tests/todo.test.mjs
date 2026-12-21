@@ -1178,6 +1178,188 @@ test('B1: sync releases the inbox lock while sdlc status runs', async t => {
   } finally { if (old === undefined) delete process.env.SDLC_TODO; else process.env.SDLC_TODO = old; }
 });
 
+// sdlc.sh stand-in: the listed failures go out one per call (stderr, exit 1), then READY or the given state.
+function flakyStatusKit(root, failures, final = 'READY') {
+  const kitStub = join(root, 'kit'); mkdirSync(kitStub, { recursive: true });
+  failures.forEach((words, i) => { if (words) writeFileSync(join(kitStub, `fail${i}`), `${words}\n`); });
+  writeFileSync(join(kitStub, 'sdlc.sh'), `n=$(cat "$0.calls" 2>/dev/null | wc -l | tr -d ' '); printf '%s\\n' "$PWD" >> "$0.calls"
+if [ -f "$(dirname "$0")/fail$n" ]; then cat "$(dirname "$0")/fail$n" >&2; exit 1; fi
+if [ "${final}" = BLOCKED ]; then printf '%s\\n' '{"features":[{"slug":"probe","phase":"build","state":"BLOCKED","action":"verify failed: S1"}]}'; exit 0; fi
+printf '%s\\n' '{"features":[{"slug":"probe","phase":"build","state":"${final}","action":"go"}]}'\n`);
+  return kitStub;
+}
+const shellInitError = "shell-init: error retrieving current directory: getcwd: cannot access parent directories: Interrupted system call\nsdlc: no .sdlc/config.md found";
+
+test('sync retries a shell-start error once and records the real state', async t => {
+  const { root, file } = scratch(t);
+  const kitStub = flakyStatusKit(root, [shellInitError]);
+  const item = await core.add(file, 'Status', { project: root, slug: 'probe' });
+  await core.sync(file, { kit: kitStub });
+  const after = core.load(file).items.find(i => i.id === item.id);
+  assert.equal(after.sdlc.state, 'READY');
+  assert.ok(!after.events.some(e => /BLOCKED/.test(e.what)), 'a retried shell error leaves no BLOCKED event');
+  const calls = readFileSync(join(kitStub, 'sdlc.sh.calls'), 'utf8').trim().split('\n');
+  assert.equal(calls.length, 2);
+  if (process.platform !== 'win32') assert.deepEqual(calls, [realpathSync.native(root), realpathSync.native(root)], 'bash starts with the physical project path as PWD');
+  assert.ok(!existsSync(core.appLogPath(file)), 'a recovered read logs nothing');
+});
+
+const minutes = n => n * 60 * 1000;
+function keptEntry(file, id, firstAgo, lastAgo, extra = {}) {
+  const now = Date.now();
+  writeFileSync(core.syncKeptPath(file), JSON.stringify({ [id]: { slug: 'probe', firstAt: now - firstAgo, lastAt: now - lastAgo, ...extra } }));
+}
+async function heldItem(file, root) {
+  const item = await core.add(file, 'Status', { project: root, slug: 'probe' });
+  await core.mutate(file, model => { model.items[0].sdlc = { slug: 'probe', phase: 'plan', state: 'NEEDS-HUMAN', action: 'approve plan --human' }; });
+  return item;
+}
+const readItem = async (file, kit, id) => { await core.sync(file, { kit }); return core.load(file).items.find(i => i.id === id); };
+
+test('a burst of environment failures inside the window keeps the state and logs once', async t => {
+  const { root, file } = scratch(t);
+  // A synced-drive folder: the path holds spaces.
+  const configError = `awk: can't open file ${root}/Mobile Documents/p/.sdlc/config.md  source line number 6`;
+  const kitStub = flakyStatusKit(root, [shellInitError, 'spawn bash EAGAIN', ...Array(8).fill(configError)]);
+  const item = await heldItem(file, root);
+  const before = core.load(file).items.find(i => i.id === item.id);
+  for (let i = 0; i < 5; i++) {
+    const after = await readItem(file, kitStub, item.id);
+    assert.deepEqual(after.sdlc, before.sdlc, `sync ${i + 1} keeps NEEDS-HUMAN`);
+    assert.deepEqual(after.events, before.events);
+  }
+  const log = readFileSync(core.appLogPath(file), 'utf8').trim().split('\n');
+  assert.equal(log.length, 1);
+  assert.match(log[0], new RegExp(`to-do sync: ${item.id} probe kept NEEDS-HUMAN — spawn bash EAGAIN$`));
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(core.appLogPath(file)).mode & 0o777, 0o600);
+    assert.equal(statSync(core.syncKeptPath(file)).mode & 0o777, 0o600);
+  }
+});
+
+test('a failing read a window after the first records BLOCKED once, and a good read clears it', async t => {
+  const { root, file } = scratch(t);
+  const configError = `awk: fatal: cannot open file \`${root}/My Drive/.sdlc/config.md' for reading: Permission denied`;
+  const kitStub = flakyStatusKit(root, Array(4).fill(configError));
+  const item = await heldItem(file, root);
+  keptEntry(file, item.id, minutes(11), minutes(1));
+  let after = await readItem(file, kitStub, item.id);
+  assert.equal(after.sdlc.state, 'BLOCKED', 'a lasting fault shows after the window');
+  assert.equal(after.sdlc.action, configError);
+  after = await readItem(file, kitStub, item.id);
+  assert.equal(after.events.filter(e => e.what.startsWith('BLOCKED')).length, 1);
+  const log = readFileSync(core.appLogPath(file), 'utf8').trim().split('\n');
+  assert.equal(log.length, 1, 'giving up is logged once');
+  assert.match(log[0], new RegExp(`to-do sync: ${item.id} probe BLOCKED after 11 minutes of failing reads — awk: fatal: cannot open file`));
+  after = await readItem(file, kitStub, item.id);
+  assert.equal(after.sdlc.state, 'READY');
+  assert.ok(!existsSync(core.syncKeptPath(file)), 'a good read clears the episode');
+});
+
+// Moves the item's episode back in time, as if its syncs ran `ago` apart.
+function age(file, id, ago) {
+  const kept = JSON.parse(readFileSync(core.syncKeptPath(file), 'utf8'));
+  kept[id].firstAt -= ago; kept[id].lastAt -= ago;
+  writeFileSync(core.syncKeptPath(file), JSON.stringify(kept));
+}
+
+for (const [gap, blocksAt] of [[15, 3], [180, 3]]) test(`a lasting fault synced every ${gap} minutes records BLOCKED on failing read ${blocksAt}`, async t => {
+  const { root, file } = scratch(t);
+  const kitStub = flakyStatusKit(root, Array(2 * blocksAt).fill('spawn bash EAGAIN'));
+  const item = await heldItem(file, root);
+  for (let read = 1; read < blocksAt; read++) {
+    assert.equal((await readItem(file, kitStub, item.id)).sdlc.state, 'NEEDS-HUMAN', `read ${read} keeps the state`);
+    age(file, item.id, minutes(gap));
+  }
+  assert.equal((await readItem(file, kitStub, item.id)).sdlc.state, 'BLOCKED');
+  const log = readFileSync(core.appLogPath(file), 'utf8').trim().split('\n');
+  assert.equal(log.length, 2);
+  assert.match(log[1], new RegExp(` probe BLOCKED after ${gap * (blocksAt - 1)} minutes of failing reads — spawn bash EAGAIN$`));
+});
+
+test('a 5-minute cadence records BLOCKED once 10 minutes have passed', async t => {
+  const { root, file } = scratch(t);
+  const kitStub = flakyStatusKit(root, Array(6).fill('spawn bash EAGAIN'));
+  const item = await heldItem(file, root);
+  for (const expected of ['NEEDS-HUMAN', 'NEEDS-HUMAN', 'BLOCKED']) {
+    assert.equal((await readItem(file, kitStub, item.id)).sdlc.state, expected);
+    if (expected !== 'BLOCKED') age(file, item.id, minutes(5));
+  }
+});
+
+test('single failures separated by good reads never block', async t => {
+  const { root, file } = scratch(t);
+  const kitStub = flakyStatusKit(root, ['spawn bash EAGAIN', 'spawn bash EAGAIN', '', 'spawn bash EAGAIN', 'spawn bash EAGAIN']);
+  const item = await heldItem(file, root);
+  assert.equal((await readItem(file, kitStub, item.id)).sdlc.state, 'NEEDS-HUMAN');
+  age(file, item.id, minutes(15));
+  assert.equal((await readItem(file, kitStub, item.id)).sdlc.state, 'READY');
+  assert.ok(!existsSync(core.syncKeptPath(file)));
+  const after = await readItem(file, kitStub, item.id);
+  assert.equal(after.sdlc.state, 'READY', 'a new single failure keeps the state');
+  assert.equal(JSON.parse(readFileSync(core.syncKeptPath(file), 'utf8'))[item.id].reads, 1);
+  assert.ok(!/BLOCKED/.test(readFileSync(core.appLogPath(file), 'utf8')));
+});
+
+test('a good batch read clears the episode of every item it read', async t => {
+  const { root, file } = scratch(t);
+  const kitStub = join(root, 'kit'); mkdirSync(kitStub);
+  writeFileSync(join(kitStub, 'sdlc.sh'), `printf '%s\\n' '{"features":[{"slug":"probe","phase":"build","state":"READY"},{"slug":"other","phase":"build","state":"READY"}]}'\n`);
+  const a = await core.add(file, 'A', { project: root, slug: 'probe' });
+  const b = await core.add(file, 'B', { project: root, slug: 'other' });
+  const now = Date.now();
+  writeFileSync(core.syncKeptPath(file), JSON.stringify({ [a.id]: { slug: 'probe', firstAt: now - minutes(9), lastAt: now - minutes(1) },
+    [b.id]: { slug: 'other', firstAt: now - minutes(9), lastAt: now - minutes(1) } }));
+  await core.sync(file, { kit: kitStub });
+  assert.ok(!existsSync(core.syncKeptPath(file)));
+});
+
+test('a getcwd failure that is not EINTR or EAGAIN is a block at once', async t => {
+  const { root, file } = scratch(t);
+  const denied = 'shell-init: error retrieving current directory: getcwd: cannot access parent directories: Permission denied';
+  const kitStub = flakyStatusKit(root, [denied]);
+  const item = await core.add(file, 'Status', { project: root, slug: 'probe' });
+  await core.sync(file, { kit: kitStub });
+  const after = core.load(file).items.find(i => i.id === item.id);
+  assert.equal(after.sdlc.state, 'BLOCKED');
+  assert.equal(after.sdlc.action, denied);
+  assert.equal(readFileSync(join(kitStub, 'sdlc.sh.calls'), 'utf8').trim().split('\n').length, 1);
+});
+
+test('sync still records a genuine BLOCKED from sdlc.sh and a real failure', async t => {
+  const { root, file } = scratch(t);
+  const kitStub = flakyStatusKit(root, [], 'BLOCKED');
+  const item = await core.add(file, 'Status', { project: root, slug: 'probe' });
+  await core.sync(file, { kit: kitStub });
+  let after = core.load(file).items.find(i => i.id === item.id);
+  assert.equal(after.sdlc.state, 'BLOCKED');
+  assert.equal(after.sdlc.action, 'verify failed: S1');
+  assert.ok(after.events.some(e => e.what === 'BLOCKED — verify failed: S1'));
+  // A failure that is not an environment error is still a block, without a retry.
+  const other = join(root, 'other'); mkdirSync(other);
+  const failing = flakyStatusKit(other, ['sdlc: unknown slug: probe']);
+  await core.sync(file, { kit: failing });
+  after = core.load(file).items.find(i => i.id === item.id);
+  assert.equal(after.sdlc.state, 'BLOCKED');
+  assert.equal(after.sdlc.action, 'sdlc: unknown slug: probe');
+  assert.equal(readFileSync(join(failing, 'sdlc.sh.calls'), 'utf8').trim().split('\n').length, 1);
+  assert.ok(!existsSync(core.appLogPath(file)));
+});
+
+test('isEnvironmentError matches only transient and config-open words', () => {
+  for (const words of [shellInitError, 'spawn bash EAGAIN', 'read: Interrupted system call', 'fork: Resource temporarily unavailable',
+    "awk: can't open file /p/.sdlc/config.md  source line number 6",
+    "awk: can't open file /Users/u/Library/Mobile Documents/My Drive/p/.sdlc/config.md",
+    "awk: fatal: cannot open file `/p/OneDrive - Org/.sdlc/config.md' for reading: Permission denied",
+    'awk: fatal: cannot open file "C:\\Users\\u\\My Drive\\p\\.sdlc\\config.md" for reading: No such file or directory'])
+    assert.equal(core.isEnvironmentError(words), true, words);
+  for (const words of ['sdlc: no .sdlc/config.md found', 'feature not found: probe', 'verify failed: S1', "awk: can't open file /p/notes.md", 'XEAGAIN',
+    "awk: can't open file /p/.sdlc/config.mdx",
+    'shell-init: error retrieving current directory: getcwd: cannot access parent directories: Permission denied',
+    'shell-init: error retrieving current directory: getcwd: cannot access parent directories: Operation not permitted'])
+    assert.equal(core.isEnvironmentError(words), false, words);
+});
+
 test('B1: displaced owner retries before committing an older snapshot', async t => {
   const { file } = scratch(t);
   await core.add(file, 'Original');

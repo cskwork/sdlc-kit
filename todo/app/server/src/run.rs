@@ -186,11 +186,14 @@ fn collect(pipe: Option<Pipe>, name: &'static str, stop: Arc<AtomicBool>, tell: 
 }
 
 /// execFile(program, args, { cwd }): stdout on exit 0.
-pub fn exec_file(program: &str, args: &[&str], cwd: Option<&str>) -> Result<String, Failed> {
+pub fn exec_file(program: &str, args: &[&str], cwd: Option<&str>) -> Result<String, Failed> { exec_file_env(program, args, cwd, &[]) }
+/// exec_file with `env` added to the inherited environment, as Node's `{ env: { ...process.env, ...env } }`.
+pub fn exec_file_env(program: &str, args: &[&str], cwd: Option<&str>, env: &[(&str, &str)]) -> Result<String, Failed> {
     let start = |e: std::io::Error| Failed { message: spawn_error(program, &spawn_code(&e, cwd)), stderr: String::new() };
     let mut command = Command::new(on_path(program));
     command.args(args);
     if let Some(cwd) = cwd { command.current_dir(cwd); }
+    command.envs(env.iter().copied());
     super::child_env(&mut command);
     super::no_window(&mut command);
     let got = capture(&mut command, None, None).map_err(start)?;
