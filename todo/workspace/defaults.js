@@ -7,9 +7,12 @@ export const PINNED_MENUS = ['inbox', 'board'];
 export const MENU_LABEL = { inbox: '결정', board: '할 일', wiki: '위키', advisors: '조언자', fullqa: 'FullQA', automation: '자동화', skills: '스킬' };
 export const MENU_ICON = { inbox: 'inbox', board: 'board', wiki: 'wiki', advisors: 'advisors', prototypes: 'window', fullqa: 'fullqa', automation: 'automation', skills: 'skills' };
 
-export const MODELS = ['Claude Opus 5.5', 'GPT-6.3 Astra', 'GPT-6.2 Sol', 'Gemini 4 Neon'];
-export const MODEL_SHORT = { 'Claude Opus 5.5': 'Opus 5.5', 'GPT-6.2 Sol': 'Sol 6.2', 'GPT-6.3 Astra': 'Astra 6.3', 'Gemini 4 Neon': 'Neon 4' };
-export const PROVIDERS = { 'Claude Opus 5.5': 'Anthropic', 'GPT-6.2 Sol': 'OpenAI', 'GPT-6.3 Astra': 'OpenAI', 'Gemini 4 Neon': 'Google' };
+export const MODELS = ['Claude Opus 5.6', 'GPT-6.3 Astra', 'GPT-6.2 Sol', 'Gemini 4 Neon'];
+export const MODEL_SHORT = { 'Claude Opus 5.6': 'Opus 5.6', 'Claude Opus 5.5': 'Opus 5.5', 'GPT-6.2 Sol': 'Sol 6.2', 'GPT-6.3 Astra': 'Astra 6.3', 'Gemini 4 Neon': 'Neon 4' };
+// Saved advisors keep their model name, so a retired name moves to the one that replaced it.
+const RENAMED_MODELS = { 'Claude Opus 5.5': 'Claude Opus 5.6' };
+export const currentModel = model => RENAMED_MODELS[model] || model;
+export const PROVIDERS = { 'Claude Opus 5.6': 'Anthropic', 'GPT-6.2 Sol': 'OpenAI', 'GPT-6.3 Astra': 'OpenAI', 'Gemini 4 Neon': 'Google' };
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
 
 // boot.js also needs these values before modules load.
@@ -45,7 +48,7 @@ export const DEFAULT_JUDGE_POLICY = Object.freeze({
 // range and sends `lanes <N>` to the live factory control card; `defaultTotal` is shown when nothing is known yet.
 export const LANES_RANGE = Object.freeze({ min: 1, max: 8, defaultTotal: 3 });
 
-const OPUS = 'Claude Opus 5.5', SOL = 'GPT-6.2 Sol', ASTRA = 'GPT-6.3 Astra', NEON = 'Gemini 4 Neon';
+const OPUS = 'Claude Opus 5.6', SOL = 'GPT-6.2 Sol', ASTRA = 'GPT-6.3 Astra', NEON = 'Gemini 4 Neon';
 
 export const COMMON_SKILLS = [
   ['sdlc-4phase-loop', 'SDLC 네 단계', '목표 합의부터 검증까지 단계별 결과를 남겨요.', true],

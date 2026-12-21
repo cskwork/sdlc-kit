@@ -129,7 +129,7 @@ mode = "read-only"
 
 [roles.orchestrator]
 provider = "claude"
-model = "claude-opus-5-5"
+model = "claude-opus-5-6"
 thinking = "high"
 mode = "default"
 
@@ -141,13 +141,13 @@ mode = "workspace-write"
 
 [roles.workers.reviewer]
 provider = "claude"
-model = "claude-opus-5-5"
+model = "claude-opus-5-6"
 thinking = "medium"
 mode = "read-only"
 
 [roles.workers.fallback]
 provider = "claude"
-model = "claude-opus-5-5"
+model = "claude-opus-5-6"
 thinking = "high"
 mode = "default"
 
@@ -264,7 +264,7 @@ default_schema = "sandbox"
 # stdout may be the verdict JSON or a Claude envelope with structured_output.
 [judge]
 mode = "on"
-command = ["claude", "-p", "--model", "claude-opus-5-5", "--effort", "medium", "--output-format", "json", "--no-session-persistence", "--allowedTools", "Read", "Grep", "Glob", "--json-schema", "{schema}"]
+command = ["claude", "-p", "--model", "claude-opus-5-6", "--effort", "medium", "--output-format", "json", "--no-session-persistence", "--allowedTools", "Read", "Grep", "Glob", "--json-schema", "{schema}"]
 timeout_seconds = 900
 min_confidence = 0.8
 human_only = ["security-plan", "product-scope", "prod-data"] # choice humanReason values only a person answers

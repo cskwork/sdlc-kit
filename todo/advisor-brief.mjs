@@ -55,7 +55,7 @@ const LIMIT_WORDS = /usage limit|rate limit|limit reached|quota|\b429\b/i;
 // The page's default roster and common skills, kept 1:1 with todo/workspace/defaults.js (a test holds them equal), so a
 // fresh board scans with the roster and skills the page shows. They are copied, not imported: defaults.js is a .js file
 // outside any "type": "module" package, which Node 18 (and --no-experimental-detect-module) cannot import as ESM.
-const OPUS = 'Claude Opus 5.5', SOL = 'GPT-6.2 Sol', ASTRA = 'GPT-6.3 Astra', NEON = 'Gemini 4 Neon';
+const OPUS = 'Claude Opus 5.6', SOL = 'GPT-6.2 Sol', ASTRA = 'GPT-6.3 Astra', NEON = 'Gemini 4 Neon';
 
 export const BUILTIN_COMMON_SKILLS = [
   ['sdlc-4phase-loop', 'SDLC 네 단계', '목표 합의부터 검증까지 단계별 결과를 남겨요.', true],

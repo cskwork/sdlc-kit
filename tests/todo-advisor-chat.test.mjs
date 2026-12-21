@@ -43,7 +43,7 @@ say({ type: 'item.completed', item: { type: 'agent_message', text: '코덱스 �
 say({ type: 'turn.completed' });`;
 
 const ADVISORS = [
-  { id: 'ceo', name: '총괄 CEO', handle: '@ceo', division: '경영·전략', model: 'Claude Opus 5.5', effort: 'high', specialty: '우선순위', persona: '핵심부터 짚어요.', skills: ['대안 비교'] },
+  { id: 'ceo', name: '총괄 CEO', handle: '@ceo', division: '경영·전략', model: 'Claude Opus 5.6', effort: 'high', specialty: '우선순위', persona: '핵심부터 짚어요.', skills: ['대안 비교'] },
   { id: 'it', name: 'IT · 개발', handle: '@it', division: '엔지니어링', model: 'GPT-6.3 Astra', effort: 'high', specialty: '개발·보안', persona: '경계를 좁혀요.', skills: ['수정 구현'] },
 ];
 
@@ -65,7 +65,7 @@ function setupEnv(t) {
   writeFileSync(join(listDir, 'todo-agent.json'), JSON.stringify({
     ask: {
       engines: [
-        { id: 'claude', model: 'claude-opus-5-5', effort: 'medium' },
+        { id: 'claude', model: 'claude-opus-5-6', effort: 'medium' },
         { id: 'codex', model: 'gpt-6.3-astra', effort: 'high', tier: 'fast' },
       ],
       read: [project],
@@ -268,9 +268,9 @@ test('roundtable convenes 2-3 topic-relevant advisors automatically unless expli
   assert.equal(DEFAULT_PREFS.lang, 'en');
   const rnd = FULL_ADVISORS.find(a => a.id === 'rnd');
   const proto = FULL_ADVISORS.find(a => a.id === 'proto');
-  assert.equal(rnd.model, 'Claude Opus 5.5');
+  assert.equal(rnd.model, 'Claude Opus 5.6');
   assert.equal(rnd.effort, 'medium');
-  assert.equal(proto.model, 'Claude Opus 5.5');
+  assert.equal(proto.model, 'Claude Opus 5.6');
   assert.equal(proto.effort, 'medium');
 
   const rt = ROOMS.find(r => r.id === 'roundtable');
@@ -348,9 +348,9 @@ test('roundtable convenes 2-3 topic-relevant advisors automatically unless expli
 test('roundtable preserves Claude --resume session for an advisor even when co-panelists change', posix, async t => {
   const env = setupEnv(t);
   const panelAdvisors = [
-    { id: 'ceo', name: 'Executive CEO', handle: '@ceo', division: 'Strategy', model: 'Claude Opus 5.5', effort: 'high', specialty: 'Priorities', persona: 'Lead' },
-    { id: 'finops', name: 'FinOps', handle: '@finops', division: 'Ops', model: 'Claude Opus 5.5', effort: 'medium', specialty: 'Cost', persona: 'Budget' },
-    { id: 'pm', name: 'Product / PM', handle: '@pm', division: 'Product', model: 'Claude Opus 5.5', effort: 'medium', specialty: 'Roadmap', persona: 'Scope' },
+    { id: 'ceo', name: 'Executive CEO', handle: '@ceo', division: 'Strategy', model: 'Claude Opus 5.6', effort: 'high', specialty: 'Priorities', persona: 'Lead' },
+    { id: 'finops', name: 'FinOps', handle: '@finops', division: 'Ops', model: 'Claude Opus 5.6', effort: 'medium', specialty: 'Cost', persona: 'Budget' },
+    { id: 'pm', name: 'Product / PM', handle: '@pm', division: 'Product', model: 'Claude Opus 5.6', effort: 'medium', specialty: 'Roadmap', persona: 'Scope' },
   ];
 
   // Turn 1: cost question -> [@finops, @ceo]

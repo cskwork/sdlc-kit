@@ -53,9 +53,9 @@ else result = '이건 JSON이 아니에요';
 say({ type: 'result', result });`;
 
 const ADVISORS = [
-  { id: 'ceo', name: '총괄 CEO', handle: '@ceo', model: 'Claude Opus 5.5', effort: 'high', specialty: '우선순위' },
-  { id: 'pm', name: '기획 PM', handle: '@pm', model: 'Claude Opus 5.5', effort: 'medium', specialty: '요구사항' },
-  { id: 'qa', name: 'QA', handle: '@qa', model: 'Claude Opus 5.5', effort: 'medium', specialty: '품질' },
+  { id: 'ceo', name: '총괄 CEO', handle: '@ceo', model: 'Claude Opus 5.6', effort: 'high', specialty: '우선순위' },
+  { id: 'pm', name: '기획 PM', handle: '@pm', model: 'Claude Opus 5.6', effort: 'medium', specialty: '요구사항' },
+  { id: 'qa', name: 'QA', handle: '@qa', model: 'Claude Opus 5.6', effort: 'medium', specialty: '품질' },
 ];
 
 const savedEnv = Object.fromEntries(['PATH', 'CHAT_LOG', 'BRIEF_FILE', 'BRIEF_VARIANT', 'BRIEF_RUN', 'BRIEF_PROJECT', 'SDLC_TODO_AGENT', 'SDLC_TODO_WORKSPACE', 'SDLC_TODO_NO_AUTO_ADVISOR', 'SDLC_TODO_FEED', 'CLAUDECODE'].map(k => [k, process.env[k]]));
@@ -80,7 +80,7 @@ function setupEnv(t) {
   writeFileSync(join(project, 'GLOSSARY.md'), '# Glossary\nRetry: a second attempt\n');
   writeFileSync(join(project, 'docs', 'adr', '0001-retry.md'), '# ADR 1: Retry policy\n');
   writeFileSync(file, `## Open\n\n- [ ] Sample item\n  - project: ${project}\n\n## Done\n\n`);
-  writeFileSync(join(listDir, 'todo-agent.json'), JSON.stringify({ ask: { engines: [{ id: 'claude', model: 'claude-opus-5-5', effort: 'medium' }], read: [project], deny: ['**/secret*.yml'] } }));
+  writeFileSync(join(listDir, 'todo-agent.json'), JSON.stringify({ ask: { engines: [{ id: 'claude', model: 'claude-opus-5-6', effort: 'medium' }], read: [project], deny: ['**/secret*.yml'] } }));
   writeScript(bin, 'claude', fakeClaude);
   process.env.PATH = [bin, dirname(process.execPath), ...(process.platform === 'win32' ? [] : ['/usr/bin', '/bin'])].join(delimiter);
   process.env.CHAT_LOG = log;
@@ -813,7 +813,7 @@ test('.sdlc/memory is read only inside the project store, or inside a linked .sd
 
 test('with Projects on, deny rules stay relative to the whole project root', posix, async t => {
   const env = setupEnv(t);
-  writeFileSync(join(env.listDir, 'todo-agent.json'), JSON.stringify({ ask: { engines: [{ id: 'claude', model: 'claude-opus-5-5', effort: 'medium' }], read: [env.project], deny: ['docs/adr/0001-*', 'GLOSSARY.md'] } }));
+  writeFileSync(join(env.listDir, 'todo-agent.json'), JSON.stringify({ ask: { engines: [{ id: 'claude', model: 'claude-opus-5-6', effort: 'medium' }], read: [env.project], deny: ['docs/adr/0001-*', 'GLOSSARY.md'] } }));
   brief.updateConfig(env.file, { sources: { projects: true, knowledge: true } });
   const out = await brief.runScan(env.file, { advisors: [ADVISORS[1]] });
   const [call] = env.calls();
@@ -826,7 +826,7 @@ test('with Projects on, deny rules stay relative to the whole project root', pos
 test('knowledge never lists an ADR alias a deny rule names, even when it points at an allowed file', posix, async t => {
   const env = setupEnv(t);
   symlinkSync(join(env.project, 'docs', 'adr', '0001-retry.md'), join(env.project, 'docs', 'adr', '0003-private.md'));
-  writeFileSync(join(env.listDir, 'todo-agent.json'), JSON.stringify({ ask: { engines: [{ id: 'claude', model: 'claude-opus-5-5', effort: 'medium' }], read: [env.project], deny: ['**/docs/adr/0003-*'] } }));
+  writeFileSync(join(env.listDir, 'todo-agent.json'), JSON.stringify({ ask: { engines: [{ id: 'claude', model: 'claude-opus-5-6', effort: 'medium' }], read: [env.project], deny: ['**/docs/adr/0003-*'] } }));
   brief.updateConfig(env.file, { sources: { projects: true, knowledge: true } });
   const out = await brief.runScan(env.file, { advisors: [ADVISORS[1]] });
   const [call] = env.calls();
@@ -1031,7 +1031,7 @@ test('runFollow caps a long answer before it is stored', posix, async t => {
 
 test('saved advisors carry their enabled role and common skills, and the roster is not cut at 16', posix, async t => {
   const env = setupEnv(t);
-  const advisors = Array.from({ length: 20 }, (_, i) => ({ id: `a${i}`, name: `A${i}`, model: 'Claude Opus 5.5' }));
+  const advisors = Array.from({ length: 20 }, (_, i) => ({ id: `a${i}`, name: `A${i}`, model: 'Claude Opus 5.6' }));
   advisors[0] = { ...advisors[0], roleSkills: [{ id: 'r1', name: 'role-on', enabled: true }, { id: 'r2', name: 'role-off', enabled: false }],
     commonSkillOverrides: { c2: true, c1: false } };
   const commonSkills = [{ id: 'c1', name: 'common-default-on', enabled: true }, { id: 'c2', name: 'common-forced-on', enabled: false }, { id: 'c3', name: 'common-on', enabled: true }];
@@ -1139,7 +1139,7 @@ test('evidence keeps the verified file: two roots with the same relative path sh
   assert.equal(brief.isGrounded(unit, { roots: [env.project, second], readPaths: [secondFile] }), true);
   assert.equal(unit.evidence[0].resolvedPath, secondFile);
 
-  writeFileSync(join(env.listDir, 'todo-agent.json'), JSON.stringify({ ask: { engines: [{ id: 'claude', model: 'claude-opus-5-5', effort: 'medium' }], read: [env.project, second], deny: [] } }));
+  writeFileSync(join(env.listDir, 'todo-agent.json'), JSON.stringify({ ask: { engines: [{ id: 'claude', model: 'claude-opus-5-6', effort: 'medium' }], read: [env.project, second], deny: [] } }));
   writeScript(env.bin, 'claude', fakeClaude.replace("label: 'app.js', path: process.env.BRIEF_FILE", "label: 'app.js', path: 'src/app.js'"));
   process.env.BRIEF_FILE = secondFile;
   const out = await brief.runScan(env.file, { advisors: [ADVISORS[0]] });
@@ -1149,7 +1149,7 @@ test('evidence keeps the verified file: two roots with the same relative path sh
   const ev = brief.readEvidence(env.file, { id: out.advices[0].id, index: 0 }).evidence;
   assert.equal(ev.source.lines.find(l => l.n === 20).text, 'const second20 = 20;', 'root2 lines, not root1');
   // The pinned file still passes the guard: a deny rule added later closes it instead of falling back to root1.
-  writeFileSync(join(env.listDir, 'todo-agent.json'), JSON.stringify({ ask: { engines: [{ id: 'claude', model: 'claude-opus-5-5', effort: 'medium' }], read: [env.project, second], deny: ['**/second-repo/**', 'src/app.js'] } }));
+  writeFileSync(join(env.listDir, 'todo-agent.json'), JSON.stringify({ ask: { engines: [{ id: 'claude', model: 'claude-opus-5-6', effort: 'medium' }], read: [env.project, second], deny: ['**/second-repo/**', 'src/app.js'] } }));
   const closed = brief.readEvidence(env.file, { id: out.advices[0].id, index: 0 }).evidence;
   assert.equal(closed.source, null);
   assert.equal(closed.sourceError, 'denied');
