@@ -1468,6 +1468,84 @@ test('B1: even an old commit marker belonging to a live process prevents reclama
   assert.ok(existsSync(marker), 'age cannot retire a live process marker');
 });
 
+test('an answer given before a status read finds a new gate reaches the agent once', async t => {
+  const { root, file } = scratch(t), kitStub = join(root, 'kit'); mkdirSync(kitStub);
+  const status = (state, action) => writeFileSync(join(kitStub, 'sdlc.sh'),
+    `printf '{"features":[{"slug":"probe","phase":"plan","state":"${state}","action":"${action}"}]}\n'\n`);
+  status('READY', 'write PLAN.md');
+  const { id } = await core.add(file, 'Probe', { project: root, slug: 'probe' });
+  await core.take(file, id, { kit: kitStub });
+  await core.wait(file, id, 'may I save the review?');
+  await core.reply(file, id, 'yes, save it');
+  status('NEEDS-HUMAN', 'PLAN.md changed after approval; approve plan --human');
+  await core.sync(file, { kit: kitStub });
+  const seen = core.load(file).items[0];
+  assert.deepEqual([seen.status, seen.unread, core.asked(seen)], ['workable', 1, 'may I save the review?']);
+  status('NEEDS-HUMAN', 'approve plan --human; migration yes');  // the gate text changes again before an agent comes
+  const first = await core.take(file, id, { kit: kitStub });
+  assert.deepEqual([first.code, first.item.replies.map(r => r.what)], [0, ['reply — yes, save it']]);
+  const second = await core.take(file, id, { kit: kitStub });
+  assert.deepEqual([second.code, second.item.replies], [10, []], 'the gate itself still waits for the human');
+  assert.match(core.asked(second.item), /approve plan --human/);
+  // The wait that closed the first answer outlives compaction, so that answer is not handed out again.
+  await core.reply(file, id, 'use the short plan');
+  status('NEEDS-HUMAN', 'approve plan --human; migration no');
+  await core.sync(file, { kit: kitStub });
+  const third = await core.take(file, id, { kit: kitStub });
+  assert.deepEqual([third.code, third.item.replies.map(r => r.what)], [0, ['reply — use the short plan']]);
+  // A reply on a blocked item answers no question, so a gate found later still waits for the human.
+  await core.wait(file, id, 'which plan?');
+  await core.reply(file, id, 'the short one');
+  status('READY', 'write PLAN.md');
+  assert.equal((await core.take(file, id, { kit: kitStub })).code, 0);
+  status('BLOCKED', 'no .sdlc/config.md found');
+  await core.sync(file, { kit: kitStub });
+  await core.reply(file, id, 'please proceed');
+  status('NEEDS-HUMAN', 'approve plan --human');
+  assert.equal((await core.take(file, id, { kit: kitStub })).code, 10);
+  // Nor does a reply written after the question was settled another way.
+  const withdrawn = async () => { await core.wait(file, id, 'which font?'); await core.resume(file, id, 'not needed'); };
+  for (const settle of [() => core.answer(file, id, 'no'), withdrawn, () => core.approved(file, id, 'intent', 'ok'), () => {}]) {
+    status('NEEDS-HUMAN', 'approve intent --human');
+    await core.sync(file, { kit: kitStub });
+    await settle();
+    status('READY', 'write PLAN.md');
+    await core.sync(file, { kit: kitStub });
+    await core.reply(file, id, 'please proceed');
+    status('NEEDS-HUMAN', 'approve plan --human');
+    assert.equal((await core.take(file, id, { kit: kitStub })).code, 10);
+  }
+  // An approval beside an open question leaves the question open: its answer still reaches the agent.
+  status('NEEDS-HUMAN', 'approve intent --human');
+  await core.sync(file, { kit: kitStub });
+  await core.wait(file, id, 'which color?');
+  await core.approved(file, id, 'intent', 'ok');
+  await core.reply(file, id, 'blue');
+  status('NEEDS-HUMAN', 'approve plan --human');
+  const colored = await core.take(file, id, { kit: kitStub });
+  assert.deepEqual([colored.code, colored.item.replies.at(-1)?.what], [0, 'reply — blue']);
+  // The same when the question was asked before the gate appeared.
+  status('READY', 'write PLAN.md');
+  await core.sync(file, { kit: kitStub });
+  await core.wait(file, id, 'which size?');
+  status('NEEDS-HUMAN', 'approve intent --human');
+  await core.sync(file, { kit: kitStub });
+  await core.approved(file, id, 'intent', 'ok');
+  await core.reply(file, id, 'large');
+  status('NEEDS-HUMAN', 'approve plan --human');
+  const sized = await core.take(file, id, { kit: kitStub });
+  assert.deepEqual([sized.code, sized.item.replies.at(-1)?.what], [0, 'reply — large']);
+  // And when the gate stood aside for someone else's turn before the human answered it.
+  status('NEEDS-HUMAN', 'approve plan --human; twice');
+  await core.sync(file, { kit: kitStub });
+  await core.others(file, id, 'QA checks first');
+  await core.others(file, id, '');
+  await core.reply(file, id, 'split the plan');
+  status('NEEDS-HUMAN', 'approve plan --human; three times');
+  const split = await core.take(file, id, { kit: kitStub });
+  assert.deepEqual([split.code, split.item.replies.at(-1)?.what], [0, 'reply — split the plan']);
+});
+
 test('B1: sync retries when a new slug is inserted while status runs outside the lock', async t => {
   const { root, file } = scratch(t), kitStub = join(root, 'kit'); mkdirSync(kitStub);
   const entered = join(root, 'entered'), release = join(root, 'release'), calls = join(root, 'calls');

@@ -4857,14 +4857,14 @@ function prototypeRevisionOf(item) {
   return item?.sdlc?.slug?.match(/^prototype-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/)?.[1] || '';
 }
 
-const workerFailurePrefix = 'Sol prototype worker failed — ';
+// Notes saved by earlier versions start with the worker's model name, so any one leading word is accepted.
+const WORKER_NOTE = /^(?:\S+ )?prototype worker (?:failed — ([^]*)|restarted)$/i;
 
 function prototypeWorkerNotice(item) {
   if (item.done || !prototypeRevisionOf(item)) return '';
   const status = S.prototypeStatus.get(item.id);
-  const event = item.events?.findLast(entry => entry.who === 'agent' &&
-    (entry.what.startsWith(workerFailurePrefix) || entry.what === 'Sol prototype worker restarted'));
-  const eventError = event?.what.startsWith(workerFailurePrefix) ? event.what.slice(workerFailurePrefix.length) : '';
+  const event = item.events?.findLast(entry => entry.who === 'agent' && WORKER_NOTE.test(entry.what));
+  const eventError = event?.what.match(WORKER_NOTE)[1] || '';
   const detail = status?.version === item.version && status.error !== undefined ? status.error : eventError;
   const canResume = status?.version === item.version && status.canResume;
   if (!detail && !canResume) return '';

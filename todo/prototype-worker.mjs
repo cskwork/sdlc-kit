@@ -11,8 +11,8 @@ const script = fileURLToPath(import.meta.url);
 const defaultKit = fileURLToPath(new URL('../', import.meta.url));
 const workerModel = 'gpt-6.3-astra';
 const windows = process.platform === 'win32';
-const projectQuestion = 'Which local project folder should Sol use? Reply with its absolute path.';
-const failurePrefix = 'Sol prototype worker failed — ';
+const projectQuestion = 'Which local project folder should the worker use? Reply with its absolute path.';
+const failurePrefix = 'Prototype worker failed — ';
 const statePath = (file, slug) => path.resolve(file) + '.' + slug + '.worker.json';
 const ready = item => item?.project && (item.status === 'workable' || item.fixRequested);
 const prototypeItem = (model, id) => model.items.find(item => item.id === id && core.isPrototypeItem(item) && !item.done);
@@ -45,7 +45,7 @@ export function prototypeLaunchError(file, draftId) {
   if (typeof draftId !== 'string' || !core.prototypeIdPattern.test(draftId)) return '';
   const existing = recordOf(statePath(file, 'prototype-' + draftId));
   if (existing?.error) return existing.error;
-  return existing?.pid && !isRunning(existing) ? 'Sol stopped before reporting a result.' : '';
+  return existing?.pid && !isRunning(existing) ? 'The worker stopped before reporting a result.' : '';
 }
 
 export function prototypeCanResume(file, item) {
@@ -129,11 +129,11 @@ function startWorker(child) {
       child.removeListener('exit', exited);
       resolve(value);
     };
-    const exited = () => finish('failed: Sol worker stopped during startup');
-    const timer = setTimeout(() => { child.kill(); finish('failed: Sol worker did not start in time'); }, 9000);
+    const exited = () => finish('failed: the worker stopped during startup');
+    const timer = setTimeout(() => { child.kill(); finish('failed: the worker did not start in time'); }, 9000);
     child.once('message', finish);
     child.once('exit', exited);
-    child.send('start', error => { if (error) finish('failed: could not contact the Sol worker'); });
+    child.send('start', error => { if (error) finish('failed: could not contact the worker'); });
   });
 }
 
@@ -166,7 +166,7 @@ export async function launchPrototype(file, id, { kit = defaultKit, searchPath =
       if (isRunning(previous)) {
         if (previous.pid === supervisor?.pid) return 'reserved';
         if (previous.file !== file || previous.slug !== item.sdlc.slug) {
-          return writeFailure(file, item, 'Sol is already using this project for another prototype. Retry when it finishes.');
+          return writeFailure(file, item, 'A worker is already using this project for another prototype. Retry when it finishes.');
         }
         if (resume && !previous.resume) saveRecord(active, { ...previous, resume: true });
         return 'running';
@@ -187,7 +187,7 @@ export async function launchPrototype(file, id, { kit = defaultKit, searchPath =
     if (reservation !== 'reserved') return reservation;
     const launched = await startWorker(supervisor);
     if (launched.startsWith('failed: ')) return writeFailure(file, item, launched.slice('failed: '.length));
-    if (launched === 'started' && previousError) await core.note(file, item.id, 'Sol prototype worker restarted').catch(() => {});
+    if (launched === 'started' && previousError) await core.note(file, item.id, 'Prototype worker restarted').catch(() => {});
     return launched;
   } catch (error) {
     supervisor?.kill();
@@ -261,7 +261,7 @@ async function runWorker(file, slug, id, kit, cwd, program, guard, active) {
     await once(child, 'spawn');
     await core.mutate(guard, () => {
       const owner = recordOf(active);
-      if (owner?.pid !== process.pid) throw new Error('Sol lost its project reservation.');
+      if (owner?.pid !== process.pid) throw new Error('The worker lost its project reservation.');
       const running = { ...owner, childPid: child.pid };
       saveRecord(active, running);
       saveRecord(state, running);
@@ -273,7 +273,7 @@ async function runWorker(file, slug, id, kit, cwd, program, guard, active) {
     timeout = setTimeout(stop, 45 * 60000).unref();
     const { code, signal, error } = await outcome;
     completed = code === 0;
-    if (!completed) errorMessage = 'Sol stopped (' + (error?.code || signal || 'exit ' + code) + ').';
+    if (!completed) errorMessage = 'The worker stopped (' + (error?.code || signal || 'exit ' + code) + ').';
   } catch (error) {
     if (child?.pid && child.exitCode === null && child.signalCode === null) {
       stop();
@@ -291,7 +291,7 @@ async function runWorker(file, slug, id, kit, cwd, program, guard, active) {
       const current = recordOf(active);
       if (current?.pid !== process.pid) return;
       const item = prototypeItem(core.load(file), id);
-      if (completed && ready(item) && !current.resume) errorMessage = 'Sol exited while the task still needs work.';
+      if (completed && ready(item) && !current.resume) errorMessage = 'The worker exited while the task still needs work.';
       if (errorMessage && item) await writeFailure(file, item, errorMessage);
       else fs.rmSync(state, { force: true });
       resume = current.resume;

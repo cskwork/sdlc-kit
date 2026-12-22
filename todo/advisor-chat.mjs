@@ -113,7 +113,7 @@ export function pickEngineForAdvisor(advisor, engines, overrideId = '') {
     chosen = engines.find(e => e.id === overrideId);
   } else {
     const modelName = String(advisor?.model || '');
-    if (/gpt|codex|sol|astra|openai/i.test(modelName)) chosen = engines.find(e => e.id === 'codex') || null;
+    if (/gpt|codex|astra|openai/i.test(modelName)) chosen = engines.find(e => e.id === 'codex') || null;
     else if (/claude|opus|sonnet|anthropic/i.test(modelName)) chosen = engines.find(e => e.id === 'claude') || null;
     chosen ||= engines.find(e => e.id === 'claude') || engines[0];
   }

@@ -187,7 +187,7 @@ async function main() {
         console.log(JSON.stringify(shown));
       } else if (result.item) {
         const { item } = result;
-        const action = launch ? `Sol prototype worker: ${launch}` : item.sdlc?.action || item.waiting;
+        const action = launch ? `Prototype worker: ${launch}` : item.sdlc?.action || item.waiting;
         console.log(`${item.id} [${item.status}] ${item.title}${action ? ` — ${action}` : ''}`);
       }
       if (result.code === 0 || result.code === 10) await remember(result.item?.id);

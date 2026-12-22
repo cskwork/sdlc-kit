@@ -927,7 +927,7 @@ export function hasReplyPlaceholder(text) {
 }
 
 const LOOP_RESET_RX = /^(?:done|resumed|waiting cleared)\b/i;
-const MECHANICAL_NOTE_RX = /^(?:read replies|choices\b|phase\b|waiting\s*—|suggest\s*—|brief\b|pinned\b|unpinned\b|retitled\b|added\b|edited\b)/i;
+const MECHANICAL_NOTE_RX = /^(?:read replies|answer kept|choices\b|phase\b|waiting\s*—|suggest\s*—|brief\b|pinned\b|unpinned\b|retitled\b|added\b|edited\b)/i;
 const normReplyText = s => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
 
 /** Detect a waiting card where repeated human replies have not resolved the block, and surface the latest agent note. */

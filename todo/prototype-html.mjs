@@ -15,7 +15,7 @@ const scalar = value => ['string', 'boolean', 'number'].includes(typeof value);
 const escape = text => String(text).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const attr = (name, value) => ` ${name}="${escape(value)}"`;
 const data = value => JSON.stringify(value).replaceAll('<', '\\u003c');
-const invalid = message => { throw Object.assign(new Error(`Sol returned an invalid prototype. ${message}`), { status: 502 }); };
+const invalid = message => { throw Object.assign(new Error(`The model returned an invalid prototype. ${message}`), { status: 502 }); };
 const titleBreaks = /[\u0000-\u001f\u007f\u0085\u2028\u2029]+/g;
 export const cleanPrototypeTitle = title => typeof title === 'string' ? title.replace(titleBreaks, ' ').trim().slice(0, 180) : '';
 

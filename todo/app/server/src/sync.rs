@@ -162,7 +162,7 @@ fn read(item: &Item, kit: &str, file: &str) -> Result<(Reading, bool), Fail> {
         return Ok((reading(item, previous, current), true));
     };
     let current = current.unwrap_or_else(|| {
-        // Prototype handoff reserves the slug before Sol creates the intent artifact.
+        // Prototype handoff reserves the slug before the worker creates the intent artifact.
         if core::is_prototype_slug(&previous.slug) && previous.phase == "intent" && previous.state.is_empty() &&
             (error.contains(&format!("feature not found: {}", previous.slug)) || error.contains("no .sdlc/config.md found")) {
             return previous.clone();
@@ -334,6 +334,26 @@ printf '%s\n' '{{"features":[{{"slug":"probe","phase":"build","state":"{state}",
         let pwd = fs::canonicalize(&dir).unwrap();
         assert_eq!(fs::read_to_string(dir.join("sdlc.sh.calls")).unwrap(), format!("{0}\n{0}\n", pwd.display()));
         assert!(!dir.join("todo-app.log").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_answer_given_before_a_read_finds_a_new_gate_stays_unread() {
+        let (dir, kit) = flaky("answered", &[], "NEEDS-HUMAN");
+        let file = dir.join("todo.md");
+        let at = "2026-12-22 09:";
+        fs::write(&file, format!("## Open\n\n- [ ] probe\n  - project: {kit}\n  - sdlc: probe · plan · READY — write PLAN.md\n  - {at}11 agent: waiting — may I save?\n  - {at}22 human: reply — yes\n\n## Done\n")).unwrap();
+        let list = core::List::new(file.to_str().unwrap());
+        sync(&list, &kit, "").unwrap();
+        let item = &core::load(file.to_str().unwrap()).unwrap().items[0];
+        assert_eq!((item.status, item.unread), (core::Status::Workable, 1));
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.contains("sdlc: NEEDS-HUMAN — verify failed: S1") && text.contains("agent: answer kept"), "{text}");
+        // An older answer was handed over at a gate that a newer gate replaces: the wait that closed it outlives compaction.
+        fs::write(&file, format!("## Open\n\n- [ ] probe\n  - project: {kit}\n  - sdlc: probe · plan · NEEDS-HUMAN — old gate\n  - {at}11 agent: waiting — may I save?\n  - {at}22 human: reply — yes\n  - {at}23 sdlc: NEEDS-HUMAN — old gate\n  - {at}24 human: reply — short plan\n\n## Done\n")).unwrap();
+        for _ in 0..2 { sync(&list, &kit, "").unwrap(); }
+        let item = &core::load(file.to_str().unwrap()).unwrap().items[0];
+        assert_eq!((item.status, item.unread), (core::Status::Workable, 1));
         fs::remove_dir_all(dir).unwrap();
     }
 

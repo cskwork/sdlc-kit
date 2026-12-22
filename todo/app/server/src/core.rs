@@ -124,10 +124,44 @@ fn is_wait(e: &Event) -> bool { (e.who == "agent" && e.what.starts_with("waiting
 fn is_read(e: &Event) -> bool { e.who == "agent" && e.what == "read replies" }
 /// One past the last matching event, 0 for none.
 fn after(item: &Item, matches: impl Fn(&Event) -> bool) -> usize { item.events.iter().rposition(matches).map_or(0, |i| i + 1) }
-fn has_replies(item: &Item) -> bool { item.events[after(item, is_wait)..].iter().any(is_answer) }
+/// A status read can find a new gate after the human answered and before an agent took the answer. The gate event is then
+/// followed by this mark: it asked nothing the human has seen, so the answer still belongs to the wait before it.
+const ANSWER_KEPT: &str = "answer kept";
+/// One past the last wait the human has seen, 0 for none.
+fn wait_end(item: &Item) -> usize {
+    let kept = |i: usize| item.events.get(i + 1).is_some_and(|e| e.who == "agent" && e.what == ANSWER_KEPT);
+    (0..item.events.len()).rev().find(|&i| is_wait(&item.events[i]) && !kept(i)).map_or(0, |i| i + 1)
+}
+fn has_replies(item: &Item) -> bool { item.events[wait_end(item)..].iter().any(is_answer) }
 fn unread(item: &Item) -> usize {
-    let from = after(item, is_wait).max(after(item, is_read));
+    let from = wait_end(item).max(after(item, is_read));
     item.events[from..].iter().filter(|e| e.who == "human" && is_answer(e)).count()
+}
+/// Replays the history the way derive() reads the item: an agent's question, an sdlc gate, someone else's turn, and whether
+/// the last wait was heard. `answered` is a human reply written while the card waited for the human and not read by an agent
+/// yet; any other reply answers no question. A blocked status leaves the gate as it was; the call may only have failed.
+#[derive(Default, PartialEq)]
+struct OpenWaits { question: bool, gate: bool, others: bool, heard: bool, answered: bool }
+fn open_waits<'a>(events: impl Iterator<Item = &'a Event>) -> OpenWaits {
+    let mut open = OpenWaits::default();
+    let mut events = events.peekable();
+    while let Some(e) = events.next() {
+        let (who, what) = (e.who.as_str(), e.what.as_str());
+        if is_wait(e) {
+            if who == "sdlc" { open.gate = true; } else { open.question = true; open.others = false; }
+            if !events.peek().is_some_and(|n| n.who == "agent" && n.what == ANSWER_KEPT) { open.heard = false; open.answered = false; }
+        } else if is_read(e) { open.answered = false; }
+        else if is_answer(e) {
+            if who == "human" && !open.heard && (open.question || (open.gate && !open.others)) { open.answered = true; }
+            if who == "human" { open.others = false; }
+            open.question = false;
+            open.heard = true;
+        } else if who == "agent" && what.starts_with("waiting on others — ") { open.question = false; open.others = true; }
+        else if who == "agent" && what == "others cleared" { open.others = false; }
+        else if who == "agent" && what.starts_with("resumed") { open.question = false; open.others = false; }
+        else if (who == "human" && what.starts_with("approved ")) || (who == "sdlc" && !what.starts_with("BLOCKED")) { open.gate = false; }
+    }
+    open
 }
 fn fix_pending(item: &Item) -> bool { after(item, |e| e.who == "human" && e.what == FIX_REQUEST) > after(item, is_read) }
 
@@ -415,14 +449,20 @@ fn compact_events(model: &mut Model) -> Vec<(String, Vec<Event>)> {
     for item in &mut model.items {
         let reply = item.events.iter().rposition(|e| e.who == "human" && e.what.starts_with("reply — "));
         let mut latest: HashMap<&str, usize> = HashMap::new();
+        // A kept answer leaves the wait it belongs to older than the newest gate; without that wait, read answers come back.
+        let wait = wait_end(item);
         for (i, e) in item.events.iter().enumerate() { let kind = state_kind(e); if !kind.is_empty() { latest.insert(kind, i); } }
-        let (mut kept, mut removed) = (Vec::with_capacity(item.events.len()), Vec::new());
-        for (i, e) in std::mem::take(&mut item.events).into_iter().enumerate() {
-            let kind = state_kind(&e);
-            if e.who == "human" || reply.is_some_and(|r| i > r) || kind.is_empty() || latest[kind] == i { kept.push(e); } else { removed.push(e); }
+        let keep: Vec<bool> = item.events.iter().enumerate().map(|(i, e)| {
+            let kind = state_kind(e);
+            e.who == "human" || reply.is_some_and(|r| i > r) || kind.is_empty() || latest[kind] == i || i + 1 == wait
+        }).collect();
+        let kept = item.events.iter().zip(&keep).filter(|(_, k)| **k).map(|(e, _)| e);
+        // Older events stay while they still decide what is open.
+        if keep.contains(&false) && open_waits(kept) == open_waits(item.events.iter()) {
+            let (kept, removed): (Vec<_>, Vec<_>) = std::mem::take(&mut item.events).into_iter().zip(keep).partition(|(_, k)| *k);
+            item.events = kept.into_iter().map(|(e, _)| e).collect();
+            history.push((item.id.clone(), removed.into_iter().map(|(e, _)| e).collect()));
         }
-        item.events = kept;
-        if !removed.is_empty() { history.push((item.id.clone(), removed)); }
         derive(item);
     }
     history
@@ -921,7 +961,11 @@ pub fn apply_readings(list: &List, readings: &[Reading], only: &str) -> Result<(
             item.sdlc = Some(r.current.clone());
             if r.current.state == "DONE" { finish(model, at, "sdlc", &format!("DONE — {}", r.current.action)); continue; }
             let turned = matches!(r.current.state.as_str(), "NEEDS-HUMAN" | "BLOCKED") && r.previous.state != r.current.state;
-            if turned || r.previous.action != r.current.action { event(item, "sdlc", &format!("{} — {}", r.current.state, r.current.action)); }
+            if turned || r.previous.action != r.current.action {
+                let answered = open_waits(item.events.iter()).answered;
+                event(item, "sdlc", &format!("{} — {}", r.current.state, r.current.action));
+                if answered && r.current.state == "NEEDS-HUMAN" { event(item, "agent", ANSWER_KEPT); }
+            }
             if has_replies(item) { item.waiting.clear(); }
             derive(item);
         }

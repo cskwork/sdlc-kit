@@ -108,7 +108,7 @@ async function waitFor(check) {
   assert.fail('timed out waiting for prototype worker');
 }
 
-test('the ordinary queue progresses and a live Sol child keeps its project reserved after supervisor death',
+test('the ordinary queue progresses and a live worker child keeps its project reserved after supervisor death',
   { skip: process.platform === 'win32' && 'POSIX fake executable and process-group signals' }, async () => {
     const dir = mkdtempSync(join(tmpdir(), 'todo-prototype-worker-')), file = join(dir, 'todo.md');
     const bin = join(dir, 'bin'), project = join(dir, 'project'), alias = join(dir, 'alias'), runs = join(dir, 'runs.jsonl');
