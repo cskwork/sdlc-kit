@@ -118,6 +118,14 @@ export function readConfinedArtifact(projectId, runId, fileName) {
   };
 }
 
+// todo.md keeps each note as one raw line. Joining a multi-line text keeps every part of it from starting a field or an item.
+function addNote(item, label, value) {
+  const text = String(value ?? '').split(/[\r\n\u0085\u2028\u2029]+/).map(part => part.trim()).filter(Boolean).join(' | ');
+  // A length limit can cut an emoji in half. The file would store the half as another character, and a resend would not match it.
+  const note = Buffer.from(`  - ${label}: ${text}`).toString();
+  if (text && !item.notes.includes(note)) item.notes.push(note);
+}
+
 export async function fullqaRequest(file, request, options = {}) {
   const op = request?.op || 'overview';
   const bin = resolveFullqaBin(options.searchPath);
@@ -317,12 +325,9 @@ export async function fullqaRequest(file, request, options = {}) {
     const verdictSummary = String(request.verdictSummary || '').trim().slice(0, 800);
     await core.update(file, createdId, item => {
       item.waiting = 'QA 실패 이슈의 재현 정보와 AI 검증 결과를 확인하고 조치 방향을 정해 주세요';
-      item.notes = [
-        item.notes,
-        `FullQA check: ${project}/${env} · ${runId} · ${checkId}`,
-        verdictSummary ? `AI 검증 결과:\n${verdictSummary}` : '',
-        reproText ? `재현 방법:\n${reproText}` : '',
-      ].filter(Boolean).join('\n\n');
+      addNote(item, 'FullQA check', `${project}/${env} · ${runId} · ${checkId}`);
+      addNote(item, 'AI 검증 결과', verdictSummary);
+      addNote(item, '재현 방법', reproText);
     });
     return { ok: true, createdId, runId, checkId };
   }
@@ -340,12 +345,9 @@ export async function fullqaRequest(file, request, options = {}) {
     const createdId = created.id;
     await core.update(file, createdId, item => {
       item.waiting = `QA 제안(${kindLabel})을 검토하고 적용 여부를 결정해 주세요`;
-      item.notes = [
-        item.notes,
-        `FullQA proposal: ${propFile}`,
-        proposal.suggestedSelector ? `Suggested selector: ${proposal.suggestedSelector}` : '',
-        proposal.urlPath ? `URL path: ${proposal.urlPath}` : '',
-      ].filter(Boolean).join('\n');
+      addNote(item, 'FullQA proposal', propFile);
+      addNote(item, 'Suggested selector', proposal.suggestedSelector);
+      addNote(item, 'URL path', proposal.urlPath);
     });
     return { ok: true, createdId, proposalId };
   }

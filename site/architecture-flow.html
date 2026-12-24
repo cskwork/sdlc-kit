@@ -1,0 +1,13 @@
+<figure class="diagram" tabindex="0">
+<svg viewBox="0 0 860 372" role="img" aria-label="How data moves through the kit. The author agent, the scouts, the reviewer and QA each write their own files. sdlc.sh reads those files, keeps its record in .state, takes the human's approval, and tells the agent the next step through exit codes. When a feature closes, its folder moves to the archive. The optional to-do reads the status.">
+  <defs><marker id="flow-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 8 4 0 8z"/></marker></defs>
+  <g class="lane"><rect x="10" y="34" width="190" height="272" rx="10"/><rect x="262" y="34" width="206" height="272" rx="10"/></g>
+  <g class="cap"><text x="10" y="20">Agent tool</text><text x="262" y="20">.sdlc/work/&lt;slug&gt;/</text><text x="548" y="20">The script</text></g>
+  <g class="node"><rect x="26" y="50" width="158" height="48" rx="7"/><text x="105" y="79">Author</text><rect x="26" y="116" width="158" height="48" rx="7"/><text x="105" y="145">Scouts</text><rect x="26" y="182" width="158" height="48" rx="7"/><text x="105" y="211">Reviewer</text><rect x="26" y="248" width="158" height="48" rx="7"/><text x="105" y="277">QA</text></g>
+  <g class="node file"><rect x="278" y="50" width="174" height="48" rx="7"/><text x="365" y="79">intent.md, PLAN.md</text><rect x="278" y="116" width="174" height="48" rx="7"/><text x="365" y="145">refs/</text><rect x="278" y="182" width="174" height="48" rx="7"/><text x="365" y="211">review.md</text><rect x="278" y="248" width="174" height="48" rx="7"/><text x="365" y="277">evidence.md, logs/</text></g>
+  <g class="node main"><rect x="548" y="132" width="130" height="76" rx="7"/><text x="613" y="176">sdlc.sh</text></g>
+  <g class="node"><rect x="736" y="50" width="114" height="48" rx="7"/><text x="793" y="79">You</text><rect x="736" y="146" width="114" height="48" rx="7"/><text x="793" y="175">.state</text><rect x="736" y="248" width="114" height="48" rx="7"/><text x="793" y="277">archive/</text></g>
+  <g class="edge"><path d="M184 74H276"/><path d="M184 140H276"/><path d="M184 206H276"/><path d="M184 272H276"/><path d="M468 170H546"/><path d="M736 74H613V130"/><path d="M680 170H734" marker-start="url(#flow-arrow)"/><path d="M640 208V272H734"/><path d="M590 208V340H105V308"/></g>
+  <g class="lbl"><text x="626" y="64">approves</text><text x="652" y="262">closes</text><text x="250" y="360">next step: exit 0, 10, 20 or 30, and status --json</text></g>
+</svg>
+</figure>

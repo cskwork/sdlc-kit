@@ -1,346 +1,81 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<!-- Audience: anyone. Page copy uses no coding terms or jargon; commands and file names appear only in the install section. -->
+<!-- Audience: anyone. Page copy uses no coding terms or jargon; commands and file names appear only in the score output and the install section.
+     The English words are here; Korean is in copy-ko.mjs under the same data-i18n keys. -->
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>sdlc-kit | Four phases for AI that builds software: intent, plan, build, evidence</title>
-<meta name="description" content="With sdlc-kit, an AI that writes software works in four phases: intent, plan, build and evidence. Separate AIs check the work, a score decides what happens next, and a person confirms at the checkpoints.">
+<title data-i18n="title">sdlc-kit | Four phases for AI that builds software: intent, plan, build, evidence</title>
+<meta name="description" content="With sdlc-kit, an AI that writes software confirms your request, looks for side effects, has separate AIs check the work, and lets a script decide when it is done.">
 <meta property="og:type" content="website">
 <meta property="og:title" content="sdlc-kit | Four phases for AI that builds software">
-<meta property="og:description" content="Intent, plan, build, evidence. Separate AIs check the work, a score decides whether it is done, and a person confirms at the checkpoints.">
-<meta property="og:url" content="https://github.com/cskwork/sdlc-kit">
-<meta name="twitter:card" content="summary">
+<meta property="og:description" content="Intent, plan, build, evidence. Separate AIs check the work, a script decides whether it is done, and a person confirms at the checkpoints.">
+<meta property="og:url" content="https://cskwork.github.io/sdlc-kit/">
+<meta property="og:image" content="https://cskwork.github.io/sdlc-kit/assets/share.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#14110d">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2314110d'/%3E%3Crect x='7' y='7' width='18' height='18' rx='2.5' fill='none' stroke='%23eab04d' stroke-width='2.4'/%3E%3Crect x='12' y='12' width='8' height='8' fill='%23eab04d'/%3E%3C/svg%3E">
-<link rel="preconnect" href="https://fonts.googleapis.com" referrerpolicy="no-referrer">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin referrerpolicy="no-referrer">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bitter:wght@500;600;700&amp;display=swap" referrerpolicy="no-referrer">
-<style>
-  :root {
-    --bg: #14110d;
-    --bg-raised: #1c1812;
-    --bg-term: #0e0c09;
-    --line: #2d2719;
-    --line-strong: #453b27;
-    --text: #f0e9db;
-    --text-2: #b7ac95;
-    --accent: #eab04d;
-    --accent-ink: #241a06;
-    --danger: #ec8168;
-    --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, "Liberation Mono", "Apple SD Gothic Neo", "Noto Sans KR", monospace;
-    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
-    --slab: "Bitter", "Iowan Old Style", Georgia, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
-  }
-  * { box-sizing: border-box; }
-  html { -webkit-text-size-adjust: 100%; }
-  @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
-  body {
-    margin: 0;
-    background: var(--bg);
-    color: var(--text);
-    font: 400 1rem/1.65 var(--sans);
-    font-synthesis: none;
-    text-rendering: optimizeLegibility;
-    -webkit-font-smoothing: antialiased;
-  }
-  ::selection { background: var(--accent); color: var(--accent-ink); }
-  a { color: var(--accent); text-underline-offset: 0.2em; text-decoration-thickness: 1px; }
-  a:hover { color: #f4c36e; }
-  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
-  .skip {
-    position: absolute; left: 1rem; top: -3.5rem; z-index: 10;
-    background: var(--accent); color: var(--accent-ink);
-    display: inline-flex; align-items: center; min-height: 44px; min-width: 44px;
-    font-weight: 600; padding: 0.55rem 0.9rem; border-radius: 6px;
-    text-decoration: none; transition: top 120ms ease-out;
-  }
-  .skip:focus { top: 1rem; }
-  .wrap { max-width: 74rem; margin-inline: auto; padding-inline: clamp(1.25rem, 4.5vw, 2.75rem); }
-  section { scroll-margin-top: 2rem; }
-  h1, h2, h3 { font-family: var(--slab); font-weight: 600; letter-spacing: -0.015em; text-wrap: balance; }
-  body { overflow-wrap: break-word; }
-  html:lang(ko) body,
-  h1, h2, h3, dt, .btn, .lang, .gh, .wordmark, nav { word-break: keep-all; overflow-wrap: break-word; }
-  h2 { font-size: clamp(1.55rem, 1.1rem + 2vw, 2.3rem); line-height: 1.2; margin: 0 0 0.9rem; }
-  .section-lede { color: var(--text-2); max-width: 58ch; margin: 0 0 2.75rem; }
-
-  /* ---------- top bar ---------- */
-  .topbar { border-bottom: 1px solid var(--line); }
-  .topbar .wrap { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: 0.85rem; }
-  .wordmark { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; font-family: var(--mono); font-size: 0.92rem; font-weight: 600; color: var(--text); text-decoration: none; letter-spacing: 0.01em; }
-  .wordmark b { color: var(--accent); font-weight: 600; }
-  .topbar .gh { font-size: 0.875rem; display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem; min-height: 44px; min-width: 44px; }
-  .top-actions { display: inline-flex; align-items: center; gap: 1.2rem; }
-  .lang {
-    font-family: var(--mono); font-size: 0.875rem; font-weight: 500; line-height: 1;
-    min-height: 44px; min-width: 44px;
-    color: var(--text-2); background: transparent;
-    border: 1px solid var(--line-strong); border-radius: 99px;
-    padding: 0.34rem 0.9rem; cursor: pointer;
-    transition: color 120ms ease-out, border-color 120ms ease-out;
-  }
-  .lang:hover { color: var(--accent); border-color: var(--accent); }
-
-  /* ---------- hero ---------- */
-  .hero { padding-block: clamp(3.25rem, 8vw, 6.5rem) clamp(3rem, 7vw, 5.5rem); }
-  .hero .wrap { display: grid; gap: clamp(2.5rem, 5vw, 4rem); align-items: center; }
-  .hero .wrap > * { min-width: 0; }
-  @media (min-width: 58.75em) { .hero .wrap { grid-template-columns: 1.02fr 0.98fr; } }
-  .hero h1 { font-size: clamp(2.6rem, 1.4rem + 5.6vw, 4.4rem); line-height: 1.02; letter-spacing: -0.025em; margin: 0 0 1.1rem; }
-  .hero h1 .kit { color: var(--accent); }
-  .pitch { font-family: var(--slab); font-weight: 500; font-size: clamp(1.2rem, 1rem + 1vw, 1.5rem); line-height: 1.35; margin: 0 0 0.9rem; max-width: 30ch; }
-  .hero .sub { color: var(--text-2); max-width: 46ch; margin: 0 0 1.9rem; }
-  .cta-row { display: flex; flex-wrap: wrap; gap: 0.8rem; align-items: center; }
-  .btn {
-    display: inline-flex; align-items: center; gap: 0.5rem; min-height: 44px; min-width: 44px;
-    font-weight: 600; font-size: 0.95rem; padding: 0.72rem 1.25rem;
-    border-radius: 8px; text-decoration: none; border: 1px solid transparent;
-    transition: transform 120ms ease-out, background-color 120ms ease-out, border-color 120ms ease-out;
-  }
-  .btn:active { transform: translateY(1px); }
-  .btn-primary { background: var(--accent); color: var(--accent-ink); min-height: 48px; }
-  .btn-primary:hover { background: #f4c36e; color: var(--accent-ink); }
-  .btn-ghost { border-color: var(--line-strong); color: var(--text); }
-  .btn-ghost:hover { border-color: var(--accent); color: var(--accent); }
-  .btn svg { flex: none; }
-  .harnesses { margin: 2rem 0 0; font-family: var(--mono); font-size: 0.875rem; color: var(--text-2); line-height: 2; }
-  .harnesses b { color: var(--text); font-weight: 600; }
-  .harnesses .dot { color: #8f8672; padding-inline: 0.35rem; }
-
-  /* ---------- terminal ---------- */
-  .term { background: var(--bg-term); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; box-shadow: 0 32px 56px -32px rgba(0, 0, 0, 0.65); }
-  .term-bar { display: flex; align-items: center; gap: 0.5rem; padding: 0.65rem 0.95rem; border-bottom: 1px solid var(--line); background: rgba(255, 255, 255, 0.02); }
-  .term-bar i { width: 10px; height: 10px; border-radius: 50%; background: var(--line-strong); }
-  .term-bar i:first-child { background: #6b5a37; }
-  .term-bar span { margin-inline: auto; font-family: var(--mono); font-size: 0.875rem; color: var(--text-2); transform: translateX(-24px); }
-  .term-body { margin: 0; padding: 1.05rem 1.15rem 1.3rem; font-family: var(--mono); font-size: 0.875rem; line-height: 1.75; overflow-x: auto; }
-  .term-body .ln { display: grid; grid-template-columns: 7em minmax(0, 1fr); white-space: pre-wrap; }
-  .term-body .p { color: var(--accent); font-weight: 700; }
-  .term-body .c { color: var(--text); }
-  .term-body .o { color: var(--text-2); }
-  .term-body .ok { color: var(--accent); font-weight: 700; }
-  .term-body .bad { color: var(--danger); font-weight: 700; }
-  @media (prefers-reduced-motion: no-preference) {
-    .term-body .ln { opacity: 0; transform: translateY(5px); animation: ln-in 420ms ease-out forwards; animation-delay: calc(var(--i) * 480ms); }
-    @keyframes ln-in { to { opacity: 1; transform: none; } }
-    .caret > :last-child::after { content: ""; display: inline-block; width: 0.55em; height: 1.05em; margin-left: 0.15em; background: var(--accent); vertical-align: text-bottom; animation: blink 1.1s steps(1) infinite; }
-    @keyframes blink { 50% { opacity: 0; } }
-  }
-
-  /* ---------- sections ---------- */
-  .band { padding-block: clamp(3.25rem, 7vw, 5.75rem); }
-  .band + .band { border-top: 1px solid var(--line); }
-  .band-alt { background: linear-gradient(rgba(255, 251, 240, 0.016), rgba(255, 251, 240, 0.016)); }
-
-  /* ---------- the loop ---------- */
-  .loopmap { display: grid; gap: 2rem; align-items: start; }
-  .loopmap > * { min-width: 0; }
-  @media (min-width: 56.25em) { .loopmap { grid-template-columns: minmax(0, 30rem) 1fr; gap: 3rem; } }
-  .loopsvg { display: block; width: 100%; max-width: 30rem; height: auto; margin-inline: auto; }
-  .loopsvg .box rect { fill: var(--bg-raised); stroke: var(--line-strong); stroke-width: 1.2; }
-  .loopsvg .box text { font: 600 1rem var(--slab); fill: var(--text); text-anchor: middle; }
-  .loopsvg path { fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-  .loopsvg .go path { stroke: var(--accent); marker-end: url(#ah-go); }
-  .loopsvg .back path { stroke: var(--danger); stroke-dasharray: 5 4; marker-end: url(#ah-back); }
-  .loopsvg .trunk { stroke: var(--line-strong); }
-  .loopsvg .stop { stroke: var(--text-2); marker-end: url(#ah-out); }
-  .loopsvg .mk-go { fill: var(--accent); }
-  .loopsvg .mk-back { fill: var(--danger); }
-  .loopsvg .mk-out { fill: var(--text-2); }
-  .loopsvg .dots circle { fill: var(--line-strong); }
-  .loopsvg .pill { fill: none; stroke: var(--text-2); stroke-width: 1.2; }
-  .loopsvg .pill.done { fill: var(--accent); stroke: var(--accent); }
-  .loopsvg .pill-t { font: 600 0.875rem var(--sans); fill: var(--text); text-anchor: middle; }
-  .loopsvg .pill-t.done { fill: var(--accent-ink); }
-  .loopsvg .lbl text { font: 400 0.875rem var(--sans); fill: var(--text-2); }
-  .loopsvg .lbl.end text { text-anchor: end; }
-  .flow { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
-  .flow .stage { background: var(--bg-raised); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.15rem 1.1rem; }
-  .flow h3 { margin: 0 0 0.3rem; font-size: 1.08rem; display: flex; align-items: baseline; gap: 0.6rem; flex-wrap: wrap; }
-  .flow h3 .art {
-    font-family: var(--mono); font-size: 0.875rem; font-weight: 500; color: var(--accent);
-    background: rgba(234, 176, 77, 0.09); border: 1px solid rgba(234, 176, 77, 0.28);
-    padding: 0.14rem 0.5rem; border-radius: 99px; letter-spacing: 0;
-  }
-  .flow .what { margin: 0; color: var(--text-2); font-size: 0.9375rem; line-height: 1.55; }
-  .loopnote { margin: 1.5rem 0 0; max-width: 62ch; color: var(--text-2); font-size: 0.9375rem; }
-  .loopnote b { color: var(--text); font-weight: 600; }
-
-  /* ---------- workspace showcase ---------- */
-  .ws-tabs {
-    display: inline-flex; flex-wrap: wrap; gap: 0.4rem;
-    padding: 0.35rem; margin-bottom: 1.5rem;
-    background: var(--bg-raised); border: 1px solid var(--line); border-radius: 10px;
-  }
-  .ws-tab {
-    font-family: var(--sans); font-size: 0.9375rem; font-weight: 600;
-    min-height: 44px; min-width: 44px; padding: 0.55rem 1.05rem;
-    color: var(--text-2); background: transparent;
-    border: 1px solid transparent; border-radius: 7px; cursor: pointer;
-    transition: color 120ms ease-out, background-color 120ms ease-out, border-color 120ms ease-out;
-  }
-  .ws-tab:hover { color: var(--text); }
-  .ws-tab[aria-selected="true"] {
-    background: var(--accent); color: var(--accent-ink); border-color: var(--accent);
-  }
-  .app-frame {
-    margin: 0; background: var(--bg-term);
-    border: 1px solid var(--line-strong); border-radius: 14px; overflow: hidden;
-    box-shadow: 0 36px 72px -34px rgba(0, 0, 0, 0.78);
-  }
-  .app-bar {
-    display: flex; align-items: center; gap: 0.5rem;
-    padding: 0.65rem 1rem; border-bottom: 1px solid var(--line);
-    background: rgba(255, 255, 255, 0.025);
-  }
-  .app-bar i { width: 10px; height: 10px; border-radius: 50%; background: var(--line-strong); flex: none; }
-  .app-bar i:first-child { background: #6b5a37; }
-  .app-bar .app-title {
-    flex: 1; min-width: 0; text-align: center;
-    font-family: var(--mono); font-size: 0.875rem; color: var(--text-2);
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    padding-inline-end: 2.25rem;
-  }
-  @media (max-width: 36em) { .app-bar .app-title { padding-inline-end: 0; text-align: left; padding-inline-start: 0.35rem; } }
-  .app-stage { background: #f8f7f4; aspect-ratio: 16 / 10; overflow: hidden; }
-  .app-stage img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top left; }
-  .app-cap {
-    padding: 1rem 1.25rem 1.15rem; margin: 0;
-    border-top: 1px solid var(--line); background: var(--bg-raised);
-    color: var(--text-2); font-size: 0.95rem; line-height: 1.6;
-  }
-  .ws-grid {
-    list-style: none; margin: 1.75rem 0 0; padding: 0;
-    display: grid; gap: 1rem;
-  }
-  @media (min-width: 52em) { .ws-grid { grid-template-columns: repeat(3, 1fr); } }
-  .ws-grid li {
-    min-width: 0; background: var(--bg-raised);
-    border: 1px solid var(--line); border-radius: 10px; padding: 1.05rem 1.2rem 1.15rem;
-  }
-  .ws-grid h3 { margin: 0 0 0.35rem; font-size: 1.05rem; color: var(--text); }
-  .ws-grid p { margin: 0; color: var(--text-2); font-size: 0.9375rem; line-height: 1.55; }
-
-  /* ---------- what you get (ledger) ---------- */
-  .ledger { margin: 0; border-bottom: 1px solid var(--line); }
-  .ledger > div { display: grid; gap: 0.35rem 2.25rem; padding-block: 1.35rem; border-top: 1px solid var(--line); }
-  .ledger dt { font-family: var(--slab); font-weight: 600; font-size: 1.12rem; display: flex; align-items: center; gap: 0.7rem; }
-  .ledger dt svg { color: var(--accent); flex: none; }
-  .ledger dd { margin: 0; color: var(--text-2); max-width: 62ch; }
-  @media (min-width: 48.75em) { .ledger > div { grid-template-columns: 17.5rem 1fr; align-items: baseline; } }
-
-  /* ---------- limits ---------- */
-  .honest { border: 1px solid var(--line-strong); border-radius: 10px; padding: 1.15rem 1.3rem 1.25rem; background: var(--bg-raised); }
-  .honest h2 { font-size: 1.12rem; margin: 0 0 0.5rem; display: flex; align-items: center; gap: 0.6rem; }
-  .honest h2 svg { color: var(--accent); flex: none; }
-  .honest p { margin: 0; color: var(--text-2); max-width: 72ch; font-size: 0.92rem; }
-
-  /* ---------- install ---------- */
-  .steps { list-style: none; margin: 0; padding: 0; counter-reset: step; display: grid; gap: 1rem; }
-  @media (min-width: 56.25em) { .steps { grid-template-columns: repeat(3, 1fr); } }
-  .steps li { counter-increment: step; min-width: 0; background: var(--bg-raised); border: 1px solid var(--line); border-radius: 10px; padding: 1.1rem 1.2rem 1.25rem; }
-  .steps li::before { content: counter(step, decimal-leading-zero); font-family: var(--mono); font-size: 0.875rem; color: var(--accent); display: block; margin-bottom: 0.55rem; }
-  .steps .cmd { display: block; font-family: var(--mono); font-size: 0.875rem; line-height: 1.6; color: var(--text); overflow-x: auto; white-space: pre; padding-bottom: 0.25rem; }
-  .steps .note { margin: 0.5rem 0 0; color: var(--text-2); font-size: 0.9375rem; line-height: 1.55; }
-  .steps .note code { font-family: var(--mono); font-size: 0.875rem; }
-  .app-install {
-    margin-top: 1rem; background: var(--bg-raised);
-    border: 1px solid var(--line); border-radius: 10px; padding: 1.15rem 1.25rem 1.25rem;
-  }
-  .app-install-tag {
-    font-family: var(--mono); font-size: 0.875rem; color: var(--accent);
-    display: block; margin: 0 0 0.5rem;
-  }
-  .app-install .cmd {
-    display: block; font-family: var(--mono); font-size: 0.875rem; line-height: 1.65;
-    color: var(--text); overflow-x: auto; white-space: pre; padding-bottom: 0.25rem;
-  }
-  .app-install .note { margin: 0.5rem 0 0; color: var(--text-2); font-size: 0.9375rem; line-height: 1.55; }
-  .app-install .note code { font-family: var(--mono); font-size: 0.875rem; }
-
-  /* ---------- footer ---------- */
-  footer.site { border-top: 1px solid var(--line); padding-block: 2.25rem 2.75rem; }
-  footer.site .wrap { display: flex; flex-wrap: wrap; gap: 1rem 2.5rem; align-items: baseline; justify-content: space-between; }
-  footer.site p { margin: 0; color: var(--text-2); font-size: 0.9375rem; }
-  footer.site nav { display: flex; gap: 0.25rem 1.6rem; font-size: 0.9375rem; flex-wrap: wrap; }
-  footer.site nav a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
-  .section-lede a { padding-block: 0.85rem; }
-
-  /* ---------- reduced motion: no spatial movement, calm opacity only ---------- */
-  @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { animation: none !important; }
-    .btn:active { transform: none; }
-    .skip, .btn, .lang, .ws-tab { transition: opacity 100ms ease-out; }
-  }
-  #models .section-lede { max-width: 76ch; }
-  .routes { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,26rem),1fr)); gap: 2rem 4rem; }
-  .routes h3 { border-bottom: 1px solid var(--line-strong); padding-bottom: .8rem; }
-  .routes ol { padding-inline-start: 2.25rem; list-style: decimal-leading-zero; }
-  .routes li { padding: 0 0 1.35rem 1.25rem; border-inline-start: 1px solid var(--line-strong); }
-  .routes li::marker, .routes b { font: 600 .875rem/1.6 var(--mono); color: var(--accent); }
-  .routes strong, .routes b { display: block; }
-  .routes strong { font-size: 1.125rem; }
-  .routes p, #models details p { color: var(--text-2); margin: .35rem 0 0; }
-  #models details { padding-block: 1rem; border-block: 1px solid var(--line-strong); }
-  #models summary { cursor: pointer; color: var(--accent); }
-</style>
+<link rel="canonical" href="https://cskwork.github.io/sdlc-kit/">
+<link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
+<link rel="preload" href="./assets/fonts/bitter-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="./site.css">
+<link rel="stylesheet" href="./home.css">
+<script type="module" src="./app.js"></script>
 </head>
 <body>
-<!-- Design contract: show the four phases, the checkpoints between them and
-     the routing after Evidence. Warm dark background, brass accent, Bitter
-     headings, monospace labels, thin ledger rules; intro left, example chat right. -->
-<noscript><style>.top-actions .lang { display: none; }</style></noscript>
+<noscript><style>#lang-toggle, #lab, .ws-tabs, .app-cap .btn, .tools { display: none; }</style></noscript>
 <a class="skip" href="#main" data-i18n="skip">Skip to content</a>
 
 <header class="topbar">
   <div class="wrap">
     <a class="wordmark" href="#top">sdlc<b>-kit</b></a>
-    <span class="top-actions">
-      <a class="gh" href="#workspace" data-i18n="nav-app">App</a>
-      <button type="button" class="lang" id="lang-toggle" aria-pressed="false">한국어</button>
-      <a class="gh" href="https://github.com/cskwork/sdlc-kit">
-        <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.42 7.42 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
-        GitHub
-      </a>
-    </span>
+    <nav class="top-actions" aria-label="Site" data-i18n-aria="nav-aria">
+      <a class="wide" href="#lab" data-i18n="nav-score">Score</a>
+      <a class="wide" href="#workspace" data-i18n="nav-app">App</a>
+      <a href="./guide.html" data-ko-href="./guide.ko.html" data-i18n="nav-docs">Docs</a>
+      <button type="button" class="lang" id="lang-toggle" lang="ko">한국어</button>
+      <a href="https://github.com/cskwork/sdlc-kit">GitHub</a>
+    </nav>
   </div>
 </header>
 
 <main id="main">
-  <!-- ============ hero ============ -->
   <section class="hero" id="top" aria-label="sdlc-kit introduction" data-i18n-aria="hero-aria">
     <div class="wrap">
       <div>
-        <h1>sdlc<span class="kit">-kit</span></h1>
+        <h1>sdlc<span>-kit</span></h1>
         <p class="pitch" data-i18n="pitch">Four phases for AI that builds software: understand first, prove last.</p>
-        <p class="sub" data-i18n="sub">AI tools that write software are fast, and being wrong is still expensive. They guess what you meant and grade their own work. With sdlc-kit the AI confirms what you asked, explores before it changes anything, has its work checked by separate AIs, and lets a score decide whether it is done.</p>
+        <p class="sub" data-i18n="sub">AI writes software quickly, but it guesses what you meant and grades its own work. With sdlc-kit it confirms the request with you, looks for side effects before it changes anything, and has separate AIs check the result. A script, not the AI, decides when it is done.</p>
         <p class="cta-row">
-          <a class="btn btn-primary" href="#loop"><span data-i18n="cta-how">See how it works</span>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12l7 7 7-7"/></svg>
-          </a>
-          <a class="btn btn-ghost" href="#models"><span data-i18n="models-link">Who handles a ticket?</span></a>
-          <a class="btn btn-ghost" href="#install" data-i18n="cta-setup">How to set it up</a>
+          <a class="btn btn-primary" href="#install" data-i18n="cta-setup">Set it up</a>
+          <a class="btn btn-ghost" href="#loop" data-i18n="cta-how">See how it works</a>
         </p>
-        <p class="harnesses"><b>Claude Code</b><span class="dot">·</span><b>Codex</b><span class="dot">·</span><b>Gemini</b><span class="dot">·</span><b>pi</b><br><span data-i18n="tools-note">Works in any project and any field, with any AI tool for writing software that can read files and run commands.</span></p>
+        <p class="harnesses"><b>Claude Code, Codex, Gemini, pi</b><br><span data-i18n="tools-note">Works with any AI coding tool that can read files and run commands. Free, under the MIT licence.</span></p>
       </div>
-
-      <div class="term" role="img" aria-label="Example chat: a person confirms the request, separate AIs review the work, and a score decides that it is delivered." data-i18n-aria="term-aria">
-        <div class="term-bar" aria-hidden="true"><i></i><i></i><i></i><span data-i18n="term-title">Work chat</span></div>
-        <pre class="term-body"><span class="ln" style="--i:0"><span class="p who" data-i18n="t-you">You</span><span class="c" data-i18n="t1">Add a download button to the sales report.</span></span><span class="ln" style="--i:1"><span class="p who" data-i18n="t-ai">AI</span><span class="c" data-i18n="t2">Here is what I understood, and its risks. Right?</span></span><span class="ln" style="--i:2"><span class="p who" data-i18n="t-you">You</span><span class="c" data-i18n="t3">Yes, that is what I want. Approved.</span></span><span class="ln" style="--i:3"> </span><span class="ln" style="--i:4"><span class="p who" data-i18n="t-ai">AI</span><span class="c" data-i18n="t4">Plan ready: before, after, 8 test scenarios.</span></span><span class="ln" style="--i:5"><span class="p who" data-i18n="t-rev">Reviewer</span><span data-i18n="t5"><span class="bad">Failed.</span><span class="o"> One side effect is not handled.</span></span></span><span class="ln" style="--i:6"><span class="p who" data-i18n="t-rev">Reviewer</span><span data-i18n="t6"><span class="ok">Passed</span><span class="o"> on the second round.</span></span></span><span class="ln" style="--i:7"> </span><span class="ln caret" style="--i:8"><span class="p who" data-i18n="t-score">Score</span><span data-i18n="t7"><span class="ok">8 of 8 passed.</span><span class="o"> Deliver.</span></span></span></pre>
+      <div class="term">
+        <p class="term-title" data-i18n="term-title">One request, from start to delivery</p>
+        <dl class="term-body">
+          <div style="--i:0"><dt data-i18n="t-you">You</dt><dd data-i18n="t1">I need the sales report as a spreadsheet file.</dd></div>
+          <div style="--i:1"><dt data-i18n="t-ai">AI</dt><dd data-i18n="t2">Here is what I understood, and the risks. Is this what you want?</dd></div>
+          <div style="--i:2"><dt data-i18n="t-you">You</dt><dd data-i18n="t3">Yes, that is what I want.</dd></div>
+          <div style="--i:3"><dt data-i18n="t-ai">AI</dt><dd data-i18n="t4">Plan ready: before, after and 4 test scenarios.</dd></div>
+          <div style="--i:4"><dt data-i18n="t-rev">Reviewer</dt><dd data-i18n="t5"><span class="bad">Failed.</span> <span class="o">The product name is missing.</span></dd></div>
+          <div style="--i:5"><dt data-i18n="t-rev">Reviewer</dt><dd data-i18n="t6"><span class="ok">Passed</span> <span class="o">on the second round.</span></dd></div>
+          <div style="--i:6"><dt data-i18n="t-score">Score</dt><dd data-i18n="t7"><span class="bad">2 of 4.</span> <span class="o">A comma split a name in two. Back to Build.</span></dd></div>
+          <div style="--i:7"><dt data-i18n="t-score">Score</dt><dd data-i18n="t8"><span class="ok">All required ones passed.</span> <span class="o">Deliver, 1 optional check not verified.</span></dd></div>
+        </dl>
       </div>
     </div>
   </section>
 
-  <!-- ============ the loop ============ -->
   <section class="band" id="loop" aria-labelledby="loop-h">
     <div class="wrap">
       <h2 id="loop-h" data-i18n="loop-h">Four phases, with checkpoints between them</h2>
       <p class="section-lede" data-i18n="loop-lede">Each phase writes down what it did, and the next one starts only when its checkpoint opens. The red arrows show where work goes back when something fails.</p>
-
       <div class="loopmap">
-        <svg class="loopsvg" viewBox="0 0 440 612" role="img" aria-label="The loop. 1 Intent goes to 2 Plan once a person approves. Plan goes to 3 Build once the plan is approved, by a person if it carries a risk flag; gaps found send it back into Plan for one or two rounds. Build goes to 4 Evidence when the review passes; a failed review means fix and review again. Evidence checks the score in this order: a wrong or incomplete plan, or the same failure twice, goes back to Plan; every must-pass scenario passed and at least 95% of all passed means Deliver; scenarios with no place to run that block delivery go to a person; anything else goes back to Build. Each kind of return happens at most three times, then a person decides." data-i18n-aria="loop-aria">
+        <svg class="loopsvg" viewBox="0 0 440 612" role="img" aria-label="The loop. 1 Intent goes to 2 Plan once a person approves. Plan goes to 3 Build once the plan is approved, by a person if it carries a risk flag; gaps found send it back into Plan for one or two rounds. Build goes to 4 Evidence when the review passes; a failed review means fix and review again. Evidence checks the score in this order: a wrong or incomplete plan, or the same failure twice, goes back to Plan; every must-pass scenario passed, and either at least 95% of all passed or nothing failed and only optional scenarios could not run, means Deliver; scenarios with no place to run that block delivery go to a person; anything else goes back to Build. Each kind of return happens at most three times, then a person decides." data-i18n-aria="loop-aria">
           <defs>
             <marker id="ah-go" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 8 4 0 8z" class="mk-go"/></marker>
             <marker id="ah-back" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 8 4 0 8z" class="mk-back"/></marker>
@@ -373,8 +108,8 @@
             <text x="227" y="294" data-i18n="e34">review passes · goes on</text>
             <text x="227" y="395" data-i18n="d-a1">plan wrong or incomplete,</text>
             <text x="227" y="412" data-i18n="d-a2">or the same failure twice</text>
-            <text x="227" y="447" data-i18n="d-b1">all must-pass scenarios passed,</text>
-            <text x="227" y="464" data-i18n="d-b2">and at least 95% of all</text>
+            <text x="227" y="447" data-i18n="d-b1">all required scenarios passed,</text>
+            <text x="227" y="464" data-i18n="d-b2">and 95% of all, or none failed</text>
             <text x="227" y="507" data-i18n="d-c1">no place to run scenarios,</text>
             <text x="227" y="524" data-i18n="d-c2">and that blocks delivery</text>
           </g>
@@ -387,84 +122,74 @@
             <text x="203" y="589" data-i18n="d-d2">the change failed</text>
           </g>
         </svg>
-
         <ol class="flow" aria-label="The four phases" data-i18n-aria="flow-aria">
           <li class="stage">
-            <h3><span data-i18n="s1-h">1 · Intent</span> <span class="art" data-i18n="s1-a">what you asked</span></h3>
-            <p class="what" data-i18n="s1-p">The AI writes down what you asked, what it understood, and the risks in that understanding. It rates how clear the request is, and below 90% it keeps working before going on: it reads the code, reproduces the bug, checks the spec, or asks whoever made the request, right on their ticket. It asks only the questions whose answers would change what gets built.</p>
+            <h3><span data-i18n="s1-h">1 · Intent</span><span class="art" data-i18n="s1-a">what you asked</span></h3>
+            <p class="what" data-i18n="s1-p">The AI writes down what you asked, what it understood, and the risks in that understanding. It rates how clear the request is. Below 90% it keeps working before going on: it reads the code, reproduces the bug, checks the spec, or asks whoever made the request.</p>
+            <p class="eg" data-i18n="s1-e">“The sales team can open the monthly report in a spreadsheet. A product name with a comma would break a column.” You read this and say yes.</p>
           </li>
           <li class="stage">
-            <h3><span data-i18n="s2-h">2 · Plan</span> <span class="art" data-i18n="s2-a">one plan page</span></h3>
-            <p class="what" data-i18n="s2-p">Helper AIs explore the rules, the data, the logic and how users reach it today. One plan page holds before and after, side effects and the scenarios to test. A separate AI checks it for gaps.</p>
+            <h3><span data-i18n="s2-h">2 · Plan</span><span class="art" data-i18n="s2-a">one plan page</span></h3>
+            <p class="what" data-i18n="s2-p">Helper AIs explore the rules, the data, the logic and how users reach it today. One page holds before and after, side effects and the scenarios to test. A separate AI checks it for gaps.</p>
+            <p class="eg" data-i18n="s2-e">One side effect: people still read the old report, so it must stay the same. That becomes a scenario of its own.</p>
           </li>
           <li class="stage">
-            <h3><span data-i18n="s3-h">3 · Build</span> <span class="art" data-i18n="s3-a">the smallest complete change</span></h3>
-            <p class="what" data-i18n="s3-p">The AI makes the smallest change that fully does what the plan says. A separate AI reviews it, assuming it is wrong. A failed review sends it back to be fixed and reviewed again; after three failures the work stops for a person.</p>
+            <h3><span data-i18n="s3-h">3 · Build</span><span class="art" data-i18n="s3-a">the smallest complete change</span></h3>
+            <p class="what" data-i18n="s3-p">The AI makes the smallest change that fully does what the plan says. A separate AI reviews it, assuming it is wrong. A failed review sends it back; after three failures the work stops for a person.</p>
+            <p class="eg" data-i18n="s3-e">The reviewer rejects the first version because the product name is missing from every line.</p>
           </li>
           <li class="stage">
-            <h3><span data-i18n="s4-h">4 · Evidence</span> <span class="art" data-i18n="s4-a">scored proof</span></h3>
-            <p class="what" data-i18n="s4-p">The project's real checks run first, then every scenario is played as its user. A script scores the result, so the AI cannot grade its own work. Failures go back to Plan or Build, depending on the cause.</p>
+            <h3><span data-i18n="s4-h">4 · Evidence</span><span class="art" data-i18n="s4-a">scored proof</span></h3>
+            <p class="what" data-i18n="s4-p">The project's real checks run first, then every scenario is played as its user. A script scores the result, so the AI cannot grade its own work.</p>
+            <p class="eg" data-i18n="s4-e">“Tea, green” splits into two columns. The score sends the work back to Build, and the next version passes.</p>
           </li>
         </ol>
       </div>
-      <p class="loopnote" data-i18n="loopnote">The score is checked from top to bottom. Each kind of return happens <b>at most three times</b>, then a person decides. A scenario that could not run counts as failed, and only a person can remove a scenario.</p>
     </div>
   </section>
 
-  <!-- ============ workspace & desktop app ============ -->
-  <section class="band" id="models" aria-labelledby="models-h">
+  <section class="band band-alt" id="lab" aria-labelledby="lab-h">
     <div class="wrap">
-      <h2 id="models-h" data-i18n="models-h">Who handles a ticket?</h2>
-      <p class="section-lede"><span data-i18n="models-intro">Routing on 2026-12-12. This setup labels each model with its reasoning effort. Other installations can choose different models and thresholds.</span></p>
-      <div class="routes">
-        <div><h3 data-i18n="jira">Jira · Ticket factory</h3>
-          <ol>
-            <li><strong data-i18n="jira0">File a production issue</strong>
-              <b>Claude Opus 5.5 · medium</b>
-              <p data-i18n="jira0-note">The scout checks user impact and counterevidence. Filing requires at least 85% confidence, duplicate and prior-fix checks, and policy approval. Existing tickets skip this step.</p></li>
-            <li><strong data-i18n="jira1">Sort incoming work</strong>
-              <b>GPT-6 Luna · low → Claude Opus 5.5 · medium</b>
-              <p data-i18n="jira1-note">Scripts filter events. Luna screens comments only, before coordinators dispatch work to Opus. Backlog tickets go straight to Opus for intake. Below 90% intent clarity, pause coding. Try to reproduce observable gaps first. Ask if reproduction fails or only policy or intent remains unclear.</p></li>
-            <li><strong data-i18n="jira2">Assign and track</strong>
-              <b>Claude Opus 5.5 · high</b>
-              <p data-i18n="jira2-note">A coordinator dispatches work and reports progress. A separate coordinator per ticket reads its history, reserves resources and selects the next step.</p></li>
-            <li><strong data-i18n="jira3">Reproduce, fix and verify</strong>
-              <b>GPT-6.2 Sol · high / Claude Opus 5.5 · medium</b>
-              <p data-i18n="jira3-note">Codex Sol handles non-web repositories and Opus handles web changes. A separate reviewer checks the diff. Evidence checks gate development deployment and the results go on the ticket.</p></li>
-            <li><strong data-i18n="jira4">Judge staging readiness</strong>
-              <b>Claude Opus 5.5 · medium</b>
-              <p data-i18n="jira4-note">An independent read-only judge weighs QA comments or eligible self-reported evidence. Model decisions require at least 80% confidence and policy checks. Missing proof goes to QA or a person.</p></li>
-          </ol>
+      <h2 id="lab-h" data-i18n="lab-h">Change the results and see where the work goes</h2>
+      <p class="section-lede" data-i18n="lab-lede">After testing, a script counts the results and picks the next step. Set each result yourself. The same rules run here and in the kit.</p>
+      <div class="lab" id="lab-app"></div>
+      <p class="lab-more" data-i18n="loopnote">Each kind of return happens <b>at most three times</b>, then a person decides. A scenario that could not run never counts as passed, and only a person can remove one. <a href="./reference.html#how-a-score-decides">All the rules</a></p>
+    </div>
+  </section>
+
+  <section class="band" id="why" aria-labelledby="why-h">
+    <div class="wrap">
+      <h2 id="why-h" data-i18n="why-h">What you get</h2>
+      <p class="section-lede" data-i18n="why-lede">The AI follows the same written rules in every phase. Here is what they give you.</p>
+      <dl class="ledger">
+        <div>
+          <dt data-i18n="g1-t">You confirm what matters</dt>
+          <dd data-i18n="g1-d">The AI records your approval only after you say so plainly. Silence, "continue" or its own judgement do not count. If an approved page is edited later, its checkpoint and every one after it close again.</dd>
         </div>
-        <div><h3 data-i18n="board">OpenCode · Personal tasks</h3>
-          <ol>
-            <li><strong data-i18n="board0">Pick up an eligible item</strong>
-              <b>GPT-6.3 Astra · high</b>
-              <p data-i18n="board0-note">Lead takes one available item. It skips tickets owned by the factory, duplicates and work awaiting a reply.</p></li>
-            <li><strong data-i18n="board1">Set the scope</strong>
-              <b>GPT-6.3 Astra · high</b>
-              <p data-i18n="board1-note">Lead sets acceptance checks and can ask the adviser for a diagnosis. Small tasks stay with Lead. A prototype draft needs approval before implementation.</p></li>
-            <li><strong data-i18n="board2">Implement and verify</strong>
-              <b>GPT-6.3 Astra · medium</b>
-              <p data-i18n="board2-note">Two native OpenCode roles split the work. The implementer changes backend code, CLI tools or data. The verifier independently checks results and records evidence.</p></li>
-            <li><strong data-i18n="board3">Design the interface and review changes</strong>
-              <b>Claude Opus 5.5 · medium</b>
-              <p data-i18n="board3-note">Lead calls Claude Code for UI work and formal review. On request, Gemini 4 Neon XHigh via AGY gives a second opinion. Lead checks the live result before closing.</p></li>
-            <li><strong data-i18n="board4">Only for planning or persistent failures</strong>
-              <b>GPT-6.3 Astra · max</b>
-              <p data-i18n="board4-note">Lead can request a plan before implementation, or a diagnosis after two different fixes fail. Routine work stays at high or medium.</p></li>
-          </ol>
+        <div>
+          <dt data-i18n="g2-t">Side effects found before any change</dt>
+          <dd data-i18n="g2-d">The helpers look at everything else that reads or writes the same data before anything is changed, and each side effect gets a scenario that checks it. Facts that earlier work verified are kept, and the next job reads them first.</dd>
         </div>
-      </div>
-      <details><summary><span data-i18n="judge-more">When can staging proceed without a model?</span></summary><p data-i18n="judge-detail">With promotion enabled, another person marking development QA complete after the results comment can satisfy the rule. A self-transition needs human review. Approval allows the next step. Deployment and production release need separate evidence.</p></details>
+        <div>
+          <dt data-i18n="g3-t">Separate AIs check the work</dt>
+          <dd data-i18n="g3-d">The helpers who explore, the reviewer and the tester each start fresh. None of them is the AI that wrote what it checks, and none of them changes it. If no separate helper is available, that gap is written down.</dd>
+        </div>
+        <div>
+          <dt data-i18n="g4-t">Proof behind every "passed"</dt>
+          <dd data-i18n="g4-d">Every pass points to the record of what was run or seen. If there is nowhere to try something, it is marked as blocked, never as passed. A bug fix needs a test that failed before the fix and passes after it. The list of scenarios becomes your own checklist.</dd>
+        </div>
+        <div>
+          <dt data-i18n="g5-t">Delivered means what was verified</dt>
+          <dd data-i18n="g5-d">A job cannot be closed if what was delivered differs from the version that was checked. Risky work always needs your word first: deleting or reshaping stored data, changing what other systems rely on, security, infrastructure, and sending the work beyond this computer.</dd>
+        </div>
+      </dl>
     </div>
   </section>
 
   <section class="band band-alt" id="workspace" aria-labelledby="ws-h">
     <div class="wrap">
-      <h2 id="ws-h" data-i18n="ws-h">A desktop app and workspace for everything waiting on you</h2>
-      <p class="section-lede" data-i18n="ws-lede">Instead of hunting through terminal logs, one calm window brings together waiting decisions, live AI progress, proactive advisor briefings, interactive prototypes, a shared project wiki, four-tier automated QA, and a 24-hour automation timeline. Run it as a macOS or Windows tray app, or in your browser — in English or Korean.</p>
-
+      <h2 id="ws-h" data-i18n="ws-h">An app for everything waiting on you</h2>
+      <p class="section-lede" data-i18n="ws-lede">The optional workspace collects the decisions, tasks and checks of all your projects in one window. The screens below show example data.</p>
       <div class="ws-tabs" role="tablist" aria-label="Workspace screens" data-i18n-aria="ws-tabs-aria">
         <button type="button" class="ws-tab" role="tab" id="ws-tab-decisions" data-ws-tab="decisions" aria-selected="true" aria-controls="ws-panel" tabindex="0" data-i18n="ws-t-decisions">Decisions</button>
         <button type="button" class="ws-tab" role="tab" id="ws-tab-kanban" data-ws-tab="kanban" aria-selected="false" aria-controls="ws-panel" tabindex="-1" data-i18n="ws-t-kanban">Task board</button>
@@ -475,137 +200,123 @@
         <button type="button" class="ws-tab" role="tab" id="ws-tab-fullqa" data-ws-tab="fullqa" aria-selected="false" aria-controls="ws-panel" tabindex="-1" data-i18n="ws-t-fullqa">FullQA</button>
         <button type="button" class="ws-tab" role="tab" id="ws-tab-automation" data-ws-tab="automation" aria-selected="false" aria-controls="ws-panel" tabindex="-1" data-i18n="ws-t-automation">Automation</button>
       </div>
-
-      <figure class="app-frame" id="ws-panel" role="tabpanel" aria-labelledby="ws-tab-decisions" tabindex="0">
-        <div class="app-bar" aria-hidden="true"><i></i><i></i><i></i><span class="app-title" id="ws-bar-title">sdlc-kit · Decisions</span></div>
-        <div class="app-stage">
-          <img id="ws-shot" src="./assets/workspace-decisions-en.webp" width="1600" height="1000" alt="sdlc-kit Decisions view showing a five-step progress bar, action-first environment steps, why human confirmation is needed, terminal command button, and one-click choice buttons." decoding="async">
+      <figure class="app-frame" id="ws-panel" role="tabpanel" aria-labelledby="ws-tab-decisions">
+        <div class="app-stage" tabindex="0" role="group" aria-label="Screenshot" data-i18n-aria="ws-stage-aria">
+          <img id="ws-shot" src="./assets/workspace-decisions-en.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="Decisions screen: five waiting items on the left; on the right the selected one with its progress, the action needed, why a person is needed and answer buttons.">
         </div>
-        <figcaption class="app-cap" id="ws-caption">Waiting approvals, environment steps, and why a person needs to confirm appear up front alongside a five-step progress bar and one-click terminal or choice actions.</figcaption>
+        <figcaption class="app-cap">
+          <p id="ws-caption">Approvals and choices that wait for you, with the reason you are needed and a button for each answer. The technical log stays folded until you ask for it.</p>
+          <button type="button" class="btn btn-ghost" id="ws-zoom" data-i18n="ws-zoom">View full size</button>
+        </figcaption>
       </figure>
+      <div class="facts">
+        <div><h3 data-i18n="ws-c1-t">Tray app or browser</h3><p data-i18n="ws-c1-p">On macOS and Windows it sits in the menu bar or tray and shows how many items wait for you. It also opens in any browser, in English or Korean, light or dark.</p></div>
+        <div><h3 data-i18n="ws-c2-t">Your files stay with you</h3><p data-i18n="ws-c2-p">Everything is kept in files on your computer. AI features use the tools you are already signed in to.</p></div>
+        <div><h3 data-i18n="ws-c3-t">Try a change before it is built</h3><p data-i18n="ws-c3-p">A prototype turns a request into a page you can click through. <a href="./workspace.html#review-a-prototype-before-implementation">How to review a prototype</a></p></div>
+      </div>
+    </div>
+  </section>
 
-      <p class="note" data-i18n="ws-prototype-guide">Review a feature in interactive HTML, open the preview full screen, or download the draft. Once you mark it as reviewed, requesting implementation opens one linked board task and follows the project’s approval gates. <a href="https://github.com/cskwork/sdlc-kit/blob/main/README.md#review-a-prototype-before-implementation">Prototype walkthrough</a></p>
-      <ul class="ws-grid">
-        <li>
-          <h3 data-i18n="ws-c1-t">Tray app or browser</h3>
-          <p data-i18n="ws-c1-p">Sits quietly in your menu bar with a count of items waiting for you and opens the full workspace on click. Switch English or Korean, light or dark themes, and parallel worker limits in Settings.</p>
-        </li>
-        <li>
-          <h3 data-i18n="ws-c2-t">Clear decisions, always explained</h3>
-          <p data-i18n="ws-c2-p">Every decision card shows its five-step progress, plain action steps, clickable before-and-after screenshots, and why your confirmation is needed before any raw technical log.</p>
-        </li>
-        <li>
-          <h3 data-i18n="ws-c3-t">Proactive advisors &amp; prototypes</h3>
-          <p data-i18n="ws-c3-p">Scheduled read-only advisor briefings surface grounded findings in a split desk reader, while interactive before-and-after HTML drafts let you try a change before building it.</p>
-        </li>
-        <li>
-          <h3 data-i18n="ws-c4-t">Shared project wiki</h3>
-          <p data-i18n="ws-c4-p">Keep small linked notes, always-load core rules, a visual link map, and context-size meters beside your project so both people and AIs start from the same verified facts.</p>
-        </li>
-        <li>
-          <h3 data-i18n="ws-c5-t">Four-tier automated QA</h3>
-          <p data-i18n="ws-c5-p">Pair free uptime and sign-in checks with AI change checks and scheduled morning patrols, complete with step-by-step reproduction cards, screenshot previews, AI issue checks, and one-click false-alarm clearing.</p>
-        </li>
-        <li>
-          <h3 data-i18n="ws-c6-t">Live automation timeline</h3>
-          <p data-i18n="ws-c6-p">Watch a 24-hour execution timeline, plain-language daily quality baselines, and customizable review rules — all stored in local files and powered by your own signed-in AI tools.</p>
-        </li>
+  <section class="band" id="models" aria-labelledby="models-h">
+    <div class="wrap">
+      <h2 id="models-h" data-i18n="models-h">One real setup: which AI does which job</h2>
+      <p class="section-lede" data-i18n="models-intro">This is how the author's own computer was set up on 2026-12-22. The word after each model is how much effort it may spend thinking. The kit does not require any of these models. Open a step to see its rule.</p>
+      <div class="routes">
+        <div><h3 data-i18n="jira">Tickets from Jira</h3>
+          <details><summary><strong data-i18n="jira0">File a production issue</strong><b>Claude Opus 5.6 · medium</b></summary><p data-i18n="jira0-note">The scout checks user impact and counterevidence. Filing requires at least 85% confidence, duplicate and prior-fix checks, and policy approval. Existing tickets skip this step.</p></details>
+          <details><summary><strong data-i18n="jira1">Sort incoming work</strong><b>Claude Haiku 5.5 · low → Claude Opus 5.6 · medium</b></summary><p data-i18n="jira1-note">Scripts filter events. Haiku screens comments only, before coordinators dispatch work to Opus. Backlog tickets go straight to Opus for intake. Below 90% intent clarity, pause coding. Try to reproduce observable gaps first. Ask if reproduction fails or only policy or intent remains unclear.</p></details>
+          <details><summary><strong data-i18n="jira2">Assign and track</strong><b>Claude Opus 5.6 · high</b></summary><p data-i18n="jira2-note">A coordinator dispatches work and reports progress. A separate coordinator per ticket reads its history, reserves resources and selects the next step.</p></details>
+          <details><summary><strong data-i18n="jira3">Reproduce, fix and verify</strong><b>Claude Opus 5.6 · medium</b></summary><p data-i18n="jira3-note">A worker fixes the code in the affected repository. A separate reviewer checks the diff. Evidence checks gate development deployment and the results go on the ticket.</p></details>
+          <details><summary><strong data-i18n="jira4">Judge staging readiness</strong><b>Claude Opus 5.6 · medium</b></summary><p data-i18n="jira4-note">An independent read-only judge weighs QA comments or eligible self-reported evidence. Model decisions require at least 80% confidence and policy checks. Missing proof goes to QA or a person.</p></details>
+          <details><summary><strong data-i18n="judge-more">When can staging proceed without a model?</strong></summary><p data-i18n="judge-detail">With promotion enabled, another person marking development QA complete after the results comment can satisfy the rule. A self-transition needs human review. Approval allows the next step. Deployment and production release need separate evidence.</p></details>
+        </div>
+        <div><h3 data-i18n="board">Personal tasks in OpenCode</h3>
+          <details><summary><strong data-i18n="board0">Pick up an eligible item</strong><b>GPT-6.3 Astra · high</b></summary><p data-i18n="board0-note">Lead takes one available item. It skips tickets owned by the factory, duplicates and work awaiting a reply.</p></details>
+          <details><summary><strong data-i18n="board1">Set the scope</strong><b>GPT-6.3 Astra · high</b></summary><p data-i18n="board1-note">Lead sets acceptance checks and can ask the adviser for a diagnosis. Small tasks stay with Lead. A prototype draft needs approval before implementation.</p></details>
+          <details><summary><strong data-i18n="board2">Implement and verify</strong><b>GPT-6.3 Astra · medium</b></summary><p data-i18n="board2-note">Two native OpenCode roles split the work. The implementer changes backend code, CLI tools or data. The verifier independently checks results and records evidence.</p></details>
+          <details><summary><strong data-i18n="board3">Design the interface and review changes</strong><b>Claude Opus 5.6 · medium</b></summary><p data-i18n="board3-note">Lead calls Claude Code for UI work and formal review. On request, Gemini 4 Neon XHigh via AGY gives a second opinion. Lead checks the live result before closing.</p></details>
+          <details><summary><strong data-i18n="board4">Only for planning or persistent failures</strong><b>GPT-6.3 Astra · max</b></summary><p data-i18n="board4-note">Lead can request a plan before implementation, or a diagnosis after two different fixes fail. Routine work stays at high or medium.</p></details>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band band-alt" id="limits" aria-labelledby="limits-h">
+    <div class="wrap">
+      <h2 id="limits-h" data-i18n="lim-h">What it cannot do</h2>
+      <p class="section-lede" data-i18n="lim-p">The kit sets the order of work and checks the records. These limits remain.</p>
+      <ul class="limits">
+        <li><h3 data-i18n="lim1-t">It cannot make an AI careful</h3><p data-i18n="lim1-p">The script counts and compares. Reading, coding and testing are done by the AI tool you use, so the work is only as good as that tool.</p></li>
+        <li><h3 data-i18n="lim2-t">It cannot prove who approved</h3><p data-i18n="lim2-p">It saves the words of each approval, but any program running under your account could write them.</p></li>
+        <li><h3 data-i18n="lim3-t">It takes time</h3><p data-i18n="lim3-p">Planning, review and testing are extra steps. For a script you will throw away tomorrow, ask your AI tool directly.</p></li>
+        <li><h3 data-i18n="lim4-t">It does not back up its records</h3><p data-i18n="lim4-p">They stay on the computer where the work runs and are not saved with the project. Back them up if you need them later.</p></li>
       </ul>
     </div>
   </section>
 
-  <!-- ============ what you get ============ -->
-  <section class="band" id="why" aria-labelledby="why-h">
-    <div class="wrap">
-      <h2 id="why-h" data-i18n="why-h">What you get</h2>
-      <p class="section-lede" data-i18n="why-lede">The AI follows the same written rules in every phase. Here is what they give you.</p>
-
-      <dl class="ledger">
-        <div>
-          <dt><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M9 12h6M12 9v6"/></svg><span data-i18n="g1-t">You confirm what matters</span></dt>
-          <dd data-i18n="g1-d">The AI records your approval only after you say so plainly. Silence, "continue" or its own judgement do not count. If an approved page is edited later, its checkpoint and every one after it close again.</dd>
-        </div>
-        <div>
-          <dt><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.4-4.4"/></svg><span data-i18n="g2-t">Side effects found before any change</span></dt>
-          <dd data-i18n="g2-d">The helpers look at everything else that reads or writes the same data before anything is changed, and each side effect gets a scenario that checks it. Facts that earlier work verified are kept, and the next job reads them first.</dd>
-        </div>
-        <div>
-          <dt><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="8" height="18" rx="1.5"/><rect x="13" y="3" width="8" height="18" rx="1.5"/><path d="M6.5 7h1M16.5 7h1"/></svg><span data-i18n="g3-t">Separate AIs check the work</span></dt>
-          <dd data-i18n="g3-d">The helpers who explore, the reviewer and the tester each start fresh. None of them is the AI that wrote what it checks, and none of them changes it. If no separate helper is available, that gap is written down.</dd>
-        </div>
-        <div>
-          <dt><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span data-i18n="g4-t">Proof behind every "passed"</span></dt>
-          <dd data-i18n="g4-d">Every pass points to the record of what was run or seen. If there is nowhere to try something, it is marked as blocked, never as passed. A bug fix needs a test that failed before the fix and passes after it, and a test for new behavior is seen failing once without it. The list of scenarios becomes your own checklist.</dd>
-        </div>
-        <div>
-          <dt><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.2 2.2 4.8-5"/></svg><span data-i18n="g5-t">Delivered means what was verified</span></dt>
-          <dd data-i18n="g5-d">Closing a job is refused if what was delivered differs from the version that was checked. Risky work always needs your word first, under every setting: deleting data, reshaping stored data, changing what other systems rely on, security, infrastructure, and sending the work beyond this computer. What the AI reads along the way counts as information; it takes instructions only from you.</dd>
-        </div>
-        <div>
-          <dt><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M9 12h12"/></svg><span data-i18n="g6-t">One calm workspace for decisions, wiki, QA, and automation</span></dt>
-          <dd data-i18n="g6-d">The optional workspace and desktop app bring waiting decisions, a priority-sorted task board, proactive advisor briefings, interactive prototypes, a shared project wiki, four-tier automated QA, and a 24-hour automation timeline into one window in English or Korean. Everything stays in local files and runs through your own signed-in AI tools.</dd>
-        </div>
-      </dl>
-    </div>
-  </section>
-
-  <!-- ============ honest limits ============ -->
-  <section class="band band-alt" id="limits" aria-labelledby="limits-h">
-    <div class="wrap">
-      <div class="honest">
-        <h2 id="limits-h">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></svg>
-          <span data-i18n="lim-h">What it cannot do</span>
-        </h2>
-        <p data-i18n="lim-p">The core kit records and counts. The optional workspace uses your installed AI tools for Ask, advisor briefings and chats, prototype drafts, wiki updates, and automated QA triage, so the work is only as careful as the AI tool you use. The kit saves the words of each approval but cannot prove who said them. A scenario with nowhere to run cannot pass, so some work stops and waits for you. The records stay on the computer where the work runs and are not saved with the project, so back them up.</p>
-      </div>
-    </div>
-  </section>
-
-  <!-- ============ install ============ -->
   <section class="band" id="install" aria-labelledby="install-h">
     <div class="wrap">
-      <h2 id="install-h" data-i18n="inst-h">For the person who sets it up</h2>
-      <p class="section-lede" data-i18n="inst-lede">This part uses commands. Three steps set it up in a project, and the <a href="https://github.com/cskwork/sdlc-kit#quick-start">README on GitHub</a> has the details. After that, ask for a change in plain words.</p>
-
+      <h2 id="install-h" data-i18n="inst-h">Set it up in a project</h2>
+      <p class="section-lede" data-i18n="inst-lede">This part uses commands. You need Bash and git; on Windows, use Git Bash or WSL. <a href="./guide.html">The guide</a> explains every step.</p>
       <ol class="steps">
         <li>
-          <span class="cmd">git clone https://github.com/cskwork/sdlc-kit ~/sdlc-kit
-ln -s ~/sdlc-kit ~/.claude/skills/sdlc-kit</span>
-          <p class="note" data-i18n="st1-n">Once per computer. The link is for Claude Code; use your tool's skills folder. Without one, add <code>For SDLC work, read ~/sdlc-kit/SKILL.md and follow it.</code> to <code>AGENTS.md</code>, <code>CLAUDE.md</code> or <code>GEMINI.md</code>.</p>
+          <div><h3 data-i18n="st1-h">1. Install the kit</h3><p data-i18n="st1-n">Once per computer. The second command links the kit to the folder where your AI tool looks for skills.</p></div>
+          <div>
+            <fieldset class="tools">
+              <legend data-i18n="tool-legend">Your AI tool</legend>
+              <label><input type="radio" name="tool" value="claude" checked>Claude Code</label>
+              <label><input type="radio" name="tool" value="agents">Codex, Gemini CLI</label>
+              <label><input type="radio" name="tool" value="other"><span data-i18n="tool-other">Another tool</span></label>
+            </fieldset>
+            <pre tabindex="0"><code>git clone https://github.com/cskwork/sdlc-kit ~/sdlc-kit</code></pre>
+            <div data-tool="claude"><pre tabindex="0"><code>mkdir -p ~/.claude/skills &amp;&amp; ln -s ~/sdlc-kit ~/.claude/skills/sdlc-kit</code></pre></div>
+            <div data-tool="agents" hidden><pre tabindex="0"><code>mkdir -p ~/.agents/skills &amp;&amp; ln -s ~/sdlc-kit ~/.agents/skills/sdlc-kit</code></pre></div>
+            <div data-tool="other" hidden><pre tabindex="0"><code>For SDLC work, read ~/sdlc-kit/SKILL.md and follow it.</code></pre><p class="tool-note" data-i18n="tool-other-n">Add this line to the instruction file your tool reads, such as <code>AGENTS.md</code>, or link the kit into its skills folder.</p></div>
+          </div>
         </li>
         <li>
-          <span class="cmd">cd /path/to/your-project
-~/sdlc-kit/sdlc.sh init</span>
-          <p class="note" data-i18n="st2-n">Once per project, or per shipping unit of a monorepo. Creates <code>.sdlc/</code>, which git ignores. On Windows, run <code>sdlc.sh</code> in Git Bash or WSL.</p>
+          <div><h3 data-i18n="st2-h">2. Watch an example run</h3><p data-i18n="st2-n">Optional. It takes the sales report above through all four phases in a temporary folder. No AI or account is used.</p></div>
+          <div><pre tabindex="0"><code>bash ~/sdlc-kit/examples/first-feature.sh</code></pre></div>
         </li>
         <li>
-          <span class="cmd">$EDITOR .sdlc/config.md</span>
-          <p class="note" data-i18n="st3-n">The only project-specific file: the <code>build</code>, <code>test</code>, <code>lint</code>, <code>run</code> and <code>e2e</code> commands, the <code>qa</code> tool, <code>human_gates</code> (default <code>intent</code>; add <code>plan</code> to approve every plan) and the <code>memory</code> folder.</p>
+          <div><h3 data-i18n="st3-h">3. Prepare your project</h3><p data-i18n="st3-n">Once per project. In the file that opens, enter the commands that build and test your project. <a href="./reference.html#settings-in-configmd">All settings</a></p></div>
+          <div><pre tabindex="0"><code>cd /path/to/your-project
+~/sdlc-kit/sdlc.sh init
+${EDITOR:-nano} .sdlc/config.md</code></pre></div>
+        </li>
+        <li>
+          <div><h3 data-i18n="st4-h">4. Ask for a change</h3><p data-i18n="st4-n">Start a new session of your AI tool in the project and write what you want in plain words. The four phases begin on their own.</p></div>
+          <div><pre tabindex="0"><code data-i18n="st4-c">Add a CSV download to the monthly sales report.</code></pre></div>
+        </li>
+        <li>
+          <div><h3 data-i18n="st5-h">Optional: open the workspace</h3><p data-i18n="st5-n">Needs Node 18 or later. The desktop app is built once with Rust 1.88 or later; on macOS the last command puts it in your Applications folder. <a href="./workspace.html">Workspace guide</a></p></div>
+          <div><pre tabindex="0"><code>node ~/sdlc-kit/todo/todo.mjs web --open</code></pre><pre tabindex="0"><code>cargo build --release --manifest-path ~/sdlc-kit/todo/app/Cargo.toml
+bash ~/sdlc-kit/todo/app/install-macos.sh</code></pre></div>
         </li>
       </ol>
-
-      <div class="app-install">
-        <span class="app-install-tag" data-i18n="st-app-tag">optional · workspace &amp; desktop app</span>
-        <span class="cmd">node ~/sdlc-kit/todo/todo.mjs web --open
-cargo build --release --manifest-path ~/sdlc-kit/todo/app/Cargo.toml
-bash ~/sdlc-kit/todo/app/install-macos.sh</span>
-        <p class="note" data-i18n="st-app-n">The web workspace needs Node 18+ (opens in English by default; switch to Korean in Settings). Build the optional macOS or Windows tray app once with Rust 1.88+; on macOS the third command installs it in <code>~/Applications</code>.</p>
-      </div>
+      <p class="after-install">
+        <a class="btn btn-primary" href="./guide.html" data-ko-href="./guide.ko.html" data-i18n="cta-guide">Read the first-feature guide</a>
+        <a class="btn btn-ghost" href="./troubleshooting.html" data-ko-href="./troubleshooting.ko.html" data-i18n="cta-help">Troubleshooting</a>
+      </p>
     </div>
   </section>
 </main>
+
+<dialog class="zoom" id="ws-dialog" aria-labelledby="ws-dialog-title">
+  <div class="zoom-bar"><p id="ws-dialog-title"></p><button type="button" class="btn btn-ghost" data-close data-i18n="close">Close</button></div>
+  <div class="zoom-scroll" tabindex="0"><img alt="" width="1600" height="1000"></div>
+</dialog>
 
 <footer class="site">
   <div class="wrap">
     <p data-i18n="foot-p">sdlc-kit is an independent project based on a guide published by Anthropic. It is not affiliated with Anthropic.</p>
     <nav aria-label="Footer" data-i18n-aria="foot-aria">
-      <a href="https://github.com/cskwork/sdlc-kit" data-i18n="foot-gh">Project on GitHub</a>
       <a href="https://claude.com/blog/the-ai-native-sdlc-playbook" data-i18n="foot-pb">Anthropic&rsquo;s guide</a>
-      <a href="#install" data-i18n="cta-setup">How to set it up</a>
+      <a href="./architecture.html" data-i18n="foot-arch">How it is built</a>
+      <a href="https://github.com/cskwork/sdlc-kit/releases" data-i18n="foot-rel">Releases</a>
+      <a href="https://github.com/cskwork/sdlc-kit/issues" data-i18n="foot-issue">Report a problem</a>
     </nav>
   </div>
 </footer>
-<script src="./app.js" defer></script>
 </body>
 </html>

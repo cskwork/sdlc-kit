@@ -14,9 +14,10 @@ Blocking:
 ## Plan mode (phase 2)
 
 Inputs: intent.md, PLAN.md, `refs/`. Blocking:
-- an `O` with no must scenario; an expected result nobody can observe;
+- an `O`, side effect or bug failure with no must scenario; an
+  expected result nobody can observe;
 - a caller, data reader or writer, record state or tier the refs show but
-  PLAN.md ignores; a side effect without a scenario;
+  PLAN.md ignores;
 - AS-IS stated without observation; a risk flag set to no that the changes
   trip; an `Undo:` that would not work;
 - an identifier the plan renames, retires or redirects whose consumers

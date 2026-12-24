@@ -1,0 +1,111 @@
+/* Shared by every page: colours, lettering, header, footer, buttons and code blocks.
+   Warm dark ground, brass accent, Bitter headings, thin rules. */
+@font-face {
+  font-family: "Bitter"; font-style: normal; font-weight: 500 700; font-display: swap;
+  src: url("assets/fonts/bitter-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+2000-206F, U+2212;
+}
+:root {
+  --bg: #14110d;
+  --bg-raised: #1c1812;
+  --bg-term: #0e0c09;
+  --line: #2d2719;
+  --line-strong: #453b27;
+  --text: #f0e9db;
+  --text-2: #b7ac95;
+  --accent: #eab04d;
+  --accent-soft: #f4c36e;
+  --accent-ink: #241a06;
+  --danger: #ec8168;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, "Liberation Mono", "Apple SD Gothic Neo", "Noto Sans KR", monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+  --slab: "Bitter", "Iowan Old Style", Georgia, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; scroll-padding-top: 1.5rem; }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 400 1rem/1.65 var(--sans); font-synthesis: none; text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased; overflow-wrap: break-word;
+}
+html:lang(ko) body, h1, h2, h3, dt, nav, button, .btn { word-break: keep-all; }
+::selection { background: var(--accent); color: var(--accent-ink); }
+[hidden] { display: none !important; }
+a { color: var(--accent); text-underline-offset: 0.2em; text-decoration-thickness: 1px; transition: color 120ms ease-out; }
+a:hover { color: var(--accent-soft); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+h1, h2, h3 { font-family: var(--slab); font-weight: 600; letter-spacing: -0.015em; text-wrap: balance; }
+.wrap { max-width: 74rem; margin-inline: auto; padding-inline: clamp(1.25rem, 4.5vw, 2.75rem); }
+.skip {
+  position: absolute; left: 1rem; top: -4rem; z-index: 10;
+  background: var(--accent); color: var(--accent-ink);
+  display: inline-flex; align-items: center; min-height: 44px; padding: 0.55rem 0.9rem;
+  font-weight: 600; border-radius: 6px; text-decoration: none;
+}
+.skip:focus { top: 1rem; }
+
+/* ---------- header and footer ---------- */
+.topbar { border-bottom: 1px solid var(--line); }
+.topbar .wrap { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: 0.6rem; }
+.wordmark { display: inline-flex; align-items: center; min-height: 44px; font-family: var(--mono); font-size: 0.95rem; font-weight: 600; color: var(--text); text-decoration: none; }
+.wordmark:hover { color: var(--text); }
+.wordmark b { color: var(--accent); font-weight: 600; }
+.top-actions { display: flex; align-items: center; gap: 0.25rem; font-size: 0.9375rem; }
+.top-actions a, .lang { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; padding-inline: 0.7rem; white-space: nowrap; }
+.top-actions a { color: var(--text-2); text-decoration: none; }
+.top-actions a:hover, .top-actions a[aria-current] { color: var(--accent); }
+.lang { font: 500 0.875rem/1 var(--sans); color: var(--text-2); background: transparent; border: 1px solid var(--line-strong); border-radius: 8px; cursor: pointer; transition: color 120ms ease-out, border-color 120ms ease-out; }
+.lang:hover { color: var(--accent); border-color: var(--accent); }
+.top-actions :last-child { margin-inline-end: -0.7rem; }
+@media (max-width: 40em) { .top-actions .wide { display: none; } }
+footer.site { border-top: 1px solid var(--line); padding-block: 2.25rem 2.75rem; color: var(--text-2); font-size: 0.9375rem; }
+footer.site .wrap { display: flex; flex-wrap: wrap; gap: 1rem 2.5rem; align-items: center; justify-content: space-between; }
+footer.site p { margin: 0; max-width: 60ch; }
+footer.site nav { display: flex; gap: 0 1.6rem; flex-wrap: wrap; }
+footer.site nav a { display: inline-flex; align-items: center; min-height: 44px; }
+
+/* ---------- buttons ---------- */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; min-height: 48px;
+  font-weight: 600; font-size: 0.95rem; padding: 0.7rem 1.3rem;
+  border-radius: 8px; text-decoration: none; border: 1px solid transparent;
+  transition: transform 120ms ease-out, background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
+}
+.btn:active { transform: translateY(1px); }
+.btn-primary { background: var(--accent); color: var(--accent-ink); }
+.btn-primary:hover { background: var(--accent-soft); color: var(--accent-ink); }
+.btn-ghost { border-color: var(--line-strong); color: var(--text); }
+.btn-ghost:hover { border-color: var(--accent); color: var(--accent); }
+
+/* ---------- code ---------- */
+code { font-family: var(--mono); font-size: 0.9em; }
+pre {
+  margin: 0; padding: 0.95rem 1.1rem; overflow-x: auto;
+  background: var(--bg-term); border: 1px solid var(--line); border-radius: 10px;
+  font: 400 0.875rem/1.7 var(--mono); color: var(--text);
+}
+pre code { font-size: inherit; }
+.code-box { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; background: var(--bg-term); border: 1px solid var(--line); border-radius: 10px; }
+.code-box pre { border: 0; background: none; }
+.copy {
+  margin: 0.4rem; min-height: 44px; min-width: 4.6rem; padding-inline: 0.7rem;
+  font: 600 0.875rem/1 var(--sans); color: var(--text-2); background: var(--bg-raised);
+  border: 1px solid var(--line-strong); border-radius: 7px; cursor: pointer;
+  transition: color 120ms ease-out, border-color 120ms ease-out;
+}
+/* On a phone a long command wraps instead of running out of sight. */
+@media (max-width: 40em) {
+  .code-box { grid-template-columns: minmax(0, 1fr); }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.8125rem; }
+  .copy { margin: 0; border-width: 1px 0 0; border-color: var(--line); border-radius: 0 0 9px 9px; }
+}
+.copy:hover { color: var(--accent); border-color: var(--accent); }
+.copy[data-state="done"] { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
+.copy[data-state="failed"] { color: var(--danger); border-color: var(--danger); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition-duration: 0ms !important; }
+  .btn:active { transform: none; }
+}

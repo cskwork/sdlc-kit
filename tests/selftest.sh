@@ -692,7 +692,7 @@ regression_cells() {
   expect 0 approve plan "$SLUG" --agent 'short scenario row as v2.1.0 read it'
   reviewed "$SLUG" pass 'short rows'
   evidence; replace '/\| S2 \|/ {$0="| S2 | BLOCKED | | no env |"} {print}' "$E"
-  expect 0 score "$SLUG"; contains 'ROUTE human'
+  route deliver; contains 'not verified: S2'
   case "$OUTPUT" in *'row has'*) fail 'a short row was refused';; esac
   feature trailing-cells
   expect 0 approve intent "$SLUG" --human 'approved scope'
@@ -1899,7 +1899,7 @@ fi
 # The Windows runner spends most of its time starting Git Bash processes.
 # Run the independent Node suite alongside the shell fixtures. The shell
 # lock tests use bare wait, so record success separately from the job table.
-todo_tests() { (cd "$KIT" && exec node --test "$KIT"/tests/todo*.test.mjs); }
+todo_tests() { (cd "$KIT" && exec node --test "$KIT"/tests/todo*.test.mjs "$KIT"/tests/site*.test.mjs); }
 todo_pid=
 if [ "${RUNNER_OS:-}" = Windows ] && command -v node >/dev/null 2>&1; then
   (todo_tests && touch "$TMP/todo.passed") > "$TMP/todo.log" 2>&1 &
@@ -2247,10 +2247,112 @@ evidence S1:BLOCKED:
 route human; contains 'BLOCKED S1'
 expect 10 next "$SLUG"; contains 'NEEDS-HUMAN evidence'
 ok 'must BLOCKED routes to human'
-ready environment 2
-evidence S2:BLOCKED:
-route human; contains '1/2 (50.0%)'
-ok 'only non-must BLOCKED below 95% routes to human'
+optional_blocked() {
+  local before
+  ready environment 2
+  evidence S2:BLOCKED:
+  route deliver; contains '1/2 (50.0%)'; contains 'BLOCKED S2'; contains 'every must PASS; not verified: S2'
+  [ "$(state score)" = '1/2 50.0 must 1/1' ] || fail "a BLOCKED row counted as PASS: $(state score)"
+  expect 0 next "$SLUG"; contains 'READY deliver'; contains 'not verified: S2'
+  expect 0 status "$SLUG" --json; contains '"route":"deliver"'; contains 'not verified: S2'
+  expect 0 check ship "$SLUG"; contains 'GATE OPEN'; contains 'NOT VERIFIED S2'
+  evidence; route deliver
+  expect 0 next "$SLUG"; case "$OUTPUT" in *'not verified'*) fail "a full PASS names a gap: $OUTPUT";; esac
+  expect 0 check ship "$SLUG"; [ "$OUTPUT" = 'GATE OPEN' ] || fail "a full PASS names a gap: $OUTPUT"
+  ok 'only optional BLOCKED with every must PASS delivers below 95% and names what was not verified'
+  ready threshold-gap 20; evidence S20:BLOCKED:; route deliver; contains 'threshold met; not verified: S20'
+  ok 'a deliver at 95% names its BLOCKED row too'
+  ready must-and-optional 3; evidence S1:BLOCKED: S2:BLOCKED:; route human; contains 'S1(must)'
+  expect 10 next "$SLUG"; contains 'NEEDS-HUMAN evidence'
+  ready optional-fail 3; evidence S2:FAIL:code S3:BLOCKED:; route build; contains 'return 1/3: S2'
+  ok 'a must BLOCKED still needs the human; an optional FAIL beside a BLOCKED row still returns to build'
+  ready qa-row 2; evidence; printf '| S3 | BLOCKED | | no account for the new caller | |\n' >> "$E"
+  route human; contains 'S3(not in PLAN.md)'
+  ok 'a BLOCKED row QA added is not an optional scenario of the approved plan'
+  # S2 fails, then S3 fails while S2 is BLOCKED, then both are BLOCKED: lastfail alone would forget S2.
+  ready relabel 3; evidence S2:FAIL:code; route build; reviewed "$SLUG" pass 'fixed S2'
+  evidence S2:BLOCKED: S3:FAIL:code; route build; reviewed "$SLUG" pass 'fixed S3'
+  evidence S2:BLOCKED:; route human; contains 'S2(failed before)'
+  ready relabel-plan 2; evidence S2:FAIL:plan; route plan; printf '\nS2 corrected\n' >> "$F/PLAN.md"
+  expect 0 approve plan "$SLUG" --agent 'corrected plan checked'; reviewed "$SLUG" pass 'rebuilt'
+  evidence S2:BLOCKED:; route human; contains 'S2(failed before)'
+  ready recovered 2; evidence S2:FAIL:code; route build; reviewed "$SLUG" pass 'fixed S2'
+  evidence S1:BLOCKED:; route human; expect 0 approve plan "$SLUG" --human 'environment restored'
+  evidence S2:BLOCKED:; route deliver; contains 'not verified: S2'
+  ok 'a FAIL relabelled BLOCKED needs the human until the scenario passes'
+  feature no-must; expect 0 approve intent "$SLUG" --human 'approved scope'; plan 2
+  replace '{gsub(/\| yes \|/,"| no |"); print}' "$F/PLAN.md"
+  expect 1 approve plan "$SLUG" --agent 'no must'; contains 'O1 has no must scenario'
+  expect 1 approve plan "$SLUG" --human 'no must'; contains 'O1 has no must scenario'
+  ok 'a plan without a must scenario cannot be approved'
+  # One must blocks; the agent marks it optional.
+  ready lower 2; replace '{sub(/\| no \|  \|/,"| yes | O1 |"); print}' "$F/PLAN.md"
+  expect 0 approve plan "$SLUG" --agent 'two musts'; reviewed "$SLUG" pass 'reviewed'
+  cp "$F/PLAN.md" "$TMP/two-musts"; replace '/^\| S2 / {sub(/\| yes \|/,"| no |")} {print}' "$F/PLAN.md"
+  expect 1 approve plan "$SLUG" --agent 'S2 is optional'; contains 'S2 no longer must'
+  evidence S2:BLOCKED:; expect 1 score "$SLUG"; contains 'PLAN.md changed after approval'
+  cp "$TMP/two-musts" "$F/PLAN.md"; route human; contains 'S2(must)'
+  ok 'a must cannot become optional without the human, before or after it blocks'
+  # QA adds S3 and cannot run it; the agent writes it into the plan as optional.
+  ready qa-optional 2; evidence; printf '| S3 | BLOCKED | | no account for the new caller | |\n' >> "$E"; plan 3
+  expect 1 approve plan "$SLUG" --agent 'S3 is optional'; contains 'S3 came from QA and has no PASS in evidence.md'
+  cp "$F/PLAN.md" "$TMP/qa-optional"; replace '/^\| S3 / {sub(/\| no \|/,"| yes |")} {print}' "$F/PLAN.md"
+  expect 0 approve plan "$SLUG" --agent 'S3 is a must'; route human; contains 'S3(must)'
+  ready qa-scored 3; evidence S2:FAIL:code; printf '| S4 | BLOCKED | | no account for the new caller | |\n' >> "$E"; route build
+  plan 4; expect 1 approve plan "$SLUG" --agent 'S4 is optional'; contains 'S4 came from QA and has no PASS in evidence.md'
+  mv "$E" "$TMP/qa-evidence"; expect 1 approve plan "$SLUG" --agent 'S4 is optional'; contains 'S4 came from QA and has no PASS in evidence.md'; mv "$TMP/qa-evidence" "$E"
+  expect 0 approve plan "$SLUG" --human 'S4 may ship unverified'
+  case "$(state plan)" in *'S4 may ship unverified (optional from QA: S4)'*) :;; *) fail "human choice not noted: $(state plan)";; esac
+  ready qa-passed 2; evidence; printf 'seen\n' > "$F/logs/S3.txt"; printf '| S3 | PASS | | new caller works | logs/S3.txt |\n' >> "$E"; plan 3
+  expect 0 approve plan "$SLUG" --agent 'S3 passed'
+  ok 'a scenario QA added that has no PASS in evidence.md becomes optional only with the human'
+}
+# Rewrites the stored route as an older kit recorded a stop for BLOCKED rows.
+old_stop() { replace '/^route: / {$2="human"; $0=$1 " " $2 " " $3 " " $4 " " $5 " '"${1:-BLOCKED scenarios need the human}"'"} /^failed: / {next} {print}' "$F/.state"; }
+old_optional_stop() {
+  local before
+  ready old-stop 2; evidence S2:BLOCKED:; expect 0 score "$SLUG"; old_stop
+  expect 10 next "$SLUG"; contains 'NEEDS-HUMAN evidence'; contains 'approve plan --human'; contains "first run sdlc.sh score $SLUG"
+  cp "$F/logs/S1.txt" "$TMP/S1"; : > "$F/logs/S1.txt"
+  expect 10 next "$SLUG"; case "$OUTPUT" in *'first run'*) fail "next names a score that would be refused: $OUTPUT";; esac
+  cp "$TMP/S1" "$F/logs/S1.txt"
+  expect 1 check plan "$SLUG"; contains 'stopped for the human'
+  route deliver; contains 'not verified: S2'
+  expect 0 next "$SLUG"; contains 'READY deliver'
+  ok 'score judges an old stop for optional BLOCKED rows again on unchanged evidence'
+  ready old-must 2; evidence S1:BLOCKED:; expect 0 score "$SLUG"; old_stop
+  cp "$F/.state" "$TMP/state.before"
+  expect 10 next "$SLUG"; contains 'approve plan --human'
+  expect 1 score "$SLUG"; contains 'stopped for the human: BLOCKED scenarios need the human'
+  evidence S2:BLOCKED:; expect 1 score "$SLUG"; contains 'stopped for the human'
+  expect 10 next "$SLUG"; contains 'approve plan --human'
+  cmp "$F/.state" "$TMP/state.before" || fail 'a refused score changed the stop'
+  ok 'an old stop for a must, or with changed evidence, still waits for the human'
+  ready old-cap 2; evidence S2:BLOCKED:; expect 0 score "$SLUG"; old_stop 'cap: 3 returns to build; code failures: S2'
+  expect 1 score "$SLUG"; contains 'cap: 3 returns to build'
+  expect 10 next "$SLUG"; contains 'approve plan --human'
+  ready old-plan 2; evidence S2:BLOCKED:; expect 0 score "$SLUG"; old_stop; printf '\nedited\n' >> "$F/PLAN.md"
+  expect 1 score "$SLUG"; contains 'stopped for the human'; contains 'not judged again: PLAN.md changed after approval'
+  expect 10 next "$SLUG"; contains 'approve plan --human'
+  ready old-fails 2; evidence S2:BLOCKED:; expect 0 score "$SLUG"; old_stop; replace '/^fails: / {$2=3} {print}' "$F/.state"
+  expect 1 score "$SLUG"; contains '3 review FAILs'
+  # An older .state has no failed: line: the scores in events.log still say what failed.
+  ready old-relabel 3; evidence S2:FAIL:code; route build; reviewed "$SLUG" pass 'fixed S2'
+  evidence S2:BLOCKED: S3:FAIL:code; route build; reviewed "$SLUG" pass 'fixed S3'
+  evidence S2:BLOCKED:; expect 0 score "$SLUG"; old_stop
+  expect 1 score "$SLUG"; contains 'stopped for the human'
+  ready old-replan 2; evidence S2:FAIL:plan; route plan; printf '\nS2 corrected\n' >> "$F/PLAN.md"
+  expect 0 approve plan "$SLUG" --agent 'corrected plan checked'; reviewed "$SLUG" pass 'rebuilt'
+  replace '/^failed: / {next} {print}' "$F/.state"; evidence S2:BLOCKED:; route human; contains 'S2(failed before)'
+  ready old-repaired 2; evidence S2:FAIL:code; route build; reviewed "$SLUG" pass 'fixed S2'; evidence; route deliver
+  reviewed "$SLUG" pass 'reviewed again'; evidence S2:BLOCKED:; expect 0 score "$SLUG"; old_stop; route deliver
+  # Without the whole log nothing shows whether S2 failed.
+  ready old-nolog 2; evidence S2:BLOCKED:; expect 0 score "$SLUG"; old_stop; replace 'NR>1' "$F/events.log"
+  expect 1 score "$SLUG"; contains 'stopped for the human'
+  ok 'an old stop at a cap, with a changed plan, or after the same row failed is not judged again'
+}
+optional_blocked
+old_optional_stop
 ready build-cap 19
 for i in 2 3 4 5; do
   evidence "S$i:FAIL:code"

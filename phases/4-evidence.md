@@ -25,15 +25,19 @@ checked out — then counts and routes:
    Dispatch independent QA on the same revision, keep all prior logs and rows,
    and use the exact `score <slug> --attempt N` shown by next.
    Never use this tag for approvals, permissions, infrastructure, secrets or external access.
-4. a must scenario BLOCKED, or only BLOCKED rows keep it under 95% →
-   **human** (an environment is missing)
-5. otherwise → **build** (phase 3)
+4. every must PASS, no FAIL, and each BLOCKED row an optional scenario of the
+   approved plan that has not failed since it last passed → **deliver**; the
+   route, `next` and `check ship` name those rows `not verified`, never PASS
+5. a must BLOCKED, or a BLOCKED row that QA added or that failed before →
+   **human**
+6. otherwise → **build** (phase 3)
 
 On a human route, show score lines, failing rows and logs; resume via
 `sdlc.sh approve plan <slug> --human` or drop. For BLOCKED, offer remove
 (records the gap), retry (with missing piece and cap), or drop. If
 intent.md, review-bound HEADs, and PLAN.md outside Scenarios are unchanged,
-approval keeps review PASS: go straight to QA.
+approval keeps review PASS: go straight to QA. An older kit's stop for optional
+BLOCKED rows only: `score` again, evidence.md and PLAN.md unchanged.
 
 ## Ship
 
@@ -62,5 +66,5 @@ record each stage with `sdlc.sh ship` (`next` names it). Then:
 ## Report
 
 The bottom line — shipped where, and the score — then known issues
-(failing non-must and BLOCKED rows) and the scenario table, which is the
+(failing non-must rows; BLOCKED rows as not verified) and the scenario table, which is the
 human's own QA checklist.

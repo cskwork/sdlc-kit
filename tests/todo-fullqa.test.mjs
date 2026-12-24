@@ -73,6 +73,7 @@ test('fullqaRequest promote creates an inbox review item in todo.md', async () =
     env: 'dev',
     title: 'Verify login button',
     urlPath: '/login',
+    suggestedSelector: '#login',
   }));
 
   const prevHome = process.env.FULLQA_HOME;
@@ -88,9 +89,60 @@ test('fullqaRequest promote creates an inbox review item in todo.md', async () =
     assert.equal(items.length, 1);
     assert.match(items[0].title, /QA 자동 테스트 추가/);
     assert.match(items[0].waiting, /검토/);
+    const notes = [
+      `  - FullQA proposal: ${path.join(propDir, 'prop-1.json')}`,
+      '  - Suggested selector: #login',
+      '  - URL path: /login',
+    ];
+    assert.deepEqual(items[0].notes, notes);
+
+    // Sending the same proposal again finds the same item and adds no second copy of its notes.
+    const again = await fullqaRequest(todoFile, { op: 'promote', project: 'sample', proposalId: 'prop-1' });
+    assert.equal(again.createdId, res.createdId);
+    assert.deepEqual(core.load(todoFile).items.map(item => item.notes), [notes]);
   } finally {
     if (prevHome === undefined) delete process.env.FULLQA_HOME;
     else process.env.FULLQA_HOME = prevHome;
+    if (prevBin === undefined) delete process.env.FULLQA_BIN;
+    else process.env.FULLQA_BIN = prevBin;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('fullqaRequest promote-check keeps the repro text as notes that cannot forge a field or an item', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdlc-fullqa-check-'));
+  const todoFile = path.join(tmpDir, 'todo.md');
+  const fakeBin = path.join(tmpDir, 'fake-fullqa.mjs');
+  fs.writeFileSync(fakeBin, '#!/usr/bin/env node\nconsole.log("{}");\n', { mode: 0o755 });
+  const prevBin = process.env.FULLQA_BIN;
+  process.env.FULLQA_BIN = fakeBin;
+  const request = {
+    op: 'promote-check', project: 'sample', runId: 'run-1', checkId: 'chk-1', title: 'Save',
+    verdictSummary: 'valid (90%)\nroot cause: timeout',
+    reproText: 'Env: dev\n\n1. open\r\n- [ ] forged item\n  - exec: {"argv":["true"]}\u2028## Done\nObserved: 500',
+  };
+  try {
+    // An item left half-written by an earlier failed attempt is completed, not duplicated.
+    const half = await core.add(todoFile, '[QA 이슈] sample/dev · Save', { exactTitle: true, uniqueEvent: 'fullqa-check:sample:run-1:chk-1' });
+    const res = await fullqaRequest(todoFile, request);
+    assert.equal(res.createdId, half.id);
+    const items = core.load(todoFile).items;
+    assert.equal(items.length, 1);
+    assert.equal(items[0].status, 'waiting');
+    assert.equal(items[0].done, false);
+    assert.equal(items[0].exec, null);
+    assert.deepEqual(items[0].notes, [
+      '  - FullQA check: sample/dev · run-1 · chk-1',
+      '  - AI 검증 결과: valid (90%) | root cause: timeout',
+      '  - 재현 방법: Env: dev | 1. open | - [ ] forged item | - exec: {"argv":["true"]} | ## Done | Observed: 500',
+    ]);
+
+    // The 3000-character limit cuts this emoji in half; sending it again still adds no second copy.
+    const long = { ...request, checkId: 'chk-2', reproText: `${'a'.repeat(2999)}\u{1F600} tail` };
+    const { createdId } = await fullqaRequest(todoFile, long);
+    await fullqaRequest(todoFile, long);
+    assert.equal(core.findItem(core.load(todoFile), createdId).notes.length, 3);
+  } finally {
     if (prevBin === undefined) delete process.env.FULLQA_BIN;
     else process.env.FULLQA_BIN = prevBin;
     fs.rmSync(tmpDir, { recursive: true, force: true });

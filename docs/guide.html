@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<!-- Generated from docs/guide.md by site/build.mjs. Edit the Markdown, then run: node site/build.mjs -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your first feature | sdlc-kit</title>
+<meta name="description" content="This page installs the kit, then follows one small feature from request to delivery. Every command and every line of output below comes from a script you…">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Your first feature | sdlc-kit">
+<meta property="og:description" content="This page installs the kit, then follows one small feature from request to delivery. Every command and every line of output below comes from a script you…">
+<meta property="og:url" content="https://cskwork.github.io/sdlc-kit/guide.html">
+<meta property="og:image" content="https://cskwork.github.io/sdlc-kit/assets/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#14110d">
+<link rel="canonical" href="https://cskwork.github.io/sdlc-kit/guide.html">
+<link rel="alternate" hreflang="ko" href="https://cskwork.github.io/sdlc-kit/guide.ko.html">
+<link rel="alternate" hreflang="en" href="https://cskwork.github.io/sdlc-kit/guide.html">
+<link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
+<link rel="preload" href="./assets/fonts/bitter-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="./site.css">
+<link rel="stylesheet" href="./docs.css">
+<script type="module" src="./docs-page.mjs"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <div class="wrap">
+    <a class="wordmark" href="./" aria-label="sdlc-kit, Home">sdlc<b>-kit</b></a>
+    <nav class="top-actions" aria-label="Docs">
+      <a class="wide" href="./#lab">Score</a>
+      <a class="wide" href="./#workspace">App</a>
+      <a href="./guide.html" aria-current="true">Docs</a>
+      <a class="lang" href="./guide.ko.html" lang="ko" hreflang="ko" data-set-lang="ko">한국어</a>
+      <a href="https://github.com/cskwork/sdlc-kit">GitHub</a>
+    </nav>
+  </div>
+</header>
+<div class="wrap doc-frame">
+  <aside class="doc-nav">
+    <details class="doc-menu">
+      <summary>All pages</summary>
+      <nav aria-label="Documentation pages">
+        <ul>
+        <li><span>Start</span>
+          <ul>
+            <li><a href="./guide.html" aria-current="page">Your first feature</a></li>
+          </ul>
+        </li>
+        <li><span>Use</span>
+          <ul>
+            <li><a href="./reference.html">Commands and settings</a></li>
+            <li><a href="./troubleshooting.html">Troubleshooting</a></li>
+            <li><a href="./workspace.html">Workspace and to-do</a></li>
+            <li><a href="./local-automation.html">Local automation</a></li>
+          </ul>
+        </li>
+        <li><span>Design</span>
+          <ul>
+            <li><a href="./architecture.html">Architecture</a></li>
+            <li><a href="./adr/0001-four-phases-one-script.html">Decision 1: four phases, one script</a></li>
+            <li><a href="./adr/0002-hash-bound-approvals.html">Decision 2: approvals bind the text</a></li>
+            <li><a href="./adr/0003-script-scores-and-routes-evidence.html">Decision 3: the script scores</a></li>
+          </ul>
+        </li>
+        </ul>
+      </nav>
+    </details>
+  </aside>
+  <main id="main" class="doc" tabindex="-1">
+    <h1>Your first feature</h1>
+    <p class="lead">This page installs the kit, then follows one small feature from request to delivery. Every command and every line of output below comes from a script you can run yourself.</p>
+    <nav class="toc" aria-label="On this page">
+      <details>
+        <summary>On this page</summary>
+        <ul>
+          <li><a href="#what-you-need">What you need</a></li>
+          <li><a href="#install-it">Install it</a></li>
+          <li><a href="#see-it-run-without-an-ai">See it run without an AI</a></li>
+          <li><a href="#set-up-your-own-project">Set up your own project</a></li>
+          <li><a href="#ask-for-a-change">Ask for a change</a></li>
+          <li><a href="#pick-up-where-you-left-off">Pick up where you left off</a></li>
+          <li><a href="#where-to-go-next">Where to go next</a></li>
+        </ul>
+      </details>
+    </nav>
+    <article>
+<h2 id="what-you-need"><a class="anchor" href="#what-you-need">What you need</a></h2>
+<ul><li>Bash and git. On Windows, use Git Bash or WSL.
+</li><li>An AI coding tool that reads files and runs commands: Claude Code, Codex, Gemini CLI, pi or a similar one.
+</li><li>Node 18 or later, only for the optional <a href="workspace.html">workspace</a>.
+</li></ul>
+<h2 id="install-it"><a class="anchor" href="#install-it">Install it</a></h2>
+<p>Clone the kit once per computer, then link it where your tool looks for skills.</p>
+<pre data-lang="bash" tabindex="0"><code>git clone https://github.com/cskwork/sdlc-kit ~/sdlc-kit
+</code></pre>
+<p>For Claude Code:</p>
+<pre data-lang="bash" tabindex="0"><code>mkdir -p ~/.claude/skills &amp;&amp; ln -s ~/sdlc-kit ~/.claude/skills/sdlc-kit
+</code></pre>
+<p>For Codex and Gemini CLI, which both read <code>~/.agents/skills</code>:</p>
+<pre data-lang="bash" tabindex="0"><code>mkdir -p ~/.agents/skills &amp;&amp; ln -s ~/sdlc-kit ~/.agents/skills/sdlc-kit
+</code></pre>
+<p>For a tool without a skills folder, add this line to the instruction file it reads (<code>AGENTS.md</code>, <code>CLAUDE.md</code> or <code>GEMINI.md</code>):</p>
+<pre data-lang="text" tabindex="0"><code>For SDLC work, read ~/sdlc-kit/SKILL.md and follow it.
+</code></pre>
+<h2 id="see-it-run-without-an-ai"><a class="anchor" href="#see-it-run-without-an-ai">See it run without an AI</a></h2>
+<p>This command takes one feature through all four phases in a temporary folder. It uses the real script. The files that an agent, a reviewer and a tester would write are prepared in advance, so you need no account.</p>
+<pre data-lang="bash" tabindex="0"><code>bash ~/sdlc-kit/examples/first-feature.sh
+</code></pre>
+<p>The project in the example has one script, <code>report.sh</code>, which prints a sales report as plain text. The sales team asks for CSV. The next four sections explain what you see.</p>
+<h3 id="1-intent-agree-on-the-request"><a class="anchor" href="#1-intent-agree-on-the-request">1. Intent: agree on the request</a></h3>
+<p>The agent writes <code>intent.md</code>: what was asked, what it understood, what is left out and what could go wrong. Then it asks the script for the next step.</p>
+<pre data-lang="console" tabindex="0"><code>$ sdlc.sh next sales-csv
+NEEDS-HUMAN intent: intent not approved; approve intent --human
+(exit 10)
+</code></pre>
+<p>The agent stops here. You read the page and answer in your own words, and the agent records them:</p>
+<pre data-lang="console" tabindex="0"><code>$ sdlc.sh approve intent sales-csv --human &quot;yes, that is what I want&quot;
+intent approved. Run sdlc.sh next sales-csv.
+</code></pre>
+<h3 id="2-plan-find-side-effects-first"><a class="anchor" href="#2-plan-find-side-effects-first">2. Plan: find side effects first</a></h3>
+<p>Separate helpers look at everything that reads or writes the same data. The plan is one page with today&#39;s behaviour, the new behaviour and the scenarios that will prove it. This plan has no risk flag, so the agent may approve it.</p>
+<p>The approval belongs to the exact text you read. In the example, someone adds a line to the approved request, and the next checkpoint closes:</p>
+<pre data-lang="console" tabindex="0"><code>$ sdlc.sh check plan sales-csv
+GATE CLOSED: intent gate closed: intent.md changed after approval
+(exit 1)
+</code></pre>
+<h3 id="3-build-a-second-pair-of-eyes"><a class="anchor" href="#3-build-a-second-pair-of-eyes">3. Build: a second pair of eyes</a></h3>
+<p>The agent makes the smallest complete change and commits it. A separate reviewer, who did not write it, assumes it is wrong. Here the reviewer finds a real mistake, and after the fix the second round passes:</p>
+<pre data-lang="console" tabindex="0"><code>$ sdlc.sh review sales-csv fail &quot;the product name is missing from every line&quot;
+review FAIL 1/3
+$ sdlc.sh review sales-csv pass &quot;the name is back, the plain text is unchanged&quot;
+review PASS. Phase 4: run QA, fill evidence.md, score.
+</code></pre>
+<h3 id="4-evidence-the-script-decides"><a class="anchor" href="#4-evidence-the-script-decides">4. Evidence: the script decides</a></h3>
+<p>A tester runs every scenario and saves the output. The product name <code>Tea, green</code> contains a comma and breaks into two columns, so scenario S2 fails. The script counts the results and sends the work back:</p>
+<pre data-lang="console" tabindex="0"><code>$ sdlc.sh score sales-csv
+SCORE 2/4 (50.0%) · must 2/3
+FAIL S2(code)
+BLOCKED S4
+ROUTE build — return 1/3: S2
+</code></pre>
+<p>After the fix, a new review and a new test run:</p>
+<pre data-lang="console" tabindex="0"><code>$ sdlc.sh score sales-csv
+SCORE 3/4 (75.0%) · must 3/3
+FAIL none
+BLOCKED S4
+ROUTE deliver — every must PASS; not verified: S4
+</code></pre>
+<p>S4 needs a spreadsheet app that this machine does not have. The plan marked it as optional, so the work ships and S4 is listed as not verified. If S4 were required, the script would wait for you. You can <a href="./#lab">try other results on the front page</a>.</p>
+<h2 id="set-up-your-own-project"><a class="anchor" href="#set-up-your-own-project">Set up your own project</a></h2>
+<pre data-lang="bash" tabindex="0"><code>cd /path/to/your-project
+~/sdlc-kit/sdlc.sh init
+${EDITOR:-nano} .sdlc/config.md
+</code></pre>
+<p><code>init</code> creates the <code>.sdlc/</code> folder and keeps it out of git without changing a tracked file. In <code>config.md</code>, fill in the commands your project already has. A small web project could look like this:</p>
+<pre data-lang="text" tabindex="0"><code>build: npm run build
+test: npm test
+lint: npm run lint
+run: npm run dev
+e2e: npx playwright test
+human_gates: intent
+</code></pre>
+<p>Leave a line empty when the project has no such command. You can also ask the agent to fill in the file from the repository. <a href="reference.html#settings-in-configmd">Every setting is in the reference</a>.</p>
+<h2 id="ask-for-a-change"><a class="anchor" href="#ask-for-a-change">Ask for a change</a></h2>
+<p>Write the request in plain words, as you would to a colleague:</p>
+<pre data-lang="text" tabindex="0"><code>Add a CSV download to the monthly sales report.
+</code></pre>
+<p>The agent starts the four phases on its own. You are asked at these moments:</p>
+<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Moment</th><th scope="col">What you do</th></tr></thead><tbody><tr><td data-label="Moment">The intent is ready</td><td data-label="What you do">Read <em>At a glance</em> and <em>Risks</em>. Say yes, or correct it.</td></tr><tr><td data-label="Moment">The plan raises a risk flag</td><td data-label="What you do">Decide on data migration or deletion, a public API change, security or infrastructure.</td></tr><tr><td data-label="Moment">A required scenario could not run</td><td data-label="What you do">Provide the environment, drop the scenario or stop the work.</td></tr><tr><td data-label="Moment">Something failed three times</td><td data-label="What you do">Read the record and decide how to continue.</td></tr><tr><td data-label="Moment">The work should leave your computer</td><td data-label="What you do">Allow the push, merge or deployment.</td></tr></tbody></table></div>
+<p>A clear answer such as &quot;yes, that is what I want&quot; counts as approval. Silence, &quot;continue&quot; and an answer to a different question do not.</p>
+<h2 id="pick-up-where-you-left-off"><a class="anchor" href="#pick-up-where-you-left-off">Pick up where you left off</a></h2>
+<pre data-lang="bash" tabindex="0"><code>~/sdlc-kit/sdlc.sh status            # every open feature and its phase
+~/sdlc-kit/sdlc.sh next sales-csv    # the next step for one feature, and why
+</code></pre>
+<p>Or tell the agent &quot;continue sales-csv&quot;. Everything it needs is in <code>.sdlc/work/sales-csv/</code>, so a new session can take over.</p>
+<h2 id="where-to-go-next"><a class="anchor" href="#where-to-go-next">Where to go next</a></h2>
+<ul><li><a href="reference.html">Commands and settings</a> lists every command, exit code, setting and file.
+</li><li><a href="troubleshooting.html">Troubleshooting</a> explains the messages you are most likely to see.
+</li><li><a href="workspace.html">Workspace</a> collects the decisions of all your projects in one window.
+</li></ul>
+
+    </article>
+    <nav class="around" aria-label="Previous and next page">
+      <a class="after" href="./reference.html"><small>Next</small>Commands and settings</a>
+    </nav>
+    <p class="edit"><a href="https://github.com/cskwork/sdlc-kit/edit/main/docs/guide.md">Suggest a change to this page</a></p>
+  </main>
+</div>
+<footer class="site">
+  <div class="wrap">
+    <p>sdlc-kit is an independent project based on a guide published by Anthropic. It is not affiliated with Anthropic.</p>
+    <nav aria-label="sdlc-kit">
+      <a href="https://github.com/cskwork/sdlc-kit">GitHub</a>
+      <a href="https://github.com/cskwork/sdlc-kit/issues">Report a problem</a>
+      <a href="https://github.com/cskwork/sdlc-kit/blob/main/LICENSE">MIT licence</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>
