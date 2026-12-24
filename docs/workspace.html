@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<!-- Generated from docs/workspace.md by site/build.mjs. Edit the Markdown, then run: node site/build.mjs -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workspace and to-do | sdlc-kit</title>
+<meta name="description" content="The workspace is an optional add-on. It collects what waits for you across projects in one to-do file and shows it in a browser page, a terminal view and…">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Workspace and to-do | sdlc-kit">
+<meta property="og:description" content="The workspace is an optional add-on. It collects what waits for you across projects in one to-do file and shows it in a browser page, a terminal view and…">
+<meta property="og:url" content="https://cskwork.github.io/sdlc-kit/workspace.html">
+<meta property="og:image" content="https://cskwork.github.io/sdlc-kit/assets/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#14110d">
+<link rel="canonical" href="https://cskwork.github.io/sdlc-kit/workspace.html">
+<link rel="alternate" hreflang="ko" href="https://cskwork.github.io/sdlc-kit/workspace.ko.html">
+<link rel="alternate" hreflang="en" href="https://cskwork.github.io/sdlc-kit/workspace.html">
+<link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
+<link rel="preload" href="./assets/fonts/bitter-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="./site.css">
+<link rel="stylesheet" href="./docs.css">
+<script type="module" src="./docs-page.mjs"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <div class="wrap">
+    <a class="wordmark" href="./" aria-label="sdlc-kit, Home">sdlc<b>-kit</b></a>
+    <nav class="top-actions" aria-label="Docs">
+      <a class="wide" href="./#lab">Score</a>
+      <a class="wide" href="./#workspace">App</a>
+      <a href="./guide.html" aria-current="true">Docs</a>
+      <a class="lang" href="./workspace.ko.html" lang="ko" hreflang="ko" data-set-lang="ko">한국어</a>
+      <a href="https://github.com/cskwork/sdlc-kit">GitHub</a>
+    </nav>
+  </div>
+</header>
+<div class="wrap doc-frame">
+  <aside class="doc-nav">
+    <details class="doc-menu">
+      <summary>All pages</summary>
+      <nav aria-label="Documentation pages">
+        <ul>
+        <li><span>Start</span>
+          <ul>
+            <li><a href="./guide.html">Your first feature</a></li>
+          </ul>
+        </li>
+        <li><span>Use</span>
+          <ul>
+            <li><a href="./reference.html">Commands and settings</a></li>
+            <li><a href="./troubleshooting.html">Troubleshooting</a></li>
+            <li><a href="./workspace.html" aria-current="page">Workspace and to-do</a></li>
+            <li><a href="./local-automation.html">Local automation</a></li>
+          </ul>
+        </li>
+        <li><span>Design</span>
+          <ul>
+            <li><a href="./architecture.html">Architecture</a></li>
+            <li><a href="./adr/0001-four-phases-one-script.html">Decision 1: four phases, one script</a></li>
+            <li><a href="./adr/0002-hash-bound-approvals.html">Decision 2: approvals bind the text</a></li>
+            <li><a href="./adr/0003-script-scores-and-routes-evidence.html">Decision 3: the script scores</a></li>
+          </ul>
+        </li>
+        </ul>
+      </nav>
+    </details>
+  </aside>
+  <main id="main" class="doc" tabindex="-1">
+    <h1>Workspace and to-do</h1>
+    <p class="lead">The workspace is an optional add-on. It collects what waits for you across projects in one to-do file and shows it in a browser page, a terminal view and a desktop app. The core loop does not need it.</p>
+    <nav class="toc" aria-label="On this page">
+      <details>
+        <summary>On this page</summary>
+        <ul>
+          <li><a href="#open-it">Open it</a></li>
+          <li><a href="#review-a-prototype-before-implementation">Review a prototype before implementation</a></li>
+          <li><a href="#classic-board">Classic board</a></li>
+          <li><a href="#languages-and-statuses">Languages and statuses</a></li>
+          <li><a href="#what-an-agent-can-attach-to-an-item">What an agent can attach to an item</a></li>
+          <li><a href="#while-an-agent-is-working">While an agent is working</a></li>
+          <li><a href="#other-computers">Other computers</a></li>
+          <li><a href="#commands-you-run-yourself">Commands you run yourself</a></li>
+          <li><a href="#replies-server-and-pinned-items">Replies, server and pinned items</a></li>
+          <li><a href="#the-desktop-app">The desktop app</a></li>
+          <li><a href="#fix-by-agent">Fix by agent</a></li>
+          <li><a href="#ask-the-ai-about-a-card">Ask the AI about a card</a></li>
+          <li><a href="#add-a-language">Add a language</a></li>
+          <li><a href="#for-agents-and-hosts">For agents and hosts</a></li>
+          <li><a href="#the-to-do-file">The to-do file</a></li>
+          <li><a href="#security">Security</a></li>
+        </ul>
+      </details>
+    </nav>
+    <article>
+<h2 id="open-it"><a class="anchor" href="#open-it">Open it</a></h2>
+<p>The browser page and the terminal view need Node 18 or later.</p>
+<pre data-lang="bash" tabindex="0"><code>node ~/sdlc-kit/todo/todo.mjs web --open     # the workspace in your browser
+node ~/sdlc-kit/todo/todo.mjs --ui tui       # the same list in the terminal
+node ~/sdlc-kit/todo/todo.mjs add &quot;Fix login ~/code/web&quot;
+</code></pre>
+<p>The to-do file is <code>~/.sdlc/todo.md</code>; set <code>SDLC_TODO</code> to use another one. The page at <code>/</code> opens the workspace, and <code>/legacy</code> opens the classic board. Installing the desktop app and the full command list are in the <a href="https://github.com/cskwork/sdlc-kit/blob/main/README.md#personal-to-do" rel="noopener noreferrer" target="_blank">README</a>.</p>
+<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Screen</th><th scope="col">What you do there</th></tr></thead><tbody><tr><td data-label="Screen">Decisions</td><td data-label="What you do there">Approve an intent or a plan, pick an option, run a command an agent may not run</td></tr><tr><td data-label="Screen">Tasks</td><td data-label="What you do there">See every item by status, stage or as a list</td></tr><tr><td data-label="Screen">Advisors</td><td data-label="What you do there">Read scheduled, read-only suggestions and add one to the to-do</td></tr><tr><td data-label="Screen">Prototypes</td><td data-label="What you do there">Try a proposed change as an HTML draft before asking for it</td></tr><tr><td data-label="Screen">Wiki</td><td data-label="What you do there">Read and edit the project memory that agents start from</td></tr><tr><td data-label="Screen">FullQA</td><td data-label="What you do there">See automated checks, reproduce a failure, clear a false alarm</td></tr><tr><td data-label="Screen">Automation</td><td data-label="What you do there">Follow scheduled jobs over 24 hours, with their cost and results</td></tr></tbody></table></div>
+<h2 id="review-a-prototype-before-implementation"><a class="anchor" href="#review-a-prototype-before-implementation">Review a prototype before implementation</a></h2>
+<p>The <strong>Prototypes</strong> menu needs v3.18.0 or later. This example shows a proposal to add favorites to consultation notes.</p>
+<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">AS-IS · Before</th><th scope="col">TO-BE · After</th></tr></thead><tbody><tr><td data-label="AS-IS · Before"><img src="assets/workspace-prototype-before-en.webp" alt="Consultation notes before the favorites controls were added" width="1600" height="1000" loading="lazy" decoding="async"></td><td data-label="TO-BE · After"><img src="assets/workspace-prototype-after-en.webp" alt="Consultation notes with favorites controls in the proposed version" width="1600" height="1000" loading="lazy" decoding="async"></td></tr></tbody></table></div>
+<p>For OpenCode draft generation, set <code>&quot;prototypeEngine&quot;: &quot;opencode&quot;</code> in the board’s <code>todo-agent.json</code>. This uses standalone OpenCode with <code>openai/gpt-6.3-astra#high</code> and tools disabled. This setting affects only draft generation. The approved implementation worker keeps its separate Codex workspace sandbox.</p>
+<ol><li>Sign in to the selected CLI (default <strong>Codex CLI</strong> with access to <strong>GPT-6.3 Astra</strong>). Open <strong>Prototypes</strong> in the workspace and choose a source. Write a request in <strong>Direct input</strong>, select a section of a Jira-linked task or paste one under <strong>Jira excerpt</strong>, or choose a message or section under <strong>Advisor record</strong>. You can also import a local <code>.txt</code>, <code>.md</code>, <code>.markdown</code>, or <code>.json</code> record and select an excerpt.
+</li><li>Optionally enter the local <strong>Project folder</strong>, then select <strong>Generate HTML draft</strong>. The draft is stored locally and can be reopened from <strong>Saved drafts</strong>. If you change the source, generate a new draft before recording your review.
+</li><li>Try <strong>AS-IS</strong> and <strong>TO-BE</strong> using the switch inside the draft. Use <strong>Full screen</strong> for a larger preview or <strong>Download HTML</strong> to open the same interactive draft as a standalone file.
+</li><li>Select <strong>Mark as reviewed</strong>, then <strong>Request implementation</strong>. The workspace opens one task linked to that draft on the board. If you left the project folder blank, reply on the task with its local path. The worker follows the project&#39;s usual SDLC process, including the configured approval gates.
+</li><li>If the handoff stops, use <strong>Retry handoff</strong> or <strong>Start or resume work</strong> on the saved draft or linked task when available. The handoff uses the same task.
+</li></ol>
+<h2 id="classic-board"><a class="anchor" href="#classic-board">Classic board</a></h2>
+<p>The classic board at <code>/legacy</code> opens on the <strong>board</strong>, where you answer and approve without leaving it.</p>
+<p>Columns follow the sdlc phase: General (items with no sdlc work, shown only when there are some), Intent, Plan, Build, Evidence, Deliver, then Done for the last 7 days, collapsed; older-format (<code>legacy</code>) items sit in a collapsed box below.</p>
+<p>Rows say whose turn it is, from the same status as everywhere else: your turn, waiting on others, blocked, agent&#39;s turn; a pulsing dot marks a card an agent is working on. A card waiting on others shows on one line whom it waits for: its <code>others</code> words up to the first <code> — </code>.</p>
+<p>Open items that share one ticket link are one card. Cards with no change for more than 14 days hide behind a toggle, unless they are your turn, blocked or pinned.</p>
+<p>The top strip shows the counts, the feed status and alerts, the last update, the language menu, <strong>Add to-do</strong>, and the views Board, Runs and Health, which appear only with a feed.</p>
+<p>Below about 900 px wide the page shows the list. A wide window has no list view: the panel has <strong>Move to Done</strong> and <strong>Reopen</strong>, and renaming, reordering, deleting and items done more than 7 days ago are in the list of a narrow window, the TUI and the CLI.</p>
+<h3 id="answer-from-the-decision-panel"><a class="anchor" href="#answer-from-the-decision-panel">Answer from the decision panel</a></h3>
+<p>A card opens the decision panel: the question, an <strong>AI pick</strong> badge on the suggested choice, the brief&#39;s Holds up, Background and Why, the choice buttons, a free reply box, Approve intent/plan through the same SHA-bound <code>/api/approve</code>, and Fix by agent on a block. When the brief&#39;s <code>## Options</code> (or the factory&#39;s <code>## 선택지 …</code>) says what each choice does, the choices become cards: label, what happens if picked, <code>Pros:</code> and <code>Cons:</code>, the AI&#39;s pick outlined, and a send button each (the label is sent word for word). The AI pick box lists the brief&#39;s <code>Assumes:</code> items, each with <strong>Not true?</strong>, which starts a reply saying so.</p>
+<p>A choice sends the same ordinary reply as in the list, to the card&#39;s item whose turn is yours.</p>
+<p>&quot;Your turn n/N&quot; pages through your cards with ←/→ or j/k, and Esc closes the panel. An answer or approval waits 8 seconds before it is sent: <strong>Undo</strong> in the toast (or <code>U</code>) takes it back, and the next answer or closing the window sends it at once. A written answer is never taken back, because an agent may have read it already. A failure shows its reason in the panel.</p>
+<p>A brief&#39;s line <code>- **Evidence:** [before](/abs/before.png) [after](after.png)</code> shows those pictures side by side under the question (six at most, 10 MB each; png, jpg, webp, gif). An intent or plan gate shows the document to approve instead.</p>
+<p><strong>Open ticket</strong> opens the link in one popup window docked to the left edge of the screen, not a tab, beside the decision panel, which stays on the right, so you read the ticket and decide at once. That window follows you to the next card&#39;s ticket as you move on. Ticket sites such as Jira refuse to be framed (X-Frame-Options).</p>
+<p>In the reply box, Enter sends and Shift+Enter starts a new line; an Enter that confirms Korean (IME) input never sends. The list&#39;s reply box works the same.</p>
+<p>Every button shows a tooltip with its action and key on hover or keyboard focus, such as &quot;Open ticket (T)&quot;. <strong>Keys</strong> in the top strip, or <code>?</code>, opens the table below. Single keys work only outside a text box.</p>
+<h3 id="keyboard"><a class="anchor" href="#keyboard">Keyboard</a></h3>
+<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Key</th><th scope="col">Does</th></tr></thead><tbody><tr><td data-label="Key">←/→, j/k</td><td data-label="Does">Previous or next card of yours</td></tr><tr><td data-label="Key">1–9</td><td data-label="Does">Send the choice with that number</td></tr><tr><td data-label="Key">R</td><td data-label="Does">Go to the reply box</td></tr><tr><td data-label="Key">Enter / Shift+Enter</td><td data-label="Does">In the reply box: send / new line</td></tr><tr><td data-label="Key">T</td><td data-label="Does">Open ticket</td></tr><tr><td data-label="Key">F</td><td data-label="Does">Fix by agent</td></tr><tr><td data-label="Key">Q</td><td data-label="Does">Ask the AI about this card</td></tr><tr><td data-label="Key">U</td><td data-label="Does">Undo the answer just sent</td></tr><tr><td data-label="Key">M</td><td data-label="Does">More or less</td></tr><tr><td data-label="Key">A</td><td data-label="Does">Go to Approve (approve there with Enter or Space)</td></tr><tr><td data-label="Key">?</td><td data-label="Does">The key table</td></tr><tr><td data-label="Key">Esc</td><td data-label="Does">Close the tooltip, the key table, then the panel</td></tr><tr><td data-label="Key">←/→, Home/End</td><td data-label="Does">On the width handle: panel width</td></tr></tbody></table></div>
+<p>Approval is a human gate, so no single key approves.</p>
+<p>A newly opened board asks older board windows to close (BroadcastChannel); a browser closes only windows scripts may close, such as the app&#39;s.</p>
+<h3 id="a-feed-from-another-program"><a class="anchor" href="#a-feed-from-another-program">A feed from another program</a></h3>
+<p>An optional <strong>feed</strong> lets another program, such as a ticket factory, add its own status to the board. The server reads <code>SDLC_TODO_FEED</code>, else <code>todo-feed.json</code> beside the to-do file (<code>~/.sdlc/todo-feed.json</code> by default; up to 1 MB), watches it, serves it at <code>GET /api/feed</code> behind the token like every <code>/api</code> route, and sends it as <code>feed</code> (and <code>feedError</code> when unreadable) in every payload and event. Without the file the board works the same. Schema version 1; every field is optional and every string is shown as plain text:</p>
+<pre data-lang="json" tabindex="0"><code>{&quot;version&quot;: 1, &quot;source&quot;: &quot;factory&quot;, &quot;generatedAt&quot;: &quot;ISO time&quot;,
+ &quot;status&quot;: {&quot;state&quot;: &quot;idle|running|held|off&quot;, &quot;text&quot;: &quot;&quot;, &quot;lanes&quot;: {&quot;busy&quot;: 1, &quot;total&quot;: 3}, &quot;nextRunAt&quot;: &quot;ISO time&quot;},
+ &quot;alerts&quot;: [{&quot;level&quot;: &quot;bad|warn|info&quot;, &quot;text&quot;: &quot;&quot;, &quot;since&quot;: &quot;ISO time&quot;}],
+ &quot;items&quot;: {&quot;&lt;ticket label or sdlc slug&gt;&quot;: {&quot;slug&quot;: &quot;&quot;, &quot;column&quot;: &quot;&quot;, &quot;chip&quot;: &quot;&quot;, &quot;turn&quot;: &quot;&quot;, &quot;waitingText&quot;: &quot;&quot;, &quot;service&quot;: &quot;&quot;, &quot;nextStep&quot;: &quot;&quot;, &quot;updatedAt&quot;: &quot;ISO time&quot;}},
+ &quot;runs&quot;: [{&quot;key&quot;: &quot;&quot;, &quot;label&quot;: &quot;&quot;, &quot;startedAt&quot;: &quot;ISO time&quot;, &quot;endedAt&quot;: &quot;ISO time&quot;, &quot;outcome&quot;: &quot;ok|fail|unknown&quot;}],
+ &quot;health&quot;: [{&quot;title&quot;: &quot;&quot;, &quot;rows&quot;: [{&quot;label&quot;: &quot;&quot;, &quot;value&quot;: &quot;&quot;, &quot;level&quot;: &quot;bad|warn|info&quot;}]}]}
+</code></pre>
+<p>A feed item matches a card by its ticket label (<code>WEB-123</code>), else by a member&#39;s sdlc slug. <code>column</code> (a phase or <code>done</code>) moves the card; <code>turn</code> (<code>you</code>, <code>others</code>, <code>blocked</code> or <code>agent</code>) changes its row only while the to-do says agent&#39;s or others&#39; turn, so a feed never hides your turn or a block; <code>chip</code> is shown on the card. Runs draws <code>runs</code> as a day timeline; Health shows <code>health</code> and <code>alerts</code>. The kit still calls no ticket API: the producer writes the file.</p>
+<h2 id="languages-and-statuses"><a class="anchor" href="#languages-and-statuses">Languages and statuses</a></h2>
+<p>The unified workspace (<code>/</code>), <code>/legacy</code> board, and TUI all default to English and support Korean. Switch <code>/</code> between <strong>English</strong> and <strong>한국어</strong> anytime in Settings (persisted in <code>workspace.json</code>). For the TUI and <code>/legacy</code>, pass <code>--lang ko</code> or set <code>SDLC_TODO_LANG=ko</code> (flag wins; press <code>L</code> in the TUI or use <code>/legacy</code>&#39;s language menu to switch until restart or reload).</p>
+<p>Statuses say who acts next: your turn (approve intent, approve plan or answer), working now (an agent marked it with <code>working</code> within the last 3 minutes; it shows how long and on what), agent&#39;s turn (nobody is on it yet), answered — not picked up yet, not started, blocked — fix needed, or done; the row where agents stop says so.</p>
+<h2 id="what-an-agent-can-attach-to-an-item"><a class="anchor" href="#what-an-agent-can-attach-to-an-item">What an agent can attach to an item</a></h2>
+<p>An item may carry a markdown brief (<code>brief &lt;id&gt; &lt;absolute path&gt;</code> or <code>add --brief PATH</code>, stored as <code>  - brief: &lt;path&gt;</code>); the app and page show it like an sdlc work document (At a glance, Questions for you, full text folded) without approval. Write it from <code>todo/brief.md</code>, the one format the app reads (Your call, What changes, AI pick, Phase, Background, Why); leave out a line you cannot fill. Every fenced code block in a brief or work document gets a Copy button that copies its exact text, so a run sheet&#39;s SQL or command can be pasted as written.</p>
+<p>An item may also name the repositories its change touches (<code>repos &lt;id&gt; web-api,admin-api</code>, stored as <code>  - repos: web-api, admin-api</code>; no name clears it). The board card, the page row and detail, and the TUI row and detail show them.</p>
+<p>A decision can offer one-click answers (<code>choices &lt;id&gt; &quot;proceed | fix first | hold&quot; [--pick N]</code>, stored as <code>  - choices: proceed | fix first | hold</code> and <code>  - pick: N</code>; up to 6 labels, no labels clears them). On an open item the page and the TUI (number keys) show one button per label; a click sends that exact label as an ordinary reply, and the picked one comes first, marked Recommended. Open items that need you and share a ticket link sit together under that ticket in the page. When the document has a numbered Options list whose bold labels match the choices one to one, the board shows each option&#39;s words on its button.</p>
+<p>An agent can also prefill the answer it recommends (<code>suggest &lt;id&gt; &quot;answer&quot;</code>, stored as <code>  - suggest: answer</code>; a human reply or no text clears it). The page reply box and the TUI reply line (<code>r</code>) start with that text, so sending it as-is takes one press; an edit is never overwritten, and a new suggestion replaces only an unedited one. The panel shows the brief&#39;s Your call and AI pick, then Background, What changes and Why, and marks a decision without a recommendation &quot;Yours to decide&quot;.</p>
+<h2 id="while-an-agent-is-working"><a class="anchor" href="#while-an-agent-is-working">While an agent is working</a></h2>
+<p>An agent working on an item right now marks it with <code>todo.mjs working &lt;id&gt; [&quot;step&quot;]</code> (e.g. <code>build</code>, <code>dev QA</code>), repeats it at least every 60 s, and clears it with <code>working &lt;id&gt; --off</code>. The mark lives in <code>todo-working.json</code> beside the to-do file (owner-only), never in <code>todo.md</code>, and expires 3 minutes after its last refresh, so the mark of a worker that died disappears by itself. Every view shows it as &quot;Working now · 12 min · build&quot; with a pulsing green dot; an open item no agent has marked reads &quot;Agent&#39;s turn&quot;. <code>list --json</code> and the web API carry it as <code>working: {what, since, beat}</code> or <code>null</code>.</p>
+<p><strong>Wake the waiting agent.</strong> An agent that runs in an hc (herdr-core) terminal records that terminal (<code>$HC_TERMINAL_ID</code>) when it runs <code>wait</code>, <code>start</code>, <code>take</code>, <code>next</code> or <code>working</code> on an item; the address and the terminal&#39;s creation time live in <code>todo-wake.json</code> beside the to-do file (owner-only). When the human answers or approves that item on the page or in the app, the board types one line into the terminal (<code>hc send</code>): <code>sdlc To-do: the human answered item &lt;id&gt;. Run node &quot;&lt;kit&gt;/todo/todo.mjs&quot; take &lt;id&gt; --json …</code>, which starts the agent&#39;s next turn. It types only into a live terminal that is still the recorded one and runs an agent (hc reports its app), never into a shell; hc itself waits for a person&#39;s unfinished draft and refuses a program showing a dialog. A removed terminal is forgotten, <code>done</code> clears the mark, and <code>SDLC_TODO_WAKE=0</code> turns it off. A mark follows the item&#39;s id: after a retitle the agent learns of the answer from <code>next</code> or <code>take</code> instead. Factory and prototype items keep their own wake. Without hc nothing changes: agents learn of answers from <code>next</code> and <code>take</code>.</p>
+<h2 id="other-computers"><a class="anchor" href="#other-computers">Other computers</a></h2>
+<p>With hc connected to other machines (<code>hc machine ls</code>), the Decisions list also shows the items another machine&#39;s list waits on, tagged with the machine name (<code>GET /api/peers</code>). The board reads them there with <code>hc exec --on &lt;machine&gt;</code> running that machine&#39;s <code>todo/peers.mjs</code>, so no port opens and no token leaves either machine. An answer typed here (a reply, a one-click choice or the suggested answer) is written on that machine as the human&#39;s reply, checked against the version shown (<code>POST /api/peers</code>, same-origin only), and wakes the agent waiting there in its own terminal (<code>&lt;machine&gt;/&lt;terminal&gt;</code>). Picking one shows the same panel as a local item, with its brief and the pictures its Evidence line names read on that machine (<code>POST /api/peers</code> <code>document</code> and <code>evidence</code>, 4 MB a picture). Approvals, commands to run, factory and prototype items stay on their own machine; the page says so and shows the document to approve. <code>todo-peers.json</code> beside the to-do file picks the machines: <code>{&quot;machines&quot;: [&quot;laptop&quot;, {&quot;name&quot;: &quot;pc&quot;, &quot;kit&quot;: &quot;/abs/sdlc-kit&quot;, &quot;todo&quot;: &quot;/abs/todo.md&quot;}]}</code>; without it every connected machine is asked, and <code>{&quot;machines&quot;: []}</code> turns it off. Without a <code>kit</code>, the other machine needs sdlc-kit under <code>~/.agents/skills</code>, <code>~/.claude/skills</code> or <code>~/.codex/skills</code>, and <code>node</code> on its PATH; it may run macOS, Linux or Windows.</p>
+<h2 id="commands-you-run-yourself"><a class="anchor" href="#commands-you-run-yourself">Commands you run yourself</a></h2>
+<p>When the human has to run something (a VPN login that asks for an OTP, say), the agent records it with <code>run &lt;id&gt; &quot;command&quot;</code> (<code>  - run: command</code>; a reply, <code>resume</code>, <code>done</code> or no text clears it). The page shows the command with a button. In the app on macOS with zsh it is <strong>Open in Terminal</strong>: Terminal opens with the command typed at the prompt but not run, so you read it and press Enter. Elsewhere it is <strong>Copy command</strong>. The TUI details show the command.</p>
+<p><strong>Run command.</strong> For one command an agent may not run (an <code>rm -rf</code> outside its folders, say), it records <code>exec &lt;id&gt; --json &#39;{&quot;argv&quot;:[&quot;rm&quot;,&quot;-rf&quot;,&quot;/abs/path&quot;],&quot;cwd&quot;:&quot;/abs/dir&quot;,&quot;why&quot;:&quot;one sentence&quot;}&#39;</code> (one <code>  - exec: JSON</code> line; <code>exec &lt;id&gt; --clear</code>, a reply, <code>wait</code>, <code>resume</code> or <code>done</code> clears it). The terminal <code>run</code> above is unchanged, and an item may carry both. An item with <code>exec</code> is your turn. The board panel and the list details show it under &quot;Command to run&quot; with its folder, argument count and reason; line breaks, invisible and direction-changing characters are shown as escapes such as <code>$&#39;…\n…&#39;</code>, with a warning. <strong>Run command</strong> (key <code>X</code>) opens a dialog that shows the program that will actually start, found on your login shell&#39;s PATH; if it is not found, nothing can run. A long command must be opened with <strong>Show all</strong> first. Only <strong>Run</strong>, or Enter at least 0.4 s after the dialog opens (a held key&#39;s repeats are ignored), makes the server start that program without a shell, for at most 300 s; then the whole process group gets TERM and, 5 s later, KILL. The exit code and the end of the output appear. On exit 0, when no new question arrived meanwhile, <code>ran: &lt;command&gt; (cwd &lt;folder&gt;) → exit 0 · output: &quot;&lt;last line&gt;&quot;</code> is saved as your reply and the command is cleared; a failure keeps the wait and the command to retry or answer by hand. Start and end are recorded on the item (<code>exec started run=…</code>, <code>exec finished run=…</code>) and in <code>~/.sdlc/todo-runs.log</code> (owner-only); a run cut off by a server stop is marked &quot;interrupted (server restarted)&quot; at the next start. Each finished run also stores one <code>  - execResult: {&quot;argv&quot;:[…],&quot;cwd&quot;:&quot;…&quot;,&quot;resolved&quot;:&quot;/abs/program&quot;,&quot;exitCode&quot;:0,&quot;timedOut&quot;:false,&quot;signal&quot;:null,&quot;at&quot;:&quot;ISO time&quot;,&quot;run&quot;:&quot;id&quot;}</code> line (the latest run only; <code>exec --clear</code>, replies, <code>wait</code>, <code>resume</code> and <code>done</code> keep it), shown as <code>execResult</code> in <code>list</code>/<code>next</code>/<code>take --json</code> and <code>/api/items</code>; programs read that, not the reply text. On Windows the board does not run commands yet: it shows why, <code>execPath</code> is <code>&#39;&#39;</code>, and <code>/api/exec</code> answers 409. A command result is not approval.</p>
+<h2 id="replies-server-and-pinned-items"><a class="anchor" href="#replies-server-and-pinned-items">Replies, server and pinned items</a></h2>
+<p>A reply shows &quot;answered — no agent has picked it up yet&quot; until an agent reads it with <code>next</code> or <code>take</code>; after an sdlc wait the item then waits for you again until sdlc.sh moves on. A worker that waits on you outside sdlc (an approval, a ticket answer) records it with <code>wait</code> and drops it with <code>resume</code>. When someone else must answer first (QA, a planner), <code>others &lt;id&gt; &quot;who&quot;</code> marks it &quot;waiting on someone else&quot;: it leaves Needs you, <code>next</code> passes it by (<code>take</code> exits 15), and a reply, <code>wait</code> or <code>resume</code> clears it.</p>
+<p>All surfaces share one server: the first launch writes its port and token to <code>todo-web.json</code> beside the to-do file (owner-only), and later launches, the app and <code>todo.mjs serve</code> reuse it while it answers.</p>
+<p>A pinned item (<code>todo.mjs pin &lt;id&gt;</code>), such as a setting switched with its choices, stays at the top of the list and of its board cell and is not counted as needing you. The app (<code>todo/app</code>, Tauri 2, macOS and Windows) starts with no window: it sits in the menu bar or tray with a count of items that need you and notifies you when one appears. Launching it or a left click on the icon opens the board: the web page above, in one window of the app drawn by the system webview (WKWebView, WebView2). Its menu has Open board and Quit; starting it again for the same list brings the running one forward. The window keeps its size and place in <code>todo-app-window.json</code> beside <code>todo-app.json</code>. Closing it frees its webview, unless something is unsent (a draft, a memo not yet saved, a running command); then it only hides. After a server restart it loads the new address without coming forward, and while no server answers a small page says why and opens the board as soon as one does. <code>--background</code> or <code>SDLC_TODO_BACKGROUND=1</code> starts it in the tray only, for a login item.</p>
+<h2 id="the-desktop-app"><a class="anchor" href="#the-desktop-app">The desktop app</a></h2>
+<p>A ticket the board opens (its link, <strong>T</strong>) shows, on macOS, in your own Google Chrome, where your Jira login lives, in one window docked at the screen&#39;s left edge (45% wide, full height) and reused for the next ticket; the board and its panel stay where they are. macOS asks once to let the app control Chrome. Without Chrome, when that fails, and on Windows, the ticket opens in the default browser and does not follow the selection. Only http(s) and <code>mailto:</code> links leave the board; the window never leaves its server&#39;s origin. Where the webview cannot start, the board opens in the default browser.</p>
+<p>When no server runs, the app serves the list&#39;s API in its own process (Rust, no <code>node</code> server), and that server ends with the app: a browser tab on it goes offline on Quit. The CLI and TUI stay on Node and write the same list under the same lock; the app itself starts Node only for the few inputs JavaScript alone answers exactly (unusual links or dates, broken status output).</p>
+<p>In the app&#39;s window the page also has what is yours alone: a memo on an item, the text size (also ⌘/Ctrl with +, − and 0) and the font, under <strong>Text</strong>. They stay in <code>todo-app.json</code> beside the session file and never reach the list, the server or an agent. The page asks the app for them through seven commands that only the page it opened may call, and once that page&#39;s server is lost it may only hand in what is still unsaved. Quit asks first when something is unsent, and what you were writing stays when the server is replaced.</p>
+<p>On macOS, <code>todo/app/install-macos.sh [DIR]</code> builds <code>sdlc To-do.app</code> (name: <code>SDLC_TODO_APP_NAME</code>) in <code>~/Applications</code>; its Info.plist records the kit, node, language and <code>SDLC_TODO</code>, because Finder starts apps without a shell <code>PATH</code>. Run it again after updating the kit or moving node.</p>
+<p><strong>Phones later.</strong> The app&#39;s code is laid out as Tauri 2 expects for iOS and Android (a library with the mobile entry point), but no mobile target is built. Open decisions before one can be: the list and its server stay on the computer, so a phone needs (1) remote access to a server that today listens on <code>127.0.0.1</code> only, (2) pairing that gives a phone its own revocable token instead of the per-run one, (3) TLS the phone trusts, and Host/Origin rules for that address, and (4) which rights a remote device gets: reading and answering, or also approvals and Run command. Nothing is opened to the network until these are decided.</p>
+<h2 id="fix-by-agent"><a class="anchor" href="#fix-by-agent">Fix by agent</a></h2>
+<p><strong>Fix by agent</strong> (page button, TUI <code>f</code>) on a blocked sdlc item records <code>fix requested</code>; the next <code>next</code> or <code>take</code> hands the block to an agent once (exit <code>0</code>, <code>&quot;fix&quot;: true</code>), then it stops the queue again until cleared.</p>
+<p>To start an agent right away, put a command in <code>todo-agent.json</code> beside the to-do file, for example <code>{&quot;fix&quot;: [&quot;claude&quot;, &quot;-p&quot;, &quot;follow {kit}/todo/AGENT.md; take {id} and clear its block&quot;]}</code>; <code>{id}</code>, <code>{kit}</code> and <code>{project}</code> are filled in and it runs detached in the project.</p>
+<h2 id="ask-the-ai-about-a-card"><a class="anchor" href="#ask-the-ai-about-a-card">Ask the AI about a card</a></h2>
+<p><strong>Ask about a card</strong> (panel, <code>Q</code>): a conversation about one card, apart from the answer box, so a question is never recorded as a decision. Ask in the <strong>Dev details</strong> tab for a technical answer that cites the relevant classes, SQL, tables and lines of code. Your own installed and signed-in CLI answers, Claude Code or Codex, switchable per question; the app has no login and stores no token. Asking is on by default: without <code>ask</code>, Claude Code (then Codex) answers and reads the item&#39;s project. <code>&quot;ask&quot;: false</code> turns it off (for cards; the advisors keep their defaults), and an <code>ask</code> like the one below changes the engines, folders and context. Each card says which AI answers on this computer (&quot;Connected AI: Claude · Codex&quot;), or why none can (<code>&quot;ask&quot;: false</code>, no Claude Code or Codex found, an unreadable <code>ask</code>), with a Check again button; while none can, the AI buttons are hidden and nothing is sent:</p>
+<pre data-lang="json" tabindex="0"><code>{ &quot;ask&quot;: { &quot;engines&quot;: [&quot;claude&quot;, { &quot;id&quot;: &quot;codex&quot;, &quot;effort&quot;: &quot;medium&quot;, &quot;tier&quot;: &quot;fast&quot; }],
+           &quot;read&quot;: [&quot;/home/me/code/shop&quot;], &quot;deny&quot;: [&quot;**/application*.yml&quot;],
+           &quot;context&quot;: [&quot;/home/me/bin/ticket-context&quot;, &quot;{key}&quot;], &quot;notes&quot;: &quot;The wiki index is /home/me/code/shop/wiki/INDEX.md.&quot; } }
+</code></pre>
+<p><code>read</code> names the folders it may read (default: the item&#39;s project and its <code>.sdlc</code>); <code>deny</code> adds file names to those never read (<code>.env*</code>, keys, <code>.git</code>, …). <code>context</code> is an optional command whose output goes with the question, such as the ticket and its comments (<code>{key}</code> is the ticket label, also <code>{id}</code>, <code>{slug}</code>, <code>{project}</code>); a first line <code>code: /folder (branch · commit)</code>, a folder inside <code>read</code>, makes answers read that checkout and name it; an answer that ends with an error is used once, marked as incomplete, and not kept. An engine can only read. Claude Code runs with <code>--restricted --safe-mode</code> and its Read, Grep and Glob tools; Codex runs without a shell and reads through <code>todo/ask-tools.mjs</code>; one that shows any other tool is stopped. The card, its brief (wherever it lies, unless <code>deny</code> names it), files and the context are data to it, but they do go to the engine&#39;s provider: name only folders that may. A conversation replies to nothing, approves nothing and changes nothing; it is kept in <code>todo-ask/</code> beside the list (0600) until <strong>New conversation</strong>; one of a card without a link also goes 30 days after its item left the list or got another name.</p>
+<h2 id="add-a-language"><a class="anchor" href="#add-a-language">Add a language</a></h2>
+<p>To add a language, copy <code>todo/locales/en.mjs</code> to <code>todo/locales/&lt;code&gt;.mjs</code>, translate <code>name</code> and every message, and add its import to <code>locales</code> in <code>todo/i18n.mjs</code>.</p>
+<p>The flag, the TUI key, the page menu and the served files follow that registry; the parity test fails on a missing key or <code>{placeholder}</code>, and a missing key shows in English.</p>
+<h2 id="for-agents-and-hosts"><a class="anchor" href="#for-agents-and-hosts">For agents and hosts</a></h2>
+<p>Agents and programs use <code>todo.mjs add</code> to attach a project path and ticket link, including Jira links.</p>
+<p>The kit makes no Jira API calls.</p>
+<p>Every sdlc slug, new or resumed, has a to-do item.</p>
+<p>Have a host follow <a href="https://github.com/cskwork/sdlc-kit/blob/main/todo/AGENT.md" rel="noopener noreferrer" target="_blank">todo/AGENT.md</a> to work proactively.</p>
+<p>It includes Claude Code <code>/loop</code>, cron/launchd and Paseo recipes; the kit never runs a model.</p>
+<p><code>next</code> exits <code>0</code> workable, <code>10</code> waiting for the human, <code>20</code> blocked with error text, or <code>30</code> nothing to do; it passes items waiting on someone else, which <code>take</code> returns with <code>15</code>.</p>
+<p>Agents must stop at a waiting or blocked first item and never skip to a lower one.</p>
+<p>Gate approvals and intent Questions for you surface through sync; the agent stops without adding an explicit wait.</p>
+<p>Use <code>wait</code> only for questions sdlc.sh does not track, such as which project or a question outside an sdlc artifact.</p>
+<p>Decide in the TUI, web page or chat; replies inform the artifact and never count as approval.</p>
+<p>The web page shows intent or plan before approval.</p>
+<h2 id="the-to-do-file"><a class="anchor" href="#the-to-do-file">The to-do file</a></h2>
+<p>Completed items are checked, struck through and moved to Done, newest first.</p>
+<p>Done keeps 30 items; older ones move to <code>todo-archive.md</code> beside the to-do file.</p>
+<p>History records local time as <code>YYYY-MM-DD HH:MM</code>, with the author and action.</p>
+<p>You can edit the file directly; saving an old editor buffer can overwrite newer changes.</p>
+<h2 id="security"><a class="anchor" href="#security">Security</a></h2>
+<p>Web access stays on <code>127.0.0.1</code>, with Host/Origin checks and a per-run token held in memory by the server and page.</p>
+<p>The session file <code>todo-web.json</code> beside the to-do file holds the token so that the app and later launches can reach the running server. Only its owner can read it, agents never do, and it is removed when the server stops. The browser may keep the opened URL in history.</p>
+<p>Approve binds the bytes shown through <code>sdlc.sh approve &lt;intent|plan&gt; &lt;slug&gt; --human &quot;&lt;words&gt;&quot; --sha &lt;hex&gt;</code>; changed bytes are refused. A gate sdlc leaves to an agent (<code>approve intent --agent</code>, when <code>human_gates</code> does not name it) shows Approve too while an agent that may not approve waits on you with a wait that asks for it (approve, 승인); that approval answers the wait.</p>
+<p>Same-user programs are outside this boundary, as with <code>--human</code>.</p>
+<p>The board and the feed change none of this. The feed is untrusted text: the page shows it as plain text, and it can move or label a card but never answer, approve or hide your turn.</p>
+
+    </article>
+    <nav class="around" aria-label="Previous and next page">
+      <a class="before" href="./troubleshooting.html"><small>Previous</small>Troubleshooting</a>
+      <a class="after" href="./local-automation.html"><small>Next</small>Local automation</a>
+    </nav>
+    <p class="edit"><a href="https://github.com/cskwork/sdlc-kit/edit/main/docs/workspace.md">Suggest a change to this page</a></p>
+  </main>
+</div>
+<footer class="site">
+  <div class="wrap">
+    <p>sdlc-kit is an independent project based on a guide published by Anthropic. It is not affiliated with Anthropic.</p>
+    <nav aria-label="sdlc-kit">
+      <a href="https://github.com/cskwork/sdlc-kit">GitHub</a>
+      <a href="https://github.com/cskwork/sdlc-kit/issues">Report a problem</a>
+      <a href="https://github.com/cskwork/sdlc-kit/blob/main/LICENSE">MIT licence</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

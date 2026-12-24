@@ -77,11 +77,11 @@ feature() {
 load_state() {
   baseline=; local_causes=; proof_retries=0; rescue=; repair_cap=0
   case "${SDLC_LOCAL_REPAIRS:-}" in 1|2) repair_cap=$SDLC_LOCAL_REPAIRS;; esac
-  seq=0; entry=0; fails=0; rp=0; rb=0; lastfail=; intent=; plan=; review=; route=; score=; closed=; planned=; scored=; rounds=0; withdrawn=; heads=; planbody=; stagerecs=; repoids=; ts=
+  seq=0; entry=0; fails=0; rp=0; rb=0; lastfail=; failed=-; intent=; plan=; review=; route=; score=; closed=; planned=; scored=; rounds=0; withdrawn=; heads=; planbody=; stagerecs=; repoids=; ts=
   if [ -f "$F/.state" ]; then
     while IFS= read -r line; do
       key=${line%%:*}; val=${line#*:}; val=${val# }
-      case "$key" in baseline) baseline=$val;; local_causes) local_causes=$val;; proof_retries) proof_retries=$val;; rescue) rescue=$val;; seq) seq=$val;; entry) entry=$val;; fails) fails=$val;; returns_plan) rp=$val;; returns_build) rb=$val;; lastfail) lastfail=$val;; intent) intent=$val;; plan) plan=$val;; review) review=$val;; route) route=$val;; score) score=$val;; closed) closed=$val;; planned) planned=$val;; scored) scored=$val;; rounds) rounds=$val;; withdrawn) withdrawn=$val;; heads) heads=$val;; planbody) planbody=$val;; stage) stagerecs="${stagerecs}${val}"$'\n';; repo) repoids="${repoids}${val}"$'\n';; esac
+      case "$key" in baseline) baseline=$val;; local_causes) local_causes=$val;; proof_retries) proof_retries=$val;; rescue) rescue=$val;; seq) seq=$val;; entry) entry=$val;; fails) fails=$val;; returns_plan) rp=$val;; returns_build) rb=$val;; lastfail) lastfail=$val;; intent) intent=$val;; plan) plan=$val;; review) review=$val;; route) route=$val;; score) score=$val;; closed) closed=$val;; planned) planned=$val;; scored) scored=$val;; failed) failed=$val;; rounds) rounds=$val;; withdrawn) withdrawn=$val;; heads) heads=$val;; planbody) planbody=$val;; stage) stagerecs="${stagerecs}${val}"$'\n';; repo) repoids="${repoids}${val}"$'\n';; esac
     done < "$F/.state"
   fi
   read -r ish iwho iseq its inote < <(printf '%s\n' "$intent")
@@ -93,7 +93,7 @@ save_state() {
   tmp=$(mktemp "$F/.state.XXXXXX") || die 'cannot create state file'
   {
     printf 'seq: %s\nentry: %s\nfails: %s\nreturns_plan: %s\nreturns_build: %s\nlastfail: %s\n' "$seq" "$entry" "$fails" "$rp" "$rb" "$lastfail"
-    printf 'planned: %s\nscored: %s\nrounds: %s\nwithdrawn: %s\n' "$planned" "$scored" "$rounds" "$withdrawn"
+    printf 'planned: %s\nscored: %s\nfailed: %s\nrounds: %s\nwithdrawn: %s\n' "$planned" "$scored" "$failed" "$rounds" "$withdrawn"
     [ "${proof_retries:-0}" -eq 0 ] || printf 'proof_retries: %s
 ' "$proof_retries"; for key in baseline local_causes rescue intent plan planbody review route score closed heads; do eval 'val=$'"$key"; [ -z "$val" ] || printf '%s: %s\n' "$key" "$val"; done; [ -z "$stagerecs" ] || printf '%s' "$stagerecs" | sed 's/^/stage: /'; [ -z "$repoids" ] || printf '%s\n' "$repoids" | awk 'NF{print "repo: " $0}'
   } > "$tmp"
@@ -196,6 +196,16 @@ gate_plan() {
   elif [ ! -f "$F/PLAN.md" ] || [ "$psh" != "$(sha < "$F/PLAN.md")" ]; then greason='PLAN.md changed after approval'; fi
   [ -z "$greason" ]
 }
+# A stop an older kit recorded for BLOCKED rows alone: score judges it again when today's rule would not stop, on
+# the same evidence, build entry and approved plan. Every other stop still waits for the human.
+rejudge() {
+  local was=$greason
+  [ "$fails" -lt 3 ] && [ "$dest" = human ] && [ "$reason" = 'BLOCKED scenarios need the human' ] && [ -f "$F/evidence.md" ] || return 1
+  read_intent; read_plan; read_evidence
+  route_current && [ -z "$eproblems$uproblems" ] || return 1
+  dest= gate_plan || { greason="$was; not judged again: $greason"; return 1; }
+  greason=$was; score_counts; unverified_only
+}
 # What close shipped needs before a delivery: a current deliver route, the checkout QA verified, and authority.
 gate_ship() { greason=; if [ -n "$closed" ] || [ "$F" != "$STORE/work/$slug" ] || [ ! -f "$F/.state" ]; then greason='feature is closed, archived or legacy'; elif [ ! -f "$F/evidence.md" ]; then greason="no evidence yet: run QA, fill evidence.md, sdlc.sh score $slug"; else read_intent; read_plan; read_evidence
   if { [ "$dest" = build ] && [ "$entry" -eq "$((rentry+1))" ] && [ "$ventry" != "$entry" ]; } || { route_current && [ "$dest" != deliver ]; }; then greason="route is $dest ($reason): sdlc.sh next $slug"; elif ! route_current; then greason="evidence not scored: sdlc.sh score $slug"; elif ! gate_plan; then greason="plan gate closed: $greason"; elif ! out=$(validate_evidence 2>&1); then greason=$(joined "${out//sdlc: /}"); elif ! out=$(elsewhere=1 validate_commits 2>&1); then greason="code changed after QA: $(joined "${out//sdlc: /}"); run QA at HEAD, then sdlc.sh score $slug"; elif ! delivery_authority "$target"; then greason="target not authorized: $dreason"; fi; fi; [ -z "$greason" ]; }
@@ -223,13 +233,22 @@ delivery_authority() {
   dreason="authorize $1"; return 1
 }
 plan_history() {
-  removed=; dropped=; violations=
+  removed=; dropped=; loosened=; violations=
   for item in $planned; do
     id=${item%:*}; flag=${item#*:}
     case " $scenarios " in *" $id "*) if [ "$flag" = y ]; then case "$musts" in *" $id "*) :;; *) dropped="${dropped}${dropped:+; }$id"; violations="${violations}$id no longer must"$'\n';; esac; fi;;
       *) removed="${removed}${removed:+; }$id"; violations="${violations}$id removed"$'\n';;
     esac
   done
+  # An optional scenario may ship unverified, so a row QA added that is not PASS in evidence.md is not the agent's to call optional.
+  if [ -n "$planned" ]; then
+    seen=" $scored "; [ ! -f "$F/evidence.md" ] || seen="$seen$(parse evidence "$F/evidence.md" | awk -F'\034' '$1=="E"{print $2 ($3=="PASS"?":pass":"")}' | tr '\n' ' ')"
+    for item in $newplanned; do
+      id=${item%:*}; [ "${item#*:}" = n ] || continue
+      case " $planned " in *" $id:"*) continue;; esac
+      case "$seen" in *" $id:pass "*) :;; *" $id "*) loosened="${loosened}${loosened:+; }$id"; violations="${violations}$id came from QA and has no PASS in evidence.md: make it a must, or the human approves it as optional"$'\n';; esac
+    done
+  fi
   # A scenario only QA added is removed by deleting its evidence.md row.
   [ -f "$F/evidence.md" ] || return 0
   rows=" $(parse evidence "$F/evidence.md" | awk -F'\034' '$1=="E"{printf "%s ", $2}')"
@@ -262,6 +281,7 @@ derive() {
   if [ -n "$closed" ] || [ "$F" = "$STORE/archive/$slug" ]; then STATE=DONE; phase=done; action=$closed
   elif [ ! -f "$F/.state" ]; then unstarted_status
   elif stopped; then STATE=NEEDS-HUMAN; phase=build; [ "$fails" -ge 3 ] || phase=evidence; action="stopped for the human: $stopreason; resume with approve plan --human"; read_plan; [ -z "$uproblems" ] || { STATE=READY; action="edit PLAN.md: $(joined "$uproblems"); stopped for the human: $stopreason; then approve plan --human $risks"; }
+    if rejudge && ( validate_evidence && validate_commits ) >/dev/null 2>&1; then action="$action; first run sdlc.sh score $slug with evidence.md and PLAN.md unchanged: every must PASS and only optional $blocked_display BLOCKED no longer needs the human"; fi
   else
     read_intent
     if [ -n "$iproblems" ]; then action=$(joined "$iproblems")
@@ -283,7 +303,7 @@ derive() {
           # Before Shipping is filled, the delivery goes to intent.md's Ship to (target, set by read_evidence).
           phase=deliver
           if ! delivery_authority "$target"; then STATE=NEEDS-HUMAN; action=$dreason
-          else deliver_action; fi
+          else deliver_action; score_counts; [ -z "$blocked_display" ] || action="$action; not verified: $blocked_display"; fi
         else phase=evidence; qa_action; fi
       fi
     fi
@@ -293,15 +313,33 @@ derive() {
 show_score() {
   printf 'SCORE %s\nFAIL %s\nBLOCKED %s\nROUTE %s — %s\n' "$display_score" "${fail_display:-none}" "${blocked_display:-none}" "$dest" "$reason"
 }
+# A .state no kit with the failed: line has scored yet: replay the scores in events.log, which is whole when it starts
+# at new and holds one line per seq. Without that proof any scored row may have failed.
+old_failures() {
+  failnote='failed before'; [ "$failed" = - ] || return 0
+  failed=$(awk -F'\t' -v seq="$seq" 'NR==1{first=$2}
+    $2=="score"{n=split($5,part," · ");now=" ";for(i=1;i<=n;i++)if(part[i]~/^(fail|blocked) /){m=split(part[i],id," ")
+      for(j=2;j<=m;j++){sub(/\(.*/,"",id[j]);if(id[1]=="fail"||index(bad," " id[j] " "))now=now id[j] " "}};bad=now}
+    END{if(first!="new"||NR!=seq+1)exit 1;print bad}' "$F/events.log" 2>/dev/null) || { failed=$scored; failnote='may have failed before'; }
+}
 score_counts() {
-  total=${#ids[@]}; passed=0; must_total=0; must_pass=0; must_blocked=0; fail_display=; blocked_display=; code_ids=; plan_ids=; repeat_ids=; nfails=0
+  old_failures
+  total=${#ids[@]}; passed=0; must_total=0; must_pass=0; must_blocked=0; fail_display=; blocked_display=; held=; unproven=; code_ids=; plan_ids=; repeat_ids=; nfails=0
   for id in $scenarios; do case "$musts" in *" $id "*) must_total=$((must_total+1));; esac; done
   for ((i=0;i<total;i++)); do
     id=${ids[i]}; result=${results[i]}; cause=${causes[i]}
     [ "$result" != PASS ] || passed=$((passed+1))
     case "$musts" in *" $id "*) [ "$result" != PASS ] || must_pass=$((must_pass+1)); [ "$result" != BLOCKED ] || must_blocked=1;; esac
-    if [ "$result" = BLOCKED ]; then blocked_display="${blocked_display}${blocked_display:+ }$id"; fi
+    if [ "$result" = BLOCKED ]; then
+      blocked_display="${blocked_display}${blocked_display:+ }$id"; why=
+      # held: BLOCKED rows that may not ship as merely not verified.
+      case " $failed " in *" $id "*) why=$failnote; unproven="${unproven}${unproven:+ }$id";; esac
+      case " $scenarios " in *" $id "*) :;; *) why='not in PLAN.md';; esac
+      case "$musts" in *" $id "*) why=must;; esac
+      [ -z "$why" ] || held="${held}${held:+ }$id($why)"
+    fi
     if [ "$result" = FAIL ]; then
+      unproven="${unproven}${unproven:+ }$id"
       nfails=$((nfails+1)); fail_display="${fail_display}${fail_display:+ }$id($cause)"
       if [ "$cause" = plan ]; then plan_ids="${plan_ids}${plan_ids:+,}$id"
       else code_ids="${code_ids}${code_ids:+,}$id"; case ",$lastfail," in *",$id,"*) repeat_ids="${repeat_ids}${repeat_ids:+,}$id";; esac; fi
@@ -310,6 +348,9 @@ score_counts() {
   pct=$(awk -v p="$passed" -v t="$total" 'BEGIN{printf "%.1f",t?p*100/t:0}')
   display_score="$passed/$total ($pct%) · must $must_pass/$must_total"
 }
+# Every must PASS, no FAIL, and each BLOCKED row is an optional scenario of the approved plan that has not failed
+# since it last passed: it ships, named as not verified and never counted as PASS.
+unverified_only() { [ "$must_total" -gt 0 ] && [ "$must_pass" -eq "$must_total" ] && [ "$nfails" -eq 0 ] && [ -n "$blocked_display" ] && [ -z "$held" ]; }
 validate_evidence() {
   problems "$eproblems" || return 1
   for ((i=0;i<${#ids[@]};i++)); do
@@ -506,7 +547,7 @@ case "$command" in
     if [ "$command" = check ]; then [ "$#" -eq 2 ] || die 'check intent|plan|ship|shipping <slug>' 2; case "$1" in intent|plan|ship|shipping) :;; *) die 'gate must be intent, plan, ship or shipping' 2;; esac
     else { [ "$#" -eq 4 ] || { [ "$#" -eq 6 ] && [ "$5" = --sha ] && [[ $6 =~ ^[0-9a-fA-F]{64}$ ]]; }; } || die 'approve intent|plan <slug> --human|--agent note [--sha hex]' 2; case "$1" in intent|plan) :;; *) die 'gate must be intent or plan' 2;; esac; fi
     which=$1; feature "$2"
-    if [ "$command" = check ]; then if "gate_$which"; then printf 'GATE OPEN\n'; else printf 'GATE CLOSED: %s\n' "$greason"; exit 1; fi
+    if [ "$command" = check ]; then if "gate_$which"; then printf 'GATE OPEN\n'; if [ "$which" = ship ]; then score_counts; [ -z "$blocked_display" ] || printf 'NOT VERIFIED %s\n' "$blocked_display"; fi; else printf 'GATE CLOSED: %s\n' "$greason"; exit 1; fi
     else
       mutable; [ -f "$F/.state" ] || die 'legacy feature cannot be approved'
       case "$3" in --human) who=human;; --agent) who=agent;; *) die 'choose --human or --agent' 2;; esac
@@ -523,7 +564,7 @@ case "$command" in
         plan_history
         if [ "$who" = agent ]; then problems "$violations" || exit 1
         elif [ -n "$violations" ]; then
-          annotation=; [ -z "$removed" ] || annotation="removed: $removed"; [ -z "$dropped" ] || annotation="${annotation}${annotation:+; }must dropped: $dropped"
+          annotation=; [ -z "$removed" ] || annotation="removed: $removed"; [ -z "$dropped" ] || annotation="${annotation}${annotation:+; }must dropped: $dropped"; [ -z "$loosened" ] || annotation="${annotation}${annotation:+; }optional from QA: $loosened"
           note="$note ($annotation)"; kept=; for id in $scored; do case "; $removed;" in *"; $id;"*) :;; *) kept="${kept}${kept:+ }$id";; esac; done; scored=$kept
           for id in $(printf '%s' "$removed" | tr ';' ' '); do withdrawn="${withdrawn}${withdrawn:+ }$id"; done
         fi
@@ -617,11 +658,11 @@ case "$command" in
     else printf 'review PASS. Phase 4: run QA, fill evidence.md, score.\n'; if printf '%s' "$heads" | awk -F'\t' '{for(j=1;j<NF;j+=2)if($j~/^[0-9a-f]+\+[0-9a-f]+$/)f=1}END{exit !f}'; then printf 'Uncommitted changes are bound, untracked unignored files included: a Commit must hold exactly those inside its path, on top of the reviewed HEAD. Amending or rebasing the reviewed HEAD itself needs a new review; a commit made on top of it may be reworded.\n'; fi; fi
     save_state; log_event review "$2" "round $nrounds${cause_id:+ cause=$cause_id}${rescue:+ adviser=astra-rescue}: $note";;
   score)
-    attempt=
+    attempt=; again=
     if [ "$#" -eq 3 ] && [ "$2" = --attempt ]; then
       case "$3" in 1|2) attempt=$3;; *) die 'invalid retry number' 2;; esac
     else [ "$#" -eq 1 ] || die 'score <slug> [--attempt N]' 2; fi
-    feature "$1"; mutable; gate_plan || die "$greason"
+    feature "$1"; mutable; gate_plan || { rejudge && again=1; } || die "$greason"
     if [ -n "$attempt" ]; then
       [ "$dest" = evidence ] && [ "$rentry" = "$entry" ] && [ "$attempt" = "$proof_retries" ] && [ "$attempt" -le "$repair_cap" ] || die 'stale evidence retry'
     elif [ "$dest" = evidence ] && [ "$rentry" = "$entry" ]; then
@@ -634,7 +675,7 @@ case "$command" in
     if [ "$rid" = "$eid" ] && [ "$dest" = build ] && [ "$entry" -eq "$((rentry+1))" ] && [ "$ventry" != "$entry" ]; then replay=1; fi
     if ! { [ "$verdict" = pass ] && [ "$ventry" = "$entry" ]; } && [ "$replay" -ne 1 ]; then die 'review PASS required for current build entry'; fi
     validate_evidence || exit 1; validate_commits; score_counts
-    if { route_current && [ -z "$attempt" ]; } || [ "$replay" -eq 1 ]; then show_score; exit; fi
+    if { route_current && [ -z "$attempt$again" ]; } || [ "$replay" -eq 1 ]; then show_score; exit; fi
     scoring_entry=$entry
     local_gaps=1
     [ "$itarget" = local ] && [ "$target" = local ] && [ -z "$risks$uproblems" ] || local_gaps=0
@@ -646,9 +687,11 @@ case "$command" in
     elif [ "$must_pass" -eq "$must_total" ] && [ "$((passed*100))" -ge "$((95*total))" ]; then want=deliver; reason='every must PASS; threshold met'
     elif [ "$nfails" -eq 0 ] && [ "$local_gaps" = 1 ] && [ -n "$blocked_display" ] && [ "$proof_retries" -lt "$repair_cap" ]; then
       proof_retries=$((proof_retries+1)); want=evidence; reason="local evidence $proof_retries/$repair_cap: $blocked_display"
-    elif [ "$must_blocked" -eq 1 ] || [ "$nfails" -eq 0 ]; then want=human; reason='BLOCKED scenarios need the human'
+    elif unverified_only; then want=deliver; reason='every must PASS'
+    elif [ "$must_blocked" -eq 1 ] || [ "$nfails" -eq 0 ]; then want=human; reason="BLOCKED scenarios need the human: $held"
     else want=build; reason="code failures: $code_ids"; fi
-    dest=$want
+    [ "$want" != deliver ] || [ -z "$blocked_display" ] || reason="$reason; not verified: $blocked_display"
+    dest=$want; failed=$unproven
     case "$want" in
       plan) if [ "$rp" -ge 3 ]; then dest=human; reason="cap: 3 returns to plan; $reason"; else rp=$((rp+1)); reason="return $rp/3; $reason"; lastfail=; fi;;
       build) if [ "$rb" -ge 3 ]; then dest=human; reason="cap: 3 returns to build; $reason"; else rb=$((rb+1)); reason="return $rb/3: $(printf '%s' "$code_ids" | tr ',' ' ')"; entry=$((entry+1)); fails=0; local_causes=; rescue=; lastfail=$code_ids; fi;;

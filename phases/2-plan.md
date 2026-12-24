@@ -56,6 +56,6 @@ PASS), then `sdlc.sh approve plan <slug>
 
 `sdlc.sh next` names the failing scenarios the plan got wrong. Re-scout only
 that gap, update `refs/` and PLAN.md (add a missed scenario under the ID QA
-gave it), and approve again. An unchanged PLAN.md needs the human. Only the human can remove a scenario or drop its must; a
+gave it, as a must unless evidence.md shows its PASS), and approve again. An unchanged PLAN.md needs the human. Only the human can remove a scenario or drop its must; a
 scenario only QA added goes by deleting its `evidence.md` row before the
 human approves.

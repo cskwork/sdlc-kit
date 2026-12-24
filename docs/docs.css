@@ -1,0 +1,85 @@
+/* Documentation pages. */
+.doc-frame { display: grid; gap: 0 3.5rem; padding-block: 1rem 4rem; }
+.doc-frame > * { min-width: 0; }
+.doc { outline: none; max-width: 46rem; }
+.doc h1 { font-size: clamp(2rem, 1.5rem + 2vw, 2.9rem); line-height: 1.12; letter-spacing: -0.02em; margin: 1.5rem 0 1rem; }
+.lead { font-size: 1.125rem; line-height: 1.6; color: var(--text-2); margin: 0 0 2rem; }
+article { line-height: 1.7; }
+article > :first-child { margin-top: 0; }
+article h2 { font-size: 1.6rem; line-height: 1.25; margin: 3.25rem 0 0.9rem; padding-top: 1.6rem; border-top: 1px solid var(--line); }
+article h3 { font-size: 1.15rem; line-height: 1.35; margin: 2.1rem 0 0.6rem; }
+article p, article ul, article ol, article pre, .code-box, .table-scroll, .diagram { margin: 0 0 1.1rem; }
+.code-box pre { margin: 0; }
+article li { margin-bottom: 0.45rem; }
+article li::marker { color: var(--accent); }
+article ul, article ol { padding-inline-start: 1.4rem; }
+article :not(pre) > code { background: var(--bg-raised); border: 1px solid var(--line); border-radius: 5px; padding: 0.08em 0.35em; overflow-wrap: anywhere; }
+article strong { font-weight: 650; }
+article em { color: var(--accent-soft); font-style: normal; }
+article img { display: block; width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line-strong); }
+.anchor { color: inherit; text-decoration: none; }
+.anchor:hover { color: inherit; text-decoration: underline; text-decoration-color: var(--accent); }
+pre[data-lang="console"] { border-inline-start: 3px solid var(--accent); }
+.table-scroll { overflow-x: auto; border-block: 1px solid var(--line-strong); }
+table { border-collapse: collapse; width: 100%; font-size: 0.9375rem; line-height: 1.55; }
+th, td { text-align: start; vertical-align: top; padding: 0.7rem 1.25rem 0.7rem 0; border-top: 1px solid var(--line); }
+thead th { border-top: 0; color: var(--text-2); font-weight: 600; }
+td:first-child { min-width: 9rem; }
+td:not(:first-child) { min-width: 12rem; }
+/* On a phone a row becomes a block: the first cell on top, the others below it. */
+@media (max-width: 40em) {
+  .table-scroll thead { position: absolute; clip-path: inset(50%); }
+  .table-scroll tr, .table-scroll td { display: block; }
+  .table-scroll tr { padding-block: 0.8rem; border-top: 1px solid var(--line); }
+  .table-scroll tbody tr:first-child { border-top: 0; }
+  .table-scroll td { padding: 0.15rem 0; border: 0; min-width: 0 !important; }
+  .table-scroll td:first-child { font-weight: 600; }
+  .table-scroll td:nth-child(2):not(:last-child)::before, .table-scroll td:has(img)::before { content: attr(data-label) ": "; color: var(--text-2); }
+}
+
+/* the diagram of the architecture page */
+.diagram { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-raised); padding: 1.1rem; }
+.diagram svg { display: block; width: 100%; min-width: 43rem; height: auto; }
+.diagram rect { fill: var(--bg-raised); stroke: var(--line-strong); }
+.diagram .lane rect { fill: var(--bg); stroke: var(--line); }
+.diagram .file rect { stroke-dasharray: 4 3; }
+.diagram .main rect { fill: var(--accent); stroke: var(--accent); }
+.diagram text { font: 500 14px var(--sans); fill: var(--text); text-anchor: middle; }
+.diagram .file text { font: 500 13px var(--mono); }
+.diagram .main text { font: 600 17px var(--mono); fill: var(--accent-ink); }
+.diagram .cap text, .diagram .lbl text { text-anchor: start; fill: var(--text-2); font-size: 13px; }
+.diagram .edge path { fill: none; stroke: var(--accent); stroke-width: 1.4; marker-end: url(#flow-arrow); }
+.diagram marker path { fill: var(--accent); }
+
+/* page list and contents */
+summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; gap: 0.6rem; font-weight: 600; }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: ""; width: 0.5rem; height: 0.5rem; border: solid var(--accent); border-width: 0 2px 2px 0; transform: rotate(-45deg); transition: transform 120ms ease-out; }
+details[open] > summary::before { transform: rotate(45deg); }
+.doc-nav ul, .toc ul { list-style: none; margin: 0; padding: 0; }
+.doc-nav a, .toc a { display: flex; align-items: center; flex-wrap: wrap; column-gap: 0.5rem; min-height: 44px; padding-block: 0.3rem; color: var(--text-2); text-decoration: none; line-height: 1.4; }
+.doc-nav a:hover, .toc a:hover { color: var(--accent); }
+.doc-nav a[aria-current] { color: var(--accent); font-weight: 600; }
+.doc-nav small { font-size: 0.8125rem; color: var(--text-2); font-weight: 400; }
+.doc-nav li > span { display: block; font-weight: 600; margin-top: 1rem; }
+.doc-menu { border-bottom: 1px solid var(--line); padding-bottom: 0.5rem; }
+.toc { border: 1px solid var(--line); border-radius: 10px; background: var(--bg-raised); padding: 0.3rem 1rem; margin-bottom: 2.25rem; }
+.around { display: flex; flex-wrap: wrap; gap: 1rem; justify-content: space-between; margin-top: 3.5rem; padding-top: 1.5rem; border-top: 1px solid var(--line-strong); }
+.around a { flex: 1 1 14rem; padding: 0.8rem 1.1rem; border: 1px solid var(--line-strong); border-radius: 10px; text-decoration: none; font-weight: 600; transition: border-color 120ms ease-out; }
+.around a:hover { border-color: var(--accent); }
+.around small { display: block; color: var(--text-2); font-weight: 400; font-size: 0.875rem; }
+.around .after { text-align: end; }
+.edit { margin: 1rem 0 0; font-size: 0.9375rem; }
+.edit a { display: inline-flex; align-items: center; min-height: 44px; }
+
+@media (min-width: 62em) {
+  .doc-frame { grid-template-columns: 14rem minmax(0, 46rem); padding-top: 2.5rem; justify-content: start; }
+  .doc-nav nav { position: sticky; top: 1.5rem; }
+  .doc-menu { border: 0; }
+  .doc-menu > summary { display: none; }
+  .doc-nav a { min-height: 34px; font-size: 0.9375rem; }
+  .doc-nav li:first-child > span { margin-top: 0; }
+  .doc h1 { margin-top: 0; }
+  .toc ul { columns: 2; column-gap: 2rem; padding-bottom: 0.6rem; }
+  .toc a { min-height: 32px; font-size: 0.9375rem; break-inside: avoid; }
+}

@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<!-- Generated from docs/reference.md by site/build.mjs. Edit the Markdown, then run: node site/build.mjs -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Commands and settings | sdlc-kit</title>
+<meta name="description" content="The agent runs these commands for you. You can run them too, from any folder inside the project. The examples write sdlc.sh for ~/sdlc-kit/sdlc.sh.">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Commands and settings | sdlc-kit">
+<meta property="og:description" content="The agent runs these commands for you. You can run them too, from any folder inside the project. The examples write sdlc.sh for ~/sdlc-kit/sdlc.sh.">
+<meta property="og:url" content="https://cskwork.github.io/sdlc-kit/reference.html">
+<meta property="og:image" content="https://cskwork.github.io/sdlc-kit/assets/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#14110d">
+<link rel="canonical" href="https://cskwork.github.io/sdlc-kit/reference.html">
+<link rel="alternate" hreflang="ko" href="https://cskwork.github.io/sdlc-kit/reference.ko.html">
+<link rel="alternate" hreflang="en" href="https://cskwork.github.io/sdlc-kit/reference.html">
+<link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
+<link rel="preload" href="./assets/fonts/bitter-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="./site.css">
+<link rel="stylesheet" href="./docs.css">
+<script type="module" src="./docs-page.mjs"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <div class="wrap">
+    <a class="wordmark" href="./" aria-label="sdlc-kit, Home">sdlc<b>-kit</b></a>
+    <nav class="top-actions" aria-label="Docs">
+      <a class="wide" href="./#lab">Score</a>
+      <a class="wide" href="./#workspace">App</a>
+      <a href="./guide.html" aria-current="true">Docs</a>
+      <a class="lang" href="./reference.ko.html" lang="ko" hreflang="ko" data-set-lang="ko">한국어</a>
+      <a href="https://github.com/cskwork/sdlc-kit">GitHub</a>
+    </nav>
+  </div>
+</header>
+<div class="wrap doc-frame">
+  <aside class="doc-nav">
+    <details class="doc-menu">
+      <summary>All pages</summary>
+      <nav aria-label="Documentation pages">
+        <ul>
+        <li><span>Start</span>
+          <ul>
+            <li><a href="./guide.html">Your first feature</a></li>
+          </ul>
+        </li>
+        <li><span>Use</span>
+          <ul>
+            <li><a href="./reference.html" aria-current="page">Commands and settings</a></li>
+            <li><a href="./troubleshooting.html">Troubleshooting</a></li>
+            <li><a href="./workspace.html">Workspace and to-do</a></li>
+            <li><a href="./local-automation.html">Local automation</a></li>
+          </ul>
+        </li>
+        <li><span>Design</span>
+          <ul>
+            <li><a href="./architecture.html">Architecture</a></li>
+            <li><a href="./adr/0001-four-phases-one-script.html">Decision 1: four phases, one script</a></li>
+            <li><a href="./adr/0002-hash-bound-approvals.html">Decision 2: approvals bind the text</a></li>
+            <li><a href="./adr/0003-script-scores-and-routes-evidence.html">Decision 3: the script scores</a></li>
+          </ul>
+        </li>
+        </ul>
+      </nav>
+    </details>
+  </aside>
+  <main id="main" class="doc" tabindex="-1">
+    <h1>Commands and settings</h1>
+    <p class="lead">The agent runs these commands for you. You can run them too, from any folder inside the project. The examples write <code>sdlc.sh</code> for <code>~/sdlc-kit/sdlc.sh</code>.</p>
+    <nav class="toc" aria-label="On this page">
+      <details>
+        <summary>On this page</summary>
+        <ul>
+          <li><a href="#commands">Commands</a></li>
+          <li><a href="#how-a-score-decides">How a score decides</a></li>
+          <li><a href="#exit-codes">Exit codes</a></li>
+          <li><a href="#settings-in-configmd">Settings in config.md</a></li>
+          <li><a href="#files-a-feature-leaves-behind">Files a feature leaves behind</a></li>
+          <li><a href="#deliver-in-stages">Deliver in stages</a></li>
+          <li><a href="#use-it-from-a-program">Use it from a program</a></li>
+        </ul>
+      </details>
+    </nav>
+    <article>
+<h2 id="commands"><a class="anchor" href="#commands">Commands</a></h2>
+<h3 id="start-and-follow-a-feature"><a class="anchor" href="#start-and-follow-a-feature">Start and follow a feature</a></h3>
+<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead><tbody><tr><td data-label="Command"><code>sdlc.sh init [--memory &lt;folder&gt;]</code></td><td data-label="What it does">Creates <code>.sdlc/</code> in the current folder and keeps it out of git. <code>--memory</code> keeps the project memory elsewhere.</td></tr><tr><td data-label="Command"><code>sdlc.sh new &lt;slug&gt; [--from &lt;parent&gt;]</code></td><td data-label="What it does">Starts a feature. <code>--from</code> links it to an earlier one as a follow-up.</td></tr><tr><td data-label="Command"><code>sdlc.sh status [&lt;slug&gt;] [--json]</code></td><td data-label="What it does">Lists every open feature, or one, with its phase, state, next step and score.</td></tr><tr><td data-label="Command"><code>sdlc.sh next &lt;slug&gt;</code></td><td data-label="What it does">Names the next step and why. Its <a href="#exit-codes">exit code</a> tells a program what to do.</td></tr><tr><td data-label="Command"><code>sdlc.sh stats [--json] [--since YYYY-MM-DD]</code></td><td data-label="What it does">Summarises open and closed features: time per phase, returns, and why scenarios could not run.</td></tr></tbody></table></div>
+<p>A slug names the feature: lowercase letters, digits, <code>.</code>, <code>_</code> and <code>-</code>, up to 80 characters.</p>
+<h3 id="approve-review-and-score"><a class="anchor" href="#approve-review-and-score">Approve, review and score</a></h3>
+<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead><tbody><tr><td data-label="Command"><code>sdlc.sh check intent|plan &lt;slug&gt;</code></td><td data-label="What it does">Prints <code>GATE OPEN</code>, or <code>GATE CLOSED</code> and the reason.</td></tr><tr><td data-label="Command"><code>sdlc.sh approve intent|plan &lt;slug&gt; --human &quot;&lt;words&gt;&quot;</code></td><td data-label="What it does">Records your approval in your words.</td></tr><tr><td data-label="Command"><code>sdlc.sh approve intent|plan &lt;slug&gt; --agent &quot;&lt;note&gt;&quot;</code></td><td data-label="What it does">Records an approval by the agent, where the settings allow it.</td></tr><tr><td data-label="Command"><code>sdlc.sh review &lt;slug&gt; pass|fail &quot;&lt;note&gt;&quot;</code></td><td data-label="What it does">Records a reviewer&#39;s verdict, which must match the last round in <code>review.md</code>.</td></tr><tr><td data-label="Command"><code>sdlc.sh review-scope &lt;slug&gt; [--final]</code></td><td data-label="What it does">Tells the next reviewer how much to read again.</td></tr><tr><td data-label="Command"><code>sdlc.sh score &lt;slug&gt;</code></td><td data-label="What it does">Counts the results in <code>evidence.md</code> and decides where the work goes next.</td></tr></tbody></table></div>
+<p>Add <code>--sha &lt;hash&gt;</code> to <code>approve</code> to refuse the approval if the file is no longer the one you were shown. Add <code>--uncommitted</code> to a passing review when your project allows a commit only after review. <code>--repos &quot;&lt;path&gt; ...&quot;</code> names the repositories that a review covers. <code>--full</code> records that a pass came from reading the whole change again, which some reviews require.</p>
+<h3 id="deliver-and-close"><a class="anchor" href="#deliver-and-close">Deliver and close</a></h3>
+<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead><tbody><tr><td data-label="Command"><code>sdlc.sh check ship &lt;slug&gt;</code></td><td data-label="What it does">Opens only when the scored commit is checked out and the target is allowed.</td></tr><tr><td data-label="Command"><code>sdlc.sh check shipping &lt;slug&gt;</code></td><td data-label="What it does">Tells you now what <code>close</code> would refuse.</td></tr><tr><td data-label="Command"><code>sdlc.sh ship &lt;slug&gt; &lt;stage&gt; &lt;sha&gt; [repo] --checked &quot;&lt;command&gt;&quot; --output &quot;&lt;line&gt;&quot;</code></td><td data-label="What it does">Records one stage of a delivery in several stages.</td></tr><tr><td data-label="Command"><code>sdlc.sh close &lt;slug&gt; shipped &quot;&lt;reason&gt;&quot;</code></td><td data-label="What it does">Closes a delivered feature and moves it to the archive.</td></tr><tr><td data-label="Command"><code>sdlc.sh close &lt;slug&gt; shipped --no-change &quot;&lt;reason&gt;&quot;</code></td><td data-label="What it does">Closes a request that needed no change, such as a question or a duplicate.</td></tr><tr><td data-label="Command"><code>sdlc.sh close &lt;slug&gt; dropped &quot;&lt;reason&gt;&quot;</code></td><td data-label="What it does">Stops the work and keeps the record.</td></tr></tbody></table></div>
+<h3 id="keep-the-memory-useful"><a class="anchor" href="#keep-the-memory-useful">Keep the memory useful</a></h3>
+<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead><tbody><tr><td data-label="Command"><code>sdlc.sh memory index</code></td><td data-label="What it does">Rebuilds the list of memory pages and reports broken links and pages that are too long.</td></tr><tr><td data-label="Command"><code>sdlc.sh dream [--check|--force]</code></td><td data-label="What it does">Prints instructions for an agent that checks the memory against the code. <code>--check</code> only says whether it is due.</td></tr><tr><td data-label="Command"><code>sdlc.sh dream --done</code></td><td data-label="What it does">Records that the check was carried out.</td></tr></tbody></table></div>
+<p><code>sdlc.sh help</code> prints the full syntax and <code>sdlc.sh --version</code> the version.</p>
+<h2 id="how-a-score-decides"><a class="anchor" href="#how-a-score-decides">How a score decides</a></h2>
+<p><code>score</code> reads the results from top to bottom and takes the first rule that applies. These are the rules with default settings.</p>
+<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Results</th><th scope="col">The work goes to</th></tr></thead><tbody><tr><td data-label="Results">A failure caused by the plan, or a code failure that already failed in the last round</td><td data-label="The work goes to">Plan</td></tr><tr><td data-label="Results">Every required scenario passed, and at least 95% of all scenarios passed</td><td data-label="The work goes to">Deliver</td></tr><tr><td data-label="Results">Every required scenario passed, nothing failed, and only optional scenarios could not run</td><td data-label="The work goes to">Deliver, listing them as not verified</td></tr><tr><td data-label="Results">A required scenario could not run, or an optional one that failed earlier could not run</td><td data-label="The work goes to">You</td></tr><tr><td data-label="Results">Any other failure</td><td data-label="The work goes to">Build</td></tr></tbody></table></div>
+<p>Each kind of return happens at most three times. After that the work stops until you run <code>sdlc.sh approve plan &lt;slug&gt; --human &quot;&lt;words&gt;&quot;</code>. You can <a href="./#lab">try the rules on the front page</a>.</p>
+<h2 id="exit-codes"><a class="anchor" href="#exit-codes">Exit codes</a></h2>
+<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Code</th><th scope="col">From <code>sdlc.sh next</code></th></tr></thead><tbody><tr><td data-label="Code">0</td><td data-label="From sdlc.sh next">Ready. The agent can go on.</td></tr><tr><td data-label="Code">10</td><td data-label="From sdlc.sh next">A person has to answer.</td></tr><tr><td data-label="Code">20</td><td data-label="From sdlc.sh next">Blocked, for example a feature from version 0 of the kit.</td></tr><tr><td data-label="Code">30</td><td data-label="From sdlc.sh next">Done and closed.</td></tr></tbody></table></div>
+<p>Every command exits 2 for a usage error, and <code>check</code> exits 1 while the gate is closed. <code>sdlc.sh dream --check</code> exits 10 when the memory check is due.</p>
+<h2 id="settings-in-configmd"><a class="anchor" href="#settings-in-configmd">Settings in config.md</a></h2>
+<p><code>.sdlc/config.md</code> is the only file with values for your project, one <code>key: value</code> per line. Text after <code>#</code> is a comment.</p>
+<h3 id="commands-of-your-project"><a class="anchor" href="#commands-of-your-project">Commands of your project</a></h3>
+<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Key</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td data-label="Key"><code>kit</code></td><td data-label="Meaning">Where the kit is on this computer. <code>init</code> fills it in.</td></tr><tr><td data-label="Key"><code>build</code>, <code>test</code>, <code>lint</code></td><td data-label="Meaning">The commands that check a change.</td></tr><tr><td data-label="Key"><code>run</code></td><td data-label="Meaning">Starts the app for the scenarios.</td></tr><tr><td data-label="Key"><code>e2e</code></td><td data-label="Meaning">Runs the project&#39;s own end-to-end tests.</td></tr><tr><td data-label="Key"><code>qa</code></td><td data-label="Meaning">How the tester drives the interface, such as a browser driver or an HTTP client.</td></tr><tr><td data-label="Key"><code>qa_runner</code>, <code>qa_session</code></td><td data-label="Meaning">An optional runner from the <code>adapters/</code> folder, and the command that signs in for it.</td></tr></tbody></table></div>
+<h3 id="approval-and-scope"><a class="anchor" href="#approval-and-scope">Approval and scope</a></h3>
+<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Key</th><th scope="col">Default</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td data-label="Key"><code>human_gates</code></td><td data-label="Default"><code>intent</code></td><td data-label="Meaning">What you approve yourself: <code>intent</code>, <code>plan</code> or both. A plan with a risk flag always needs you.</td></tr><tr><td data-label="Key"><code>memory</code></td><td data-label="Default"><code>.sdlc/memory</code></td><td data-label="Meaning">Where verified facts are kept. Point it at a folder in git to share them with your team.</td></tr><tr><td data-label="Key"><code>repos</code></td><td data-label="Default">empty</td><td data-label="Meaning">The repositories a review covers. Empty means every repository under the project folder.</td></tr><tr><td data-label="Key"><code>stages</code></td><td data-label="Default">empty</td><td data-label="Meaning">The delivery stages in order, such as <code>dev, stg, prd</code>.</td></tr><tr><td data-label="Key"><code>artifacts</code></td><td data-label="Default">empty</td><td data-label="Meaning">Untracked build output that the clean-tree check ignores, such as <code>dist-dev/</code>. Name exact folders: a broad pattern could hide a source file you forgot to commit.</td></tr></tbody></table></div>
+<h3 id="memory-and-storage"><a class="anchor" href="#memory-and-storage">Memory and storage</a></h3>
+<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Key</th><th scope="col">Default</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td data-label="Key"><code>memory_core_kb</code>, <code>memory_page_kb</code></td><td data-label="Default">2, 16</td><td data-label="Meaning">Size at which the core rules or one page trigger a warning.</td></tr><tr><td data-label="Key"><code>memory_top_kb</code>, <code>memory_total_kb</code></td><td data-label="Default">64, 256</td><td data-label="Meaning">Size at which the top level or the whole memory triggers a warning.</td></tr><tr><td data-label="Key"><code>dream_every</code>, <code>dream_max_days</code></td><td data-label="Default">3, 14</td><td data-label="Meaning">The memory check is due after this many closed features, or this many days.</td></tr><tr><td data-label="Key"><code>transcripts</code>, <code>transcripts_max</code></td><td data-label="Default">empty, 20</td><td data-label="Meaning">A command that lists session logs, and how many to show per feature.</td></tr><tr><td data-label="Key"><code>peers</code></td><td data-label="Default">empty</td><td data-label="Meaning">Other note folders to compare with. They are read, never changed.</td></tr><tr><td data-label="Key"><code>prune</code></td><td data-label="Default"><code>gradle-home .gradle node_modules build .m2 target</code></td><td data-label="Meaning">Cache folders deleted from the logs when a feature closes.</td></tr><tr><td data-label="Key"><code>archive_warn_mb</code></td><td data-label="Default">50</td><td data-label="Meaning">Size at which an archived feature triggers a warning.</td></tr></tbody></table></div>
+<h3 id="environment-variables"><a class="anchor" href="#environment-variables">Environment variables</a></h3>
+<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Variable</th><th scope="col">Default</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td data-label="Variable"><code>SDLC_LOCAL_REPAIRS</code></td><td data-label="Default">off</td><td data-label="Meaning"><code>1</code> or <code>2</code> allows that many extra rounds for a plan without risk flags that stays on this computer. The options <code>review --local-cause</code> and <code>score --attempt</code> belong to it, and <code>next</code> prints them when they apply.</td></tr><tr><td data-label="Variable"><code>SDLC_LOCK_WAIT</code></td><td data-label="Default">30</td><td data-label="Meaning">Seconds to wait while another command changes the same feature.</td></tr></tbody></table></div>
+<h2 id="files-a-feature-leaves-behind"><a class="anchor" href="#files-a-feature-leaves-behind">Files a feature leaves behind</a></h2>
+<pre data-lang="text" tabindex="0"><code>.sdlc/work/&lt;slug&gt;/
+  intent.md     the request, what will be done, risks, and how sure the agent is
+  refs/         what the scouts found
+  PLAN.md       one page: before and after, side effects, changes, scenarios
+  review.md     review rounds, each with a verdict
+  evidence.md   checks, one row per scenario, delivery
+  logs/         the raw output behind every result
+  events.log    one line per change of state
+</code></pre>
+<p>A closed feature moves to <code>.sdlc/archive/&lt;slug&gt;/</code>. The folder stays on your computer and is not part of the project&#39;s git history, so back it up if you need the record.</p>
+<h2 id="deliver-in-stages"><a class="anchor" href="#deliver-in-stages">Deliver in stages</a></h2>
+<p>For a project that ships over several days, list the stages in <code>config.md</code>:</p>
+<pre data-lang="text" tabindex="0"><code>stages: dev, stg, prd
+</code></pre>
+<p>Record each stage once it is reached:</p>
+<pre data-lang="bash" tabindex="0"><code>sdlc.sh ship sales-csv dev 3f2a91c --checked &quot;curl -s https://dev.example.com/version&quot; --output &quot;3f2a91c&quot;
+</code></pre>
+<ul><li>The commit must be the verified one or contain it. A commit that reverted the change is refused.
+</li><li>Stages are recorded in order, once each.
+</li><li><code>close</code> needs the last stage. When it is out of the agent&#39;s reach, use <code>close &lt;slug&gt; shipped --at &lt;stage&gt; &quot;&lt;reason&gt;&quot;</code>.
+</li><li>A new score or a newly approved plan starts again at the first stage.
+</li></ul>
+<p>A plan with a risk flag also says how to undo the change, on an <code>Undo:</code> line: a flag, a revert, a setting, or <code>none</code> with the reason.</p>
+<h2 id="use-it-from-a-program"><a class="anchor" href="#use-it-from-a-program">Use it from a program</a></h2>
+<p><code>sdlc.sh status --json</code> prints one object with a <code>features</code> list. Each entry has these fields:</p>
+<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Field</th><th scope="col">Content</th></tr></thead><tbody><tr><td data-label="Field"><code>slug</code>, <code>phase</code>, <code>state</code>, <code>action</code></td><td data-label="Content">Which feature, where it is, whose turn it is and the next step</td></tr><tr><td data-label="Field"><code>score</code>, <code>route</code></td><td data-label="Content">The last score and where it sent the work</td></tr><tr><td data-label="Field"><code>returns_plan</code>, <code>returns_build</code>, <code>review_fails</code></td><td data-label="Content">How often the work went back</td></tr><tr><td data-label="Field"><code>ageDays</code>, <code>lastEventAt</code></td><td data-label="Content">Age in days and the time of the last change</td></tr><tr><td data-label="Field"><code>stage</code>, <code>stages</code></td><td data-label="Content">The last recorded stage and all records</td></tr><tr><td data-label="Field"><code>parent</code>, <code>follow_ups</code></td><td data-label="Content">Linked features</td></tr></tbody></table></div>
+<p><code>state</code> is <code>READY</code>, <code>NEEDS-HUMAN</code>, <code>BLOCKED</code> or <code>DONE</code>. The script never starts an AI model. A program that does may deliver only as far as your recorded words allow, which is a local commit unless you said more.</p>
+
+    </article>
+    <nav class="around" aria-label="Previous and next page">
+      <a class="before" href="./guide.html"><small>Previous</small>Your first feature</a>
+      <a class="after" href="./troubleshooting.html"><small>Next</small>Troubleshooting</a>
+    </nav>
+    <p class="edit"><a href="https://github.com/cskwork/sdlc-kit/edit/main/docs/reference.md">Suggest a change to this page</a></p>
+  </main>
+</div>
+<footer class="site">
+  <div class="wrap">
+    <p>sdlc-kit is an independent project based on a guide published by Anthropic. It is not affiliated with Anthropic.</p>
+    <nav aria-label="sdlc-kit">
+      <a href="https://github.com/cskwork/sdlc-kit">GitHub</a>
+      <a href="https://github.com/cskwork/sdlc-kit/issues">Report a problem</a>
+      <a href="https://github.com/cskwork/sdlc-kit/blob/main/LICENSE">MIT licence</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

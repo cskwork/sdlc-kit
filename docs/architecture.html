@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<!-- Generated from docs/architecture.md by site/build.mjs. Edit the Markdown, then run: node site/build.mjs -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sdlc-kit architecture | sdlc-kit</title>
+<meta name="description" content="The sdlc-kit core uses Markdown prompts and one Bash script (sdlc.sh) with zero Python dependencies. The agent or host loop calls the script for approvals…">
+<meta property="og:type" content="article">
+<meta property="og:title" content="sdlc-kit architecture | sdlc-kit">
+<meta property="og:description" content="The sdlc-kit core uses Markdown prompts and one Bash script (sdlc.sh) with zero Python dependencies. The agent or host loop calls the script for approvals…">
+<meta property="og:url" content="https://cskwork.github.io/sdlc-kit/architecture.html">
+<meta property="og:image" content="https://cskwork.github.io/sdlc-kit/assets/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#14110d">
+<link rel="canonical" href="https://cskwork.github.io/sdlc-kit/architecture.html">
+<link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
+<link rel="preload" href="./assets/fonts/bitter-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="./site.css">
+<link rel="stylesheet" href="./docs.css">
+<script type="module" src="./docs-page.mjs"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <div class="wrap">
+    <a class="wordmark" href="./" aria-label="sdlc-kit, Home">sdlc<b>-kit</b></a>
+    <nav class="top-actions" aria-label="Docs">
+      <a class="wide" href="./#lab">Score</a>
+      <a class="wide" href="./#workspace">App</a>
+      <a href="./guide.html" aria-current="true">Docs</a>
+      <a href="https://github.com/cskwork/sdlc-kit">GitHub</a>
+    </nav>
+  </div>
+</header>
+<div class="wrap doc-frame">
+  <aside class="doc-nav">
+    <details class="doc-menu">
+      <summary>All pages</summary>
+      <nav aria-label="Documentation pages">
+        <ul>
+        <li><span>Start</span>
+          <ul>
+            <li><a href="./guide.html">Your first feature</a></li>
+          </ul>
+        </li>
+        <li><span>Use</span>
+          <ul>
+            <li><a href="./reference.html">Commands and settings</a></li>
+            <li><a href="./troubleshooting.html">Troubleshooting</a></li>
+            <li><a href="./workspace.html">Workspace and to-do</a></li>
+            <li><a href="./local-automation.html">Local automation</a></li>
+          </ul>
+        </li>
+        <li><span>Design</span>
+          <ul>
+            <li><a href="./architecture.html" aria-current="page">Architecture</a></li>
+            <li><a href="./adr/0001-four-phases-one-script.html">Decision 1: four phases, one script</a></li>
+            <li><a href="./adr/0002-hash-bound-approvals.html">Decision 2: approvals bind the text</a></li>
+            <li><a href="./adr/0003-script-scores-and-routes-evidence.html">Decision 3: the script scores</a></li>
+          </ul>
+        </li>
+        </ul>
+      </nav>
+    </details>
+  </aside>
+  <main id="main" class="doc" tabindex="-1">
+    <h1>sdlc-kit architecture</h1>
+    <p class="lead">The sdlc-kit core uses Markdown prompts and one Bash script (<code>sdlc.sh</code>) with
+zero Python dependencies. The agent or host loop calls the script for approvals
+and next steps. The Node.js to-do workspace (with optional Tauri 2 Rust desktop
+app) and the Python ticket factory are optional.</p>
+    <nav class="toc" aria-label="On this page">
+      <details>
+        <summary>On this page</summary>
+        <ul>
+          <li><a href="#components">Components</a></li>
+          <li><a href="#data-flow">Data flow</a></li>
+          <li><a href="#external-dependencies">External dependencies</a></li>
+          <li><a href="#failure-handling">Failure handling</a></li>
+          <li><a href="#decisions">Decisions</a></li>
+        </ul>
+      </details>
+    </nav>
+    <article>
+<h2 id="components"><a class="anchor" href="#components">Components</a></h2>
+<h3 id="core"><a class="anchor" href="#core">Core</a></h3>
+<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Component</th><th scope="col">Path</th><th scope="col">Role</th></tr></thead><tbody><tr><td data-label="Component">Skill contract</td><td data-label="Path"><code>SKILL.md</code></td><td data-label="Role">Entry point an agent loads. Routes a request to a phase, and lists the rules every phase follows (gates, authority, independent eyes, proof, caps).</td></tr><tr><td data-label="Component">Phase files</td><td data-label="Path"><code>phases/1-intent.md</code> … <code>phases/4-evidence.md</code></td><td data-label="Role">What the agent does in each phase and which artifact it writes.</td></tr><tr><td data-label="Component">Role files</td><td data-label="Path"><code>roles/scout.md</code>, <code>roles/reviewer.md</code>, <code>roles/qa.md</code></td><td data-label="Role">Prompts for subagents that run in a fresh context: read-only scouts (Plan), the adversarial reviewer (Build), and persona QA (Evidence).</td></tr><tr><td data-label="Component">Templates</td><td data-label="Path"><code>templates/config.md</code>, <code>intent.md</code>, <code>PLAN.md</code>, <code>evidence.md</code>, <code>ref.md</code></td><td data-label="Role">Skeletons the script copies and later parses.</td></tr><tr><td data-label="Component">State machine</td><td data-label="Path"><code>sdlc.sh</code></td><td data-label="Role">Every command. Parses the Markdown artifacts with awk and derives phase, state and next action. <a href="reference.html#commands">All commands</a>.</td></tr><tr><td data-label="Component">Store</td><td data-label="Path"><code>lib/store.sh</code></td><td data-label="Role">Lock, memory index, the memory check and log pruning at close, and <code>dream</code>.</td></tr><tr><td data-label="Component">Ladder</td><td data-label="Path"><code>lib/ladder.sh</code></td><td data-label="Role">Event log, <code>stats</code> and the delivery stages (<code>ship</code>, and the stage check of <code>close</code>).</td></tr><tr><td data-label="Component">Example run</td><td data-label="Path"><code>examples/first-feature.sh</code></td><td data-label="Role">One feature through all four phases in a temporary folder, with prepared answers in place of the agents.</td></tr></tbody></table></div>
+<p><code>sdlc.sh</code> sources both files in <code>lib/</code>. It keeps the state of a feature in
+<code>.sdlc/work/&lt;slug&gt;/.state</code>. A command that writes <code>.state</code> holds <code>.state.lock</code>
+from read to write: a file created with <code>noclobber</code> that contains the holder&#39;s
+token. Each change also appends one tab-separated line to <code>events.log</code> (time,
+command, phase after, result, detail), which moves into the archive with the
+feature. A failed append only warns.</p>
+<h3 id="optional-parts"><a class="anchor" href="#optional-parts">Optional parts</a></h3>
+<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Component</th><th scope="col">Path</th><th scope="col">Role</th></tr></thead><tbody><tr><td data-label="Component">To-do and workspace</td><td data-label="Path"><code>todo/todo.mjs</code>, <code>core.mjs</code>, <code>tui.mjs</code>, <code>web.mjs</code>, <code>workspace/</code>, <code>locales/</code></td><td data-label="Role">One Markdown to-do file (<code>~/.sdlc/todo.md</code>) shown in a browser workspace and a terminal view. Reads the status of each linked feature with batched <code>sdlc.sh status --json</code>.</td></tr><tr><td data-label="Component">Desktop app</td><td data-label="Path"><code>todo/app/</code></td><td data-label="Role">Tray app for macOS and Windows (Tauri 2). Embeds its own Rust server (<code>todo/app/server</code>) when no Node server runs; both servers offer the same API.</td></tr><tr><td data-label="Component">Local automation</td><td data-label="Path"><code>todo/factory.mjs</code>, <code>factory-projects.mjs</code>, <code>factory-metrics.mjs</code></td><td data-label="Role">One supervisor shared by both servers. Consent on the desktop binds a repository and a permission, each goal gets its own worktree, and project limits cover repair and verification. See <a href="local-automation.html">local automation</a>.</td></tr><tr><td data-label="Component">Advisors</td><td data-label="Path"><code>todo/advisor-brief.mjs</code>, <code>advisor-chat.mjs</code>, <code>autopilot.mjs</code></td><td data-label="Role">Scheduled read-only briefings in <code>todo-advisors/briefs.json</code>, chat on demand, and goals.</td></tr><tr><td data-label="Component">Wiki</td><td data-label="Path"><code>todo/wiki.mjs</code>, <code>workspace/wiki.js</code></td><td data-label="Role">Reads and edits <code>.sdlc/memory/</code>, including a linked store. An edit names the hash it started from, so it cannot overwrite a newer page.</td></tr><tr><td data-label="Component">Prototypes</td><td data-label="Path"><code>todo/prototype-service.mjs</code>, <code>prototype-html.mjs</code>, <code>prototype-worker.mjs</code></td><td data-label="Role">Drafts in <code>todo-prototypes/</code> beside the to-do file, shown in a sandboxed frame. Review binds the saved revision; the implementation still goes through the project&#39;s gates.</td></tr><tr><td data-label="Component">FullQA dashboard</td><td data-label="Path"><code>todo/fullqa-bridge.mjs</code>, <code>workspace/fullqa.js</code></td><td data-label="Role">Results of the standalone <code>fullqa</code> CLI: alerts, stability, steps to reproduce, screenshots and ignore rules.</td></tr><tr><td data-label="Component">QA adapters</td><td data-label="Path"><code>adapters/e2e/</code>, <code>adapters/fullqa/</code></td><td data-label="Role">Templates and an agent guide for <code>qa_runner: e2e</code>, and the notes for <code>qa_runner: fullqa</code> with its four tiers of checks.</td></tr><tr><td data-label="Component">Ticket factory</td><td data-label="Path"><code>factory/</code></td><td data-label="Role">Python runner that works through tickets with adapters a project supplies, and exports <code>todo-feed.json</code> for the to-do.</td></tr></tbody></table></div>
+<h3 id="tests-and-site"><a class="anchor" href="#tests-and-site">Tests and site</a></h3>
+<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Component</th><th scope="col">Path</th><th scope="col">Role</th></tr></thead><tbody><tr><td data-label="Component">Script tests</td><td data-label="Path"><code>tests/selftest.sh</code>, <code>tests/fixture/</code></td><td data-label="Role">Behaviour of the script and size limits of the prompts. Runs the Node suites when Node is present.</td></tr><tr><td data-label="Component">Node tests</td><td data-label="Path"><code>tests/todo*.test.mjs</code>, <code>tests/site*.test.mjs</code></td><td data-label="Role">The to-do, and the site: its pages, links, both languages and the score demo against <code>sdlc.sh</code>.</td></tr><tr><td data-label="Component">Site</td><td data-label="Path"><code>docs/</code>, <code>site/</code></td><td data-label="Role">GitHub Pages, published from <code>main:/docs</code>. <code>site/build.mjs</code> turns the Markdown in <code>docs/</code> into the committed HTML pages.</td></tr></tbody></table></div>
+<h2 id="data-flow"><a class="anchor" href="#data-flow">Data flow</a></h2>
+<figure class="diagram" tabindex="0">
+<svg viewBox="0 0 860 372" role="img" aria-label="How data moves through the kit. The author agent, the scouts, the reviewer and QA each write their own files. sdlc.sh reads those files, keeps its record in .state, takes the human's approval, and tells the agent the next step through exit codes. When a feature closes, its folder moves to the archive. The optional to-do reads the status.">
+  <defs><marker id="flow-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 8 4 0 8z"/></marker></defs>
+  <g class="lane"><rect x="10" y="34" width="190" height="272" rx="10"/><rect x="262" y="34" width="206" height="272" rx="10"/></g>
+  <g class="cap"><text x="10" y="20">Agent tool</text><text x="262" y="20">.sdlc/work/&lt;slug&gt;/</text><text x="548" y="20">The script</text></g>
+  <g class="node"><rect x="26" y="50" width="158" height="48" rx="7"/><text x="105" y="79">Author</text><rect x="26" y="116" width="158" height="48" rx="7"/><text x="105" y="145">Scouts</text><rect x="26" y="182" width="158" height="48" rx="7"/><text x="105" y="211">Reviewer</text><rect x="26" y="248" width="158" height="48" rx="7"/><text x="105" y="277">QA</text></g>
+  <g class="node file"><rect x="278" y="50" width="174" height="48" rx="7"/><text x="365" y="79">intent.md, PLAN.md</text><rect x="278" y="116" width="174" height="48" rx="7"/><text x="365" y="145">refs/</text><rect x="278" y="182" width="174" height="48" rx="7"/><text x="365" y="211">review.md</text><rect x="278" y="248" width="174" height="48" rx="7"/><text x="365" y="277">evidence.md, logs/</text></g>
+  <g class="node main"><rect x="548" y="132" width="130" height="76" rx="7"/><text x="613" y="176">sdlc.sh</text></g>
+  <g class="node"><rect x="736" y="50" width="114" height="48" rx="7"/><text x="793" y="79">You</text><rect x="736" y="146" width="114" height="48" rx="7"/><text x="793" y="175">.state</text><rect x="736" y="248" width="114" height="48" rx="7"/><text x="793" y="277">archive/</text></g>
+  <g class="edge"><path d="M184 74H276"/><path d="M184 140H276"/><path d="M184 206H276"/><path d="M184 272H276"/><path d="M468 170H546"/><path d="M736 74H613V130"/><path d="M680 170H734" marker-start="url(#flow-arrow)"/><path d="M640 208V272H734"/><path d="M590 208V340H105V308"/></g>
+  <g class="lbl"><text x="626" y="64">approves</text><text x="652" y="262">closes</text><text x="250" y="360">next step: exit 0, 10, 20 or 30, and status --json</text></g>
+</svg>
+</figure>
+<p>One feature lives in <code>.sdlc/work/&lt;slug&gt;/</code>. <code>sdlc.sh</code> initializes the folder,
+validates the artifacts the agent writes, and records changes in <code>.state</code>
+and <code>events.log</code>.</p>
+<ol><li><strong>Intent.</strong> <code>sdlc.sh new &lt;slug&gt;</code> copies <code>templates/intent.md</code> and keeps
+existing artifacts in a work folder without kit files. <code>status</code> reports
+such a folder as <code>intent</code> / <code>READY</code> with a <code>not started</code> action. Folders
+with legacy feature documents but no state still show <code>legacy</code> / <code>BLOCKED</code>.
+<code>sdlc.sh new &lt;slug&gt; --from &lt;parent&gt;</code> records <code>Follows:</code> and copies the
+parent&#39;s <code>Source:</code> when present. The parent can be in work or archive.
+Status scans intents in both locations for links. JSON exposes <code>parent</code>
+(slug or null) and <code>follow_ups</code> (array of slugs).
+The parser scores the &quot;How sure we are&quot; table (six areas, <code>clear</code> = 2, <code>assumed</code> = 1)
+and refuses approval below 90% or while &quot;Questions for you&quot; are open.
+<code>approve intent</code> stores <code>sha256(intent.md)</code>, who approved (<code>human</code> or
+<code>agent</code>), a sequence number, a timestamp and the note.
+</li><li><strong>Plan.</strong> <code>approve plan</code> stores <code>sha256(PLAN.md)</code> together with the
+<code>intent.md</code> hash it was approved against. The parser requires a <code>Risk flags:</code> line, at least one scenario, a must scenario for every <code>O&lt;n&gt;</code>
+outcome, and at most 150 lines. A risk flag forces <code>--human</code> and needs an
+<code>Undo:</code> line (<code>flag</code>, <code>revert</code>, <code>config</code>, or <code>none — &lt;why&gt;</code>); a plan
+approved before that rule keeps its approval.
+</li><li><strong>Build.</strong> <code>review &lt;slug&gt; pass|fail</code> accepts only a new <code>VERDICT:</code> round in
+<code>review.md</code> that matches the argument. A PASS records the HEAD of every bound
+git repository (or HEAD + tree with <code>--uncommitted</code>). Three FAILs stop the
+loop.
+</li><li><strong>Evidence.</strong> <code>score</code> checks that every planned and previously scored
+scenario has a row, every PASS/FAIL has a non-empty log inside the feature
+folder, and the <code>Commit:</code> lines equal the reviewed HEADs with a clean tree.
+It then routes: plan-caused failure or a repeated code failure → Plan;
+every must PASS and ≥ 95% overall, or no FAIL and only optional planned rows
+BLOCKED → deliver, naming the BLOCKED rows as not verified; a blocked must,
+or a blocked row that QA added or that failed before → human; otherwise →
+Build.
+</li><li><strong>Close.</strong> <code>close &lt;slug&gt; shipped</code> re-checks every gate, requires a deliver
+route on the current evidence, refuses a <code>Shipped:</code> tree that differs from
+the verified <code>Commit:</code>, and for <code>pr</code>/<code>deploy</code> requires <code>Authorized: yes</code> and
+a commit present on a remote, and needs a <code>Memory:</code> decision in evidence.md.
+The optional <code>Follow-ups:</code> line in Shipping records linked unit slugs.
+With config.md <code>stages:</code>, <code>ship &lt;slug&gt; &lt;stage&gt; &lt;sha&gt; [repo]</code> runs the same
+delivery checks per stage, refuses unknown, repeated and out-of-order stages,
+and records a <code>stage:</code> line in <code>.state</code> keyed by the shipped repository&#39;s git
+common dir (shared by its worktrees; <code>score</code> stores each <code>Commit:</code> line&#39;s in
+<code>repo:</code> lines) and bound to the scored evidence id and build entry; a stage
+sha matches when its tree is the Commit&#39;s (<code>exact</code>) or it contains it
+(<code>contains</code>);
+<code>close shipped</code> then needs the last stage per <code>Commit:</code> repository, or
+<code>--at &lt;stage&gt;</code> naming a recorded one, whose reason goes into the closed note.
+Reproducible caches under <code>logs/</code> are pruned, the folder moves to
+<code>.sdlc/archive/</code>, and the memory <code>INDEX.md</code> is rebuilt.
+</li></ol>
+<p><code>status --json</code> and <code>next</code> share one function, <code>derive</code>, which walks these
+checks in order and returns the first thing that is missing as the next action.</p>
+<h2 id="external-dependencies"><a class="anchor" href="#external-dependencies">External dependencies</a></h2>
+<ul><li><strong>Core loop:</strong> Bash, awk, git (2.31+ preferred: <code>ship</code> reads a repository&#39;s identity with <code>rev-parse --path-format=absolute</code>; older git falls back to the relative common dir), and one of <code>sha256sum</code>, <code>shasum</code> or <code>openssl</code>
+(<code>sha()</code> in <code>sdlc.sh</code> tries them in that order). On Windows, Git Bash or WSL.
+</li><li><strong>To-do add-on:</strong> Node.js 18+, standard library only (no <code>package.json</code>). The optional tray app needs Rust 1.88+ to build (<code>todo/app/Cargo.toml</code>).
+</li><li><strong>Factory add-on:</strong> Python 3.11+, Bash and Git. To-do decisions and shadow discovery cards use Node.js 18+. See <a href="https://github.com/cskwork/sdlc-kit/blob/main/factory/README.md" rel="noopener noreferrer" target="_blank">factory/README.md</a>.
+</li><li><strong>QA adapters:</strong> the <code>e2e</code> npm package (pinned by <code>adapters/e2e/VERSION</code>) when <code>qa_runner: e2e</code>, or the standalone <code>fullqa</code> CLI (<code>adapters/fullqa/README.md</code>) when <code>qa_runner: fullqa</code>, only when a project opts in.
+</li><li><strong>Agent harness:</strong> any that can read a skill folder or an instruction file
+(<code>AGENTS.md</code>, <code>CLAUDE.md</code>, <code>GEMINI.md</code>) and spawn subagents.
+</li></ul>
+<h2 id="failure-handling"><a class="anchor" href="#failure-handling">Failure handling</a></h2>
+<ul><li><strong>Fail closed.</strong> An unknown <code>human_gates</code> word means both gates need a human;
+a missing artifact, unfilled template placeholder, malformed table row or
+wrong cell count is reported by name and blocks the step.
+</li><li><strong>Stale approvals.</strong> Editing <code>intent.md</code> closes the intent gate and every gate
+after it; editing <code>PLAN.md</code> closes the plan gate. <code>approve --sha &lt;hex&gt;</code> refuses
+bytes other than the ones the human was shown (used by the to-do web page).
+</li><li><strong>Caps.</strong> Three review FAILs, three returns to Plan, or three returns to
+Build route to the human; only <code>approve plan --human</code> resumes.
+</li><li><strong>Atomic writes.</strong> <code>.state</code> is written to a temp file and renamed
+(<code>save_state</code>); the to-do serializes writes through a lock file (<code>mutate</code> in
+<code>todo/core.mjs</code>) and refuses a change against an outdated item version.
+</li><li><strong>Exit codes.</strong> <code>next</code> exits <code>0</code> ready, <code>10</code> needs a human, <code>20</code> blocked,
+<code>30</code> done; usage errors exit <code>2</code>. Hosts branch on these instead of parsing
+text.
+</li><li><strong>To-do web boundary.</strong> Binds <code>127.0.0.1</code> only, checks <code>Host</code>/<code>Origin</code>, and
+requires a per-run token (<code>todo/web.mjs</code>). The token is also written to an
+owner-only <code>todo-web.json</code> beside the to-do file so the app and later
+launches can reach the server; agents never read it.
+</li></ul>
+<h2 id="decisions"><a class="anchor" href="#decisions">Decisions</a></h2>
+<p>The reasoning behind the main design choices is in the ADRs: <a href="adr/0001-four-phases-one-script.html">0001 four phases, one script</a>,
+<a href="adr/0002-hash-bound-approvals.html">0002 hash-bound approvals</a> and
+<a href="adr/0003-script-scores-and-routes-evidence.html">0003 the script scores and routes evidence</a>.</p>
+
+    </article>
+    <nav class="around" aria-label="Previous and next page">
+      <a class="before" href="./local-automation.html"><small>Previous</small>Local automation</a>
+      <a class="after" href="./adr/0001-four-phases-one-script.html"><small>Next</small>Decision 1: four phases, one script</a>
+    </nav>
+    <p class="edit"><a href="https://github.com/cskwork/sdlc-kit/edit/main/docs/architecture.md">Suggest a change to this page</a></p>
+  </main>
+</div>
+<footer class="site">
+  <div class="wrap">
+    <p>sdlc-kit is an independent project based on a guide published by Anthropic. It is not affiliated with Anthropic.</p>
+    <nav aria-label="sdlc-kit">
+      <a href="https://github.com/cskwork/sdlc-kit">GitHub</a>
+      <a href="https://github.com/cskwork/sdlc-kit/issues">Report a problem</a>
+      <a href="https://github.com/cskwork/sdlc-kit/blob/main/LICENSE">MIT licence</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

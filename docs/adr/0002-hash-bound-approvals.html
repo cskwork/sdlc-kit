@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<!-- Generated from docs/adr/0002-hash-bound-approvals.md by site/build.mjs. Edit the Markdown, then run: node site/build.mjs -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADR 0002: Bind approvals and reviews to content hashes and commits | sdlc-kit</title>
+<meta name="description" content="">
+<meta property="og:type" content="article">
+<meta property="og:title" content="ADR 0002: Bind approvals and reviews to content hashes and commits | sdlc-kit">
+<meta property="og:description" content="">
+<meta property="og:url" content="https://cskwork.github.io/sdlc-kit/adr/0002-hash-bound-approvals.html">
+<meta property="og:image" content="https://cskwork.github.io/sdlc-kit/assets/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#14110d">
+<link rel="canonical" href="https://cskwork.github.io/sdlc-kit/adr/0002-hash-bound-approvals.html">
+<link rel="icon" href="../assets/icon.svg" type="image/svg+xml">
+<link rel="preload" href="../assets/fonts/bitter-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../docs.css">
+<script type="module" src="../docs-page.mjs"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <div class="wrap">
+    <a class="wordmark" href="../" aria-label="sdlc-kit, Home">sdlc<b>-kit</b></a>
+    <nav class="top-actions" aria-label="Docs">
+      <a class="wide" href="../#lab">Score</a>
+      <a class="wide" href="../#workspace">App</a>
+      <a href="../guide.html" aria-current="true">Docs</a>
+      <a href="https://github.com/cskwork/sdlc-kit">GitHub</a>
+    </nav>
+  </div>
+</header>
+<div class="wrap doc-frame">
+  <aside class="doc-nav">
+    <details class="doc-menu">
+      <summary>All pages</summary>
+      <nav aria-label="Documentation pages">
+        <ul>
+        <li><span>Start</span>
+          <ul>
+            <li><a href="../guide.html">Your first feature</a></li>
+          </ul>
+        </li>
+        <li><span>Use</span>
+          <ul>
+            <li><a href="../reference.html">Commands and settings</a></li>
+            <li><a href="../troubleshooting.html">Troubleshooting</a></li>
+            <li><a href="../workspace.html">Workspace and to-do</a></li>
+            <li><a href="../local-automation.html">Local automation</a></li>
+          </ul>
+        </li>
+        <li><span>Design</span>
+          <ul>
+            <li><a href="../architecture.html">Architecture</a></li>
+            <li><a href="../adr/0001-four-phases-one-script.html">Decision 1: four phases, one script</a></li>
+            <li><a href="../adr/0002-hash-bound-approvals.html" aria-current="page">Decision 2: approvals bind the text</a></li>
+            <li><a href="../adr/0003-script-scores-and-routes-evidence.html">Decision 3: the script scores</a></li>
+          </ul>
+        </li>
+        </ul>
+      </nav>
+    </details>
+  </aside>
+  <main id="main" class="doc" tabindex="-1">
+    <h1>ADR 0002: Bind approvals and reviews to content hashes and commits</h1>
+    <nav class="toc" aria-label="On this page">
+      <details>
+        <summary>On this page</summary>
+        <ul>
+          <li><a href="#context">Context</a></li>
+          <li><a href="#decision">Decision</a></li>
+          <li><a href="#consequences">Consequences</a></li>
+          <li><a href="#alternatives-considered">Alternatives considered</a></li>
+        </ul>
+      </details>
+    </nav>
+    <article>
+<ul><li><strong>Status:</strong> Accepted
+</li><li><strong>Source:</strong> <code>sdlc.sh</code> (<code>gate_intent</code>, <code>gate_plan</code>, <code>approve</code>, <code>review_heads</code>,
+<code>validate_commits</code>, <code>close</code>), <code>log/changelog-v2.0.0.md</code>
+</li></ul>
+<h2 id="context"><a class="anchor" href="#context">Context</a></h2>
+<p>An agent can edit an artifact after a human approved it, or ship code other
+than the code that was reviewed. A boolean &quot;approved&quot; flag cannot detect
+either.</p>
+<h2 id="decision"><a class="anchor" href="#decision">Decision</a></h2>
+<ul><li><code>approve intent</code> stores <code>sha256(intent.md)</code>, the approver kind (<code>human</code> or
+<code>agent</code>), a sequence number, a timestamp and the note in <code>.state</code>.
+</li><li><code>approve plan</code> stores <code>sha256(PLAN.md)</code> <strong>and</strong> the <code>intent.md</code> hash it was
+approved against. <code>gate_plan</code> closes if either file changes.
+</li><li><code>approve ... --sha &lt;hex&gt;</code> refuses the approval when the file no longer has
+the bytes the human was shown.
+</li><li>A review PASS records the HEAD of every bound repository (HEAD + tree with
+<code>--uncommitted</code>). <code>score</code> refuses a <code>Commit:</code> that is not that HEAD or a
+dirty tree; <code>close shipped</code> refuses a <code>Shipped:</code> tree that differs from the
+verified commit.
+</li></ul>
+<h2 id="consequences"><a class="anchor" href="#consequences">Consequences</a></h2>
+<ul><li>Any edit to an approved artifact closes its gate and later gates;
+<code>sdlc.sh next</code> says which file changed. Fixing a typo needs a new approval.
+</li><li>Agents cannot approve their own gates where <code>human_gates</code> or a plan risk flag
+demands <code>--human</code>.
+</li><li><code>--human</code> is a recorded claim, not authentication; the README notes that
+same-user programs are outside this boundary.
+</li></ul>
+<h2 id="alternatives-considered"><a class="anchor" href="#alternatives-considered">Alternatives considered</a></h2>
+<ul><li><strong>Approval flag or timestamp only.</strong> Does not detect edits after approval.
+</li><li><strong>Git commits of the artifacts.</strong> <code>.sdlc/</code> is kept out of git by design
+(<code>init</code> writes <code>.git/info/exclude</code>), so the hash lives in <code>.state</code> instead.
+</li></ul>
+
+    </article>
+    <nav class="around" aria-label="Previous and next page">
+      <a class="before" href="../adr/0001-four-phases-one-script.html"><small>Previous</small>Decision 1: four phases, one script</a>
+      <a class="after" href="../adr/0003-script-scores-and-routes-evidence.html"><small>Next</small>Decision 3: the script scores</a>
+    </nav>
+    <p class="edit"><a href="https://github.com/cskwork/sdlc-kit/edit/main/docs/adr/0002-hash-bound-approvals.md">Suggest a change to this page</a></p>
+  </main>
+</div>
+<footer class="site">
+  <div class="wrap">
+    <p>sdlc-kit is an independent project based on a guide published by Anthropic. It is not affiliated with Anthropic.</p>
+    <nav aria-label="sdlc-kit">
+      <a href="https://github.com/cskwork/sdlc-kit">GitHub</a>
+      <a href="https://github.com/cskwork/sdlc-kit/issues">Report a problem</a>
+      <a href="https://github.com/cskwork/sdlc-kit/blob/main/LICENSE">MIT licence</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

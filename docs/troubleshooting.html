@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<!-- Generated from docs/troubleshooting.md by site/build.mjs. Edit the Markdown, then run: node site/build.mjs -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Troubleshooting | sdlc-kit</title>
+<meta name="description" content="Start with sdlc.sh next &lt;slug&gt;. It names the first thing that is missing, and most problems end there. Most headings below are messages quoted from…">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Troubleshooting | sdlc-kit">
+<meta property="og:description" content="Start with sdlc.sh next &lt;slug&gt;. It names the first thing that is missing, and most problems end there. Most headings below are messages quoted from…">
+<meta property="og:url" content="https://cskwork.github.io/sdlc-kit/troubleshooting.html">
+<meta property="og:image" content="https://cskwork.github.io/sdlc-kit/assets/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#14110d">
+<link rel="canonical" href="https://cskwork.github.io/sdlc-kit/troubleshooting.html">
+<link rel="alternate" hreflang="ko" href="https://cskwork.github.io/sdlc-kit/troubleshooting.ko.html">
+<link rel="alternate" hreflang="en" href="https://cskwork.github.io/sdlc-kit/troubleshooting.html">
+<link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
+<link rel="preload" href="./assets/fonts/bitter-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="./site.css">
+<link rel="stylesheet" href="./docs.css">
+<script type="module" src="./docs-page.mjs"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <div class="wrap">
+    <a class="wordmark" href="./" aria-label="sdlc-kit, Home">sdlc<b>-kit</b></a>
+    <nav class="top-actions" aria-label="Docs">
+      <a class="wide" href="./#lab">Score</a>
+      <a class="wide" href="./#workspace">App</a>
+      <a href="./guide.html" aria-current="true">Docs</a>
+      <a class="lang" href="./troubleshooting.ko.html" lang="ko" hreflang="ko" data-set-lang="ko">한국어</a>
+      <a href="https://github.com/cskwork/sdlc-kit">GitHub</a>
+    </nav>
+  </div>
+</header>
+<div class="wrap doc-frame">
+  <aside class="doc-nav">
+    <details class="doc-menu">
+      <summary>All pages</summary>
+      <nav aria-label="Documentation pages">
+        <ul>
+        <li><span>Start</span>
+          <ul>
+            <li><a href="./guide.html">Your first feature</a></li>
+          </ul>
+        </li>
+        <li><span>Use</span>
+          <ul>
+            <li><a href="./reference.html">Commands and settings</a></li>
+            <li><a href="./troubleshooting.html" aria-current="page">Troubleshooting</a></li>
+            <li><a href="./workspace.html">Workspace and to-do</a></li>
+            <li><a href="./local-automation.html">Local automation</a></li>
+          </ul>
+        </li>
+        <li><span>Design</span>
+          <ul>
+            <li><a href="./architecture.html">Architecture</a></li>
+            <li><a href="./adr/0001-four-phases-one-script.html">Decision 1: four phases, one script</a></li>
+            <li><a href="./adr/0002-hash-bound-approvals.html">Decision 2: approvals bind the text</a></li>
+            <li><a href="./adr/0003-script-scores-and-routes-evidence.html">Decision 3: the script scores</a></li>
+          </ul>
+        </li>
+        </ul>
+      </nav>
+    </details>
+  </aside>
+  <main id="main" class="doc" tabindex="-1">
+    <h1>Troubleshooting</h1>
+    <p class="lead">Start with <code>sdlc.sh next &lt;slug&gt;</code>. It names the first thing that is missing, and most problems end there. Most headings below are messages quoted from the script.</p>
+    <nav class="toc" aria-label="On this page">
+      <details>
+        <summary>On this page</summary>
+        <ul>
+          <li><a href="#setup">Setup</a></li>
+          <li><a href="#intent-and-plan">Intent and plan</a></li>
+          <li><a href="#review-and-score">Review and score</a></li>
+          <li><a href="#the-work-stopped">The work stopped</a></li>
+          <li><a href="#questions">Questions</a></li>
+        </ul>
+      </details>
+    </nav>
+    <article>
+<h2 id="setup"><a class="anchor" href="#setup">Setup</a></h2>
+<h3 id="no-sdlcconfigmd-found"><a class="anchor" href="#no-sdlcconfigmd-found">no .sdlc/config.md found</a></h3>
+<p>You are outside a project that uses the kit, or it has not been set up. Go to the project folder and run <code>~/sdlc-kit/sdlc.sh init</code>. Commands work from any folder below it.</p>
+<h3 id="the-agent-starts-coding-straight-away"><a class="anchor" href="#the-agent-starts-coding-straight-away">The agent starts coding straight away</a></h3>
+<p>The agent has not loaded the kit. Check these in order:</p>
+<ol><li>The link exists: <code>ls ~/.claude/skills/sdlc-kit/SKILL.md</code> for Claude Code, or <code>~/.agents/skills/sdlc-kit/SKILL.md</code> for Codex and Gemini CLI.
+</li><li>The project has a <code>.sdlc/</code> folder. The agent uses it to recognise that your request belongs to the kit.
+</li><li>You started a new session after installing. A running session may not see a new skill.
+</li></ol>
+<p>If it still does not start, say &quot;start SDLC&quot; together with your request.</p>
+<h3 id="bad-interpreter-usrbinenv-bashm"><a class="anchor" href="#bad-interpreter-usrbinenv-bashm">bad interpreter: /usr/bin/env bash^M</a></h3>
+<p>The files were checked out with Windows line endings. The kit&#39;s own <code>.gitattributes</code> prevents this in a fresh clone, so clone it again rather than copying the files.</p>
+<h2 id="intent-and-plan"><a class="anchor" href="#intent-and-plan">Intent and plan</a></h2>
+<h3 id="clarity-75--90"><a class="anchor" href="#clarity-75--90">clarity 75% &lt; 90%</a></h3>
+<p>The table <em>How sure we are</em> in <code>intent.md</code> has areas that are not settled. One area may be assumed. Two assumed areas, or one open area, are too many. The message names the areas. The agent should look at the code, reproduce the problem or ask you.</p>
+<h3 id="that-note-answers-a-blocking-question"><a class="anchor" href="#that-note-answers-a-blocking-question">that note answers a blocking question</a></h3>
+<p>The agent tried to use your answer to a question as your approval. Read <em>At a glance</em> and <em>Risks</em>, then say clearly that this is what you want.</p>
+<h3 id="intentmd-changed-after-approval"><a class="anchor" href="#intentmd-changed-after-approval">intent.md changed after approval</a></h3>
+<p>Someone edited the file after you approved it, so your approval no longer applies. Read it again and approve it again, or restore the earlier text. <code>PLAN.md changed after approval</code> works the same way.</p>
+<h3 id="risk-flags-need---human-approval"><a class="anchor" href="#risk-flags-need---human-approval">risk flags need --human approval</a></h3>
+<p>The plan touches data, a public API, security or infrastructure. Only you can approve it, whatever the settings say. The plan also needs an <code>Undo:</code> line that says how to reverse the change.</p>
+<h3 id="o2-has-no-must-scenario"><a class="anchor" href="#o2-has-no-must-scenario">O2 has no must scenario</a></h3>
+<p>Each result that the intent promises (<code>O1</code>, <code>O2</code> and so on) needs at least one required scenario in the plan. Add one that shows the result.</p>
+<h2 id="review-and-score"><a class="anchor" href="#review-and-score">Review and score</a></h2>
+<h3 id="review-pass-required-for-current-build-entry"><a class="anchor" href="#review-pass-required-for-current-build-entry">review PASS required for current build entry</a></h3>
+<p>The code changed since the last review, or the work came back to Build. Ask a separate reviewer for a new round.</p>
+<h3 id="reviewmd-has-no-new-round"><a class="anchor" href="#reviewmd-has-no-new-round">review.md has no new round</a></h3>
+<p>A verdict counts only once. The reviewer has to add a new round to <code>review.md</code> before you record it.</p>
+<h3 id="head-differs-from-commit"><a class="anchor" href="#head-differs-from-commit">HEAD differs from Commit</a></h3>
+<p>The tested commit is not the one checked out now. Check out the commit in <code>evidence.md</code>, or test the new one.</p>
+<h3 id="dirty-tree-in"><a class="anchor" href="#dirty-tree-in">dirty tree in</a></h3>
+<p>There are uncommitted changes, so the test may not match the commit. Commit or remove them. If the message lists only build output, name the exact folder in <code>artifacts:</code> in <code>config.md</code>.</p>
+<h3 id="missing-or-empty-log"><a class="anchor" href="#missing-or-empty-log">missing or empty log</a></h3>
+<p>Every pass and every failure needs its raw output in the feature&#39;s <code>logs/</code> folder. Run the scenario again and save what it printed.</p>
+<h3 id="evidencemd-is-missing-s3"><a class="anchor" href="#evidencemd-is-missing-s3">evidence.md is missing S3</a></h3>
+<p>A scenario in the plan has no result. Scenarios are never removed quietly: run it, mark it <code>BLOCKED</code> with what is missing, or decide yourself to take it out of the plan.</p>
+<h2 id="the-work-stopped"><a class="anchor" href="#the-work-stopped">The work stopped</a></h2>
+<h3 id="stopped-for-the-human"><a class="anchor" href="#stopped-for-the-human">stopped for the human</a></h3>
+<p>The work failed review three times, came back three times, or needs an environment you have to provide. The message gives the reason.</p>
+<ol><li>Read <code>review.md</code> and <code>evidence.md</code> in <code>.sdlc/work/&lt;slug&gt;/</code>.
+</li><li>Decide: change the plan, provide what is missing, or stop.
+</li><li>To go on, run <code>sdlc.sh approve plan &lt;slug&gt; --human &quot;&lt;your decision&gt;&quot;</code>. To stop, run <code>sdlc.sh close &lt;slug&gt; dropped &quot;&lt;reason&gt;&quot;</code>.
+</li></ol>
+<h3 id="is-locked-by-another-sdlcsh-run"><a class="anchor" href="#is-locked-by-another-sdlcsh-run">is locked by another sdlc.sh run</a></h3>
+<p>Another command is changing the same feature. Wait for it to end. If no <code>sdlc.sh</code> is running, remove the lock file that the message names.</p>
+<h3 id="legacy-v0-feature"><a class="anchor" href="#legacy-v0-feature">legacy v0 feature</a></h3>
+<p>The feature was started with version 0 of the kit. Finish it with that version (<code>git -C ~/sdlc-kit checkout v0.27.0</code>) or close it as dropped.</p>
+<h2 id="questions"><a class="anchor" href="#questions">Questions</a></h2>
+<h3 id="does-it-send-my-code-anywhere"><a class="anchor" href="#does-it-send-my-code-anywhere">Does it send my code anywhere?</a></h3>
+<p>The core script makes no network requests. It reads and writes files on your computer. Your AI tool sends what it reads to its own provider, as it does without the kit. The optional workspace listens only on <code>127.0.0.1</code> and uses the AI tools you are already signed in to.</p>
+<h3 id="how-do-i-update-the-kit"><a class="anchor" href="#how-do-i-update-the-kit">How do I update the kit?</a></h3>
+<p>Run <code>git -C ~/sdlc-kit pull</code>. Features in progress keep their files. <a href="https://github.com/cskwork/sdlc-kit/releases" rel="noopener noreferrer" target="_blank">Release notes are on GitHub</a>.</p>
+<h3 id="how-do-i-remove-it"><a class="anchor" href="#how-do-i-remove-it">How do I remove it?</a></h3>
+<p>Delete the link in your skills folder, <code>~/sdlc-kit</code>, and the <code>.sdlc/</code> folder of each project. If the workspace was used, its to-do file and settings are in <code>~/.sdlc/</code>. The kit does not change tracked files in your project.</p>
+<h3 id="can-it-prove-who-approved-something"><a class="anchor" href="#can-it-prove-who-approved-something">Can it prove who approved something?</a></h3>
+<p>No. It records the words of the approval, but any program running under your account could record one. The same applies to the reviewer: the script stores the verdict and cannot tell who wrote it.</p>
+<h3 id="something-else-is-wrong"><a class="anchor" href="#something-else-is-wrong">Something else is wrong</a></h3>
+<p><a href="https://github.com/cskwork/sdlc-kit/issues" rel="noopener noreferrer" target="_blank">Open an issue on GitHub</a> with the output of <code>sdlc.sh --version</code>, the command you ran and the full message. Remove anything private first.</p>
+
+    </article>
+    <nav class="around" aria-label="Previous and next page">
+      <a class="before" href="./reference.html"><small>Previous</small>Commands and settings</a>
+      <a class="after" href="./workspace.html"><small>Next</small>Workspace and to-do</a>
+    </nav>
+    <p class="edit"><a href="https://github.com/cskwork/sdlc-kit/edit/main/docs/troubleshooting.md">Suggest a change to this page</a></p>
+  </main>
+</div>
+<footer class="site">
+  <div class="wrap">
+    <p>sdlc-kit is an independent project based on a guide published by Anthropic. It is not affiliated with Anthropic.</p>
+    <nav aria-label="sdlc-kit">
+      <a href="https://github.com/cskwork/sdlc-kit">GitHub</a>
+      <a href="https://github.com/cskwork/sdlc-kit/issues">Report a problem</a>
+      <a href="https://github.com/cskwork/sdlc-kit/blob/main/LICENSE">MIT licence</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

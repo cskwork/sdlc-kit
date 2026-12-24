@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<!-- Generated from docs/troubleshooting.ko.md by site/build.mjs. Edit the Markdown, then run: node site/build.mjs -->
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>문제 해결 | sdlc-kit</title>
+<meta name="description" content="먼저 sdlc.sh next &lt;slug&gt;를 실행하세요. 빠진 것 중 첫 번째를 알려 주므로 대부분은 여기서 해결됩니다. 아래의 영어 제목은 대부분 스크립트가 출력하는 메시지입니다.">
+<meta property="og:type" content="article">
+<meta property="og:title" content="문제 해결 | sdlc-kit">
+<meta property="og:description" content="먼저 sdlc.sh next &lt;slug&gt;를 실행하세요. 빠진 것 중 첫 번째를 알려 주므로 대부분은 여기서 해결됩니다. 아래의 영어 제목은 대부분 스크립트가 출력하는 메시지입니다.">
+<meta property="og:url" content="https://cskwork.github.io/sdlc-kit/troubleshooting.ko.html">
+<meta property="og:image" content="https://cskwork.github.io/sdlc-kit/assets/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#14110d">
+<link rel="canonical" href="https://cskwork.github.io/sdlc-kit/troubleshooting.ko.html">
+<link rel="alternate" hreflang="en" href="https://cskwork.github.io/sdlc-kit/troubleshooting.html">
+<link rel="alternate" hreflang="ko" href="https://cskwork.github.io/sdlc-kit/troubleshooting.ko.html">
+<link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
+<link rel="preload" href="./assets/fonts/bitter-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="./site.css">
+<link rel="stylesheet" href="./docs.css">
+<script type="module" src="./docs-page.mjs"></script>
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<header class="topbar">
+  <div class="wrap">
+    <a class="wordmark" href="./?lang=ko" aria-label="sdlc-kit, 첫 화면">sdlc<b>-kit</b></a>
+    <nav class="top-actions" aria-label="문서">
+      <a class="wide" href="./?lang=ko#lab">점수</a>
+      <a class="wide" href="./?lang=ko#workspace">앱</a>
+      <a href="./guide.ko.html" aria-current="true">문서</a>
+      <a class="lang" href="./troubleshooting.html" lang="en" hreflang="en" data-set-lang="en">English</a>
+      <a href="https://github.com/cskwork/sdlc-kit">GitHub</a>
+    </nav>
+  </div>
+</header>
+<div class="wrap doc-frame">
+  <aside class="doc-nav">
+    <details class="doc-menu">
+      <summary>전체 문서</summary>
+      <nav aria-label="문서 목록">
+        <ul>
+        <li><span>시작하기</span>
+          <ul>
+            <li><a href="./guide.ko.html">첫 기능 만들기</a></li>
+          </ul>
+        </li>
+        <li><span>사용하기</span>
+          <ul>
+            <li><a href="./reference.ko.html">명령과 설정</a></li>
+            <li><a href="./troubleshooting.ko.html" aria-current="page">문제 해결</a></li>
+            <li><a href="./workspace.ko.html">워크스페이스와 할 일</a></li>
+            <li><a href="./local-automation.ko.html">로컬 자동화</a></li>
+          </ul>
+        </li>
+        <li><span>설계</span>
+          <ul>
+            <li><a href="./architecture.html">아키텍처 <small lang="en">English</small></a></li>
+            <li><a href="./adr/0001-four-phases-one-script.html">결정 1: 네 단계, 스크립트 하나 <small lang="en">English</small></a></li>
+            <li><a href="./adr/0002-hash-bound-approvals.html">결정 2: 글이 바뀌면 끝나는 승인 <small lang="en">English</small></a></li>
+            <li><a href="./adr/0003-script-scores-and-routes-evidence.html">결정 3: 스크립트가 채점 <small lang="en">English</small></a></li>
+          </ul>
+        </li>
+        </ul>
+      </nav>
+    </details>
+  </aside>
+  <main id="main" class="doc" tabindex="-1">
+    <h1>문제 해결</h1>
+    <p class="lead">먼저 <code>sdlc.sh next &lt;slug&gt;</code>를 실행하세요. 빠진 것 중 첫 번째를 알려 주므로 대부분은 여기서 해결됩니다. 아래의 영어 제목은 대부분 스크립트가 출력하는 메시지입니다.</p>
+    <nav class="toc" aria-label="이 문서의 내용">
+      <details>
+        <summary>이 문서의 내용</summary>
+        <ul>
+          <li><a href="#설치">설치</a></li>
+          <li><a href="#의도와-계획">의도와 계획</a></li>
+          <li><a href="#검토와-점수">검토와 점수</a></li>
+          <li><a href="#작업이-멈췄을-때">작업이 멈췄을 때</a></li>
+          <li><a href="#자주-묻는-질문">자주 묻는 질문</a></li>
+        </ul>
+      </details>
+    </nav>
+    <article>
+<h2 id="설치"><a class="anchor" href="#설치">설치</a></h2>
+<h3 id="no-sdlcconfigmd-found"><a class="anchor" href="#no-sdlcconfigmd-found">no .sdlc/config.md found</a></h3>
+<p>키트를 쓰는 프로젝트 밖에 있거나, 아직 설정하지 않은 프로젝트입니다. 프로젝트 폴더로 가서 <code>~/sdlc-kit/sdlc.sh init</code>을 실행하세요. 그 아래의 어느 폴더에서든 명령을 쓸 수 있습니다.</p>
+<h3 id="에이전트가-곧바로-코드를-쓰기-시작할-때"><a class="anchor" href="#에이전트가-곧바로-코드를-쓰기-시작할-때">에이전트가 곧바로 코드를 쓰기 시작할 때</a></h3>
+<p>에이전트가 키트를 읽지 않은 상태입니다. 다음을 차례로 확인하세요.</p>
+<ol><li>링크가 있는지 확인합니다. Claude Code는 <code>ls ~/.claude/skills/sdlc-kit/SKILL.md</code>, Codex와 Gemini CLI는 <code>~/.agents/skills/sdlc-kit/SKILL.md</code>입니다.
+</li><li>프로젝트에 <code>.sdlc/</code> 폴더가 있는지 확인합니다. 에이전트는 이 폴더를 보고 키트로 처리할 요청인지 판단합니다.
+</li><li>설치한 뒤 새 세션을 시작했는지 확인합니다. 이미 열려 있던 세션은 새 스킬을 찾지 못할 수 있습니다.
+</li></ol>
+<p>그래도 시작하지 않으면 요청에 &quot;start SDLC&quot;를 함께 적으세요.</p>
+<h3 id="bad-interpreter-usrbinenv-bashm"><a class="anchor" href="#bad-interpreter-usrbinenv-bashm">bad interpreter: /usr/bin/env bash^M</a></h3>
+<p>파일이 Windows 줄바꿈으로 저장되었습니다. 새로 내려받으면 키트의 <code>.gitattributes</code>가 이 문제를 막습니다. 파일을 복사하지 말고 다시 clone 하세요.</p>
+<h2 id="의도와-계획"><a class="anchor" href="#의도와-계획">의도와 계획</a></h2>
+<h3 id="clarity-75--90"><a class="anchor" href="#clarity-75--90">clarity 75% &lt; 90%</a></h3>
+<p><code>intent.md</code>의 <em>How sure we are</em> 표에 정해지지 않은 영역이 있습니다. 추정(<code>assumed</code>)은 한 영역까지 허용됩니다. 추정이 두 곳이거나 <code>open</code>이 한 곳이라도 있으면 넘어갈 수 없습니다. 어느 영역인지는 메시지에 나옵니다. 에이전트가 코드를 살피거나, 문제를 재현하거나, 사람에게 물어야 합니다.</p>
+<h3 id="that-note-answers-a-blocking-question"><a class="anchor" href="#that-note-answers-a-blocking-question">that note answers a blocking question</a></h3>
+<p>에이전트가 질문에 대한 답을 승인으로 기록하려 했습니다. <em>At a glance</em>와 <em>Risks</em>를 읽고, 원하던 내용이 맞다고 분명히 말해 주세요.</p>
+<h3 id="intentmd-changed-after-approval"><a class="anchor" href="#intentmd-changed-after-approval">intent.md changed after approval</a></h3>
+<p>승인한 뒤 누군가 파일을 고쳐서 승인이 효력을 잃었습니다. 다시 읽고 승인하거나 이전 내용으로 되돌리세요. <code>PLAN.md changed after approval</code>도 같은 뜻입니다.</p>
+<h3 id="risk-flags-need---human-approval"><a class="anchor" href="#risk-flags-need---human-approval">risk flags need --human approval</a></h3>
+<p>계획이 데이터, 공개 API, 보안, 인프라 중 하나를 건드립니다. 설정과 관계없이 사람만 승인할 수 있습니다. 변경을 되돌리는 방법을 적은 <code>Undo:</code> 줄도 계획에 필요합니다.</p>
+<h3 id="o2-has-no-must-scenario"><a class="anchor" href="#o2-has-no-must-scenario">O2 has no must scenario</a></h3>
+<p>의도에서 약속한 결과(<code>O1</code>, <code>O2</code> 등)마다 계획에 필수 시나리오가 하나 이상 있어야 합니다. 그 결과를 보여 주는 시나리오를 추가하세요.</p>
+<h2 id="검토와-점수"><a class="anchor" href="#검토와-점수">검토와 점수</a></h2>
+<h3 id="review-pass-required-for-current-build-entry"><a class="anchor" href="#review-pass-required-for-current-build-entry">review PASS required for current build entry</a></h3>
+<p>마지막 검토 뒤에 코드가 바뀌었거나, 작업이 만들기 단계로 돌아왔습니다. 별도의 검토자에게 다시 검토를 맡기세요.</p>
+<h3 id="reviewmd-has-no-new-round"><a class="anchor" href="#reviewmd-has-no-new-round">review.md has no new round</a></h3>
+<p>판정 하나는 한 번만 기록할 수 있습니다. 검토자가 <code>review.md</code>에 새 회차를 덧붙인 뒤에 기록하세요.</p>
+<h3 id="head-differs-from-commit"><a class="anchor" href="#head-differs-from-commit">HEAD differs from Commit</a></h3>
+<p>시험한 커밋과 지금 체크아웃된 커밋이 다릅니다. <code>evidence.md</code>에 적힌 커밋을 체크아웃하거나 새 커밋을 시험하세요.</p>
+<h3 id="dirty-tree-in"><a class="anchor" href="#dirty-tree-in">dirty tree in</a></h3>
+<p>커밋하지 않은 변경이 있어 시험 결과가 커밋과 다를 수 있습니다. 커밋하거나 지우세요. 메시지에 빌드 결과물만 나온다면 <code>config.md</code>의 <code>artifacts:</code>에 정확한 폴더 이름을 적으세요.</p>
+<h3 id="missing-or-empty-log"><a class="anchor" href="#missing-or-empty-log">missing or empty log</a></h3>
+<p>통과와 실패에는 모두 원본 출력이 필요하며, 기능 폴더의 <code>logs/</code>에 둡니다. 시나리오를 다시 실행하고 출력을 저장하세요.</p>
+<h3 id="evidencemd-is-missing-s3"><a class="anchor" href="#evidencemd-is-missing-s3">evidence.md is missing S3</a></h3>
+<p>계획에 있는 시나리오의 결과가 없습니다. 시나리오를 말없이 뺄 수는 없습니다. 실행하거나, 빠진 것을 적어 <code>BLOCKED</code>로 표시하거나, 사람이 계획에서 빼기로 결정해야 합니다.</p>
+<h2 id="작업이-멈췄을-때"><a class="anchor" href="#작업이-멈췄을-때">작업이 멈췄을 때</a></h2>
+<h3 id="stopped-for-the-human"><a class="anchor" href="#stopped-for-the-human">stopped for the human</a></h3>
+<p>검토에서 세 번 떨어졌거나, 세 번 되돌아왔거나, 사람이 마련해야 할 환경이 필요합니다. 이유는 메시지에 나옵니다.</p>
+<ol><li><code>.sdlc/work/&lt;slug&gt;/</code>의 <code>review.md</code>와 <code>evidence.md</code>를 읽습니다.
+</li><li>계획을 바꿀지, 빠진 것을 마련할지, 그만둘지 정합니다.
+</li><li>계속하려면 <code>sdlc.sh approve plan &lt;slug&gt; --human &quot;&lt;결정한 내용&gt;&quot;</code>을, 그만두려면 <code>sdlc.sh close &lt;slug&gt; dropped &quot;&lt;이유&gt;&quot;</code>를 실행합니다.
+</li></ol>
+<h3 id="is-locked-by-another-sdlcsh-run"><a class="anchor" href="#is-locked-by-another-sdlcsh-run">is locked by another sdlc.sh run</a></h3>
+<p>다른 명령이 같은 기능을 바꾸고 있습니다. 끝날 때까지 기다리세요. 실행 중인 <code>sdlc.sh</code>가 없다면 메시지에 나온 잠금 파일을 지우세요.</p>
+<h3 id="legacy-v0-feature"><a class="anchor" href="#legacy-v0-feature">legacy v0 feature</a></h3>
+<p>키트 0 버전에서 시작한 기능입니다. 그 버전으로 끝내거나(<code>git -C ~/sdlc-kit checkout v0.27.0</code>) dropped로 닫으세요.</p>
+<h2 id="자주-묻는-질문"><a class="anchor" href="#자주-묻는-질문">자주 묻는 질문</a></h2>
+<h3 id="내-코드를-어디론가-보내나요"><a class="anchor" href="#내-코드를-어디론가-보내나요">내 코드를 어디론가 보내나요?</a></h3>
+<p>핵심 스크립트는 네트워크를 쓰지 않으며, 작업하는 컴퓨터의 파일만 읽고 씁니다. AI 도구는 키트가 없을 때와 마찬가지로 자신이 읽은 내용을 그 제공사에 보냅니다. 선택 기능인 워크스페이스는 <code>127.0.0.1</code>에서만 열리고, 이미 로그인한 AI 도구를 사용합니다.</p>
+<h3 id="키트는-어떻게-업데이트하나요"><a class="anchor" href="#키트는-어떻게-업데이트하나요">키트는 어떻게 업데이트하나요?</a></h3>
+<p><code>git -C ~/sdlc-kit pull</code>을 실행하세요. 진행 중인 기능의 파일은 그대로 유지됩니다. <a href="https://github.com/cskwork/sdlc-kit/releases" rel="noopener noreferrer" target="_blank">변경 내용은 GitHub에서 볼 수 있습니다</a>.</p>
+<h3 id="어떻게-지우나요"><a class="anchor" href="#어떻게-지우나요">어떻게 지우나요?</a></h3>
+<p>스킬 폴더의 링크와 <code>~/sdlc-kit</code>, 프로젝트마다 있는 <code>.sdlc/</code> 폴더를 지우세요. 워크스페이스를 썼다면 할 일 파일과 설정이 <code>~/.sdlc/</code>에 있습니다. 키트는 git이 추적하는 프로젝트 파일을 바꾸지 않습니다.</p>
+<h3 id="누가-승인했는지-증명할-수-있나요"><a class="anchor" href="#누가-승인했는지-증명할-수-있나요">누가 승인했는지 증명할 수 있나요?</a></h3>
+<p>증명할 수 없습니다. 승인한 말을 기록하지만, 같은 계정으로 실행되는 프로그램이라면 누구든 승인을 기록할 수 있습니다. 검토도 마찬가지입니다. 스크립트는 판정을 저장할 뿐 누가 썼는지는 알 수 없습니다.</p>
+<h3 id="다른-문제가-있을-때"><a class="anchor" href="#다른-문제가-있을-때">다른 문제가 있을 때</a></h3>
+<p><code>sdlc.sh --version</code>의 출력, 실행한 명령, 전체 메시지를 적어 <a href="https://github.com/cskwork/sdlc-kit/issues" rel="noopener noreferrer" target="_blank">GitHub에 이슈를 남겨 주세요</a>. 공개하면 안 되는 내용은 먼저 지우세요.</p>
+
+    </article>
+    <nav class="around" aria-label="이전 문서와 다음 문서">
+      <a class="before" href="./reference.ko.html"><small>이전</small>명령과 설정</a>
+      <a class="after" href="./workspace.ko.html"><small>다음</small>워크스페이스와 할 일</a>
+    </nav>
+    <p class="edit"><a href="https://github.com/cskwork/sdlc-kit/edit/main/docs/troubleshooting.ko.md">이 문서에 수정 제안하기</a></p>
+  </main>
+</div>
+<footer class="site">
+  <div class="wrap">
+    <p>sdlc-kit은 Anthropic이 공개한 안내서를 바탕으로 만든 독립 프로젝트로, Anthropic과는 관계가 없습니다.</p>
+    <nav aria-label="sdlc-kit">
+      <a href="https://github.com/cskwork/sdlc-kit">GitHub</a>
+      <a href="https://github.com/cskwork/sdlc-kit/issues">문제 알리기</a>
+      <a href="https://github.com/cskwork/sdlc-kit/blob/main/LICENSE">MIT 라이선스</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>
