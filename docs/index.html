@@ -32,7 +32,8 @@
   <div class="wrap">
     <a class="wordmark" href="#top">sdlc<b>-kit</b></a>
     <nav class="top-actions" aria-label="Site" data-i18n-aria="nav-aria">
-      <a class="wide" href="#lab" data-i18n="nav-score">Score</a>
+      <a class="wide" href="#why" data-i18n="nav-why">What differs</a>
+      <a class="wide" href="#asks" data-i18n="nav-asks">When it asks you</a>
       <a class="wide" href="#workspace" data-i18n="nav-app">App</a>
       <a href="./guide.html" data-ko-href="./guide.ko.html" data-i18n="nav-docs">Docs</a>
       <button type="button" class="lang" id="lang-toggle" lang="ko">한국어</button>
@@ -70,12 +71,28 @@
     </div>
   </section>
 
-  <section class="band" id="loop" aria-labelledby="loop-h">
+  <section class="band" id="why" aria-labelledby="why-h">
+    <div class="wrap">
+      <h2 id="why-h" data-i18n="why-h">What is different</h2>
+      <p class="section-lede" data-i18n="why-lede">A rules file or a prompt asks the AI to behave. Here a script opens and closes the checkpoints and scores the result. Compare any similar tool on these four points.</p>
+      <table class="rows compare">
+        <thead><tr><td></td><th scope="col" data-i18n="c-kit">sdlc-kit</th><th scope="col" data-i18n="c-rules">Rules file only</th><th scope="col" data-i18n="c-ask">No rules at all</th></tr></thead>
+        <tbody>
+          <tr><th scope="row" data-i18n="c1-t">Before anything is built</th><td class="ours"><span class="cell-label" aria-hidden="true" data-i18n="c-kit">sdlc-kit</span><span data-i18n="c1-k">Planning opens only after a person has confirmed the request.</span></td><td><span class="cell-label" aria-hidden="true" data-i18n="c-rules">Rules file only</span><span data-i18n="c1-r">It can say “ask first”. Nothing notices when the AI does not.</span></td><td><span class="cell-label" aria-hidden="true" data-i18n="c-ask">No rules at all</span><span data-i18n="c1-d">It guesses and starts.</span></td></tr>
+          <tr><th scope="row" data-i18n="c2-t">When an approved request changes</th><td class="ours"><span class="cell-label" aria-hidden="true" data-i18n="c-kit">sdlc-kit</span><span data-i18n="c2-k">The script notices, and closes that checkpoint and every one after it.</span></td><td><span class="cell-label" aria-hidden="true" data-i18n="c-rules">Rules file only</span><span data-i18n="c2-r">Nobody is told.</span></td><td><span class="cell-label" aria-hidden="true" data-i18n="c-ask">No rules at all</span><span data-i18n="c2-d">There is no approved text to compare with.</span></td></tr>
+          <tr><th scope="row" data-i18n="c3-t">Who decides it is done</th><td class="ours"><span class="cell-label" aria-hidden="true" data-i18n="c-kit">sdlc-kit</span><span data-i18n="c3-k">Separate AIs review and test. A script scores their results.</span></td><td><span class="cell-label" aria-hidden="true" data-i18n="c-rules">Rules file only</span><span data-i18n="c3-r">The AI that did the work, after reading the rules.</span></td><td><span class="cell-label" aria-hidden="true" data-i18n="c-ask">No rules at all</span><span data-i18n="c3-d">The AI that did the work.</span></td></tr>
+          <tr><th scope="row" data-i18n="c4-t">What could not be tested</th><td class="ours"><span class="cell-label" aria-hidden="true" data-i18n="c-kit">sdlc-kit</span><span data-i18n="c4-k">It is listed as not verified. If it is required, the work waits for a person.</span></td><td><span class="cell-label" aria-hidden="true" data-i18n="c-rules">Rules file only</span><span data-i18n="c4-r">You know only if the AI mentions it.</span></td><td><span class="cell-label" aria-hidden="true" data-i18n="c-ask">No rules at all</span><span data-i18n="c4-d">Hard to tell.</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="band band-alt" id="loop" aria-labelledby="loop-h">
     <div class="wrap">
       <h2 id="loop-h" data-i18n="loop-h">Four phases, with checkpoints between them</h2>
-      <p class="section-lede" data-i18n="loop-lede">Each phase writes down what it did, and the next one starts only when its checkpoint opens. The red arrows show where work goes back when something fails.</p>
+      <p class="section-lede" data-i18n="loop-lede">Each phase writes down what it did, and the next one starts only when its checkpoint opens. The red arrows show where work goes back when something fails. <a href="#asks">When does it ask me?</a></p>
       <div class="loopmap">
-        <svg class="loopsvg" viewBox="0 0 440 612" role="img" aria-label="The loop. 1 Intent goes to 2 Plan once a person approves. Plan goes to 3 Build once the plan is approved, by a person if it carries a risk flag; gaps found send it back into Plan for one or two rounds. Build goes to 4 Evidence when the review passes; a failed review means fix and review again. Evidence checks the score in this order: a wrong or incomplete plan, or the same failure twice, goes back to Plan; every must-pass scenario passed, and either at least 95% of all passed or nothing failed and only optional scenarios could not run, means Deliver; scenarios with no place to run that block delivery go to a person; anything else goes back to Build. Each kind of return happens at most three times, then a person decides." data-i18n-aria="loop-aria">
+        <svg class="loopsvg" viewBox="0 0 440 612" role="img" aria-label="The loop. 1 Intent goes to 2 Plan once a person approves. Plan goes to 3 Build once the plan is approved, by a person if it carries a risk flag and otherwise by the AI; gaps found send it back into Plan for one or two rounds. Build goes to 4 Evidence when the review passes; a failed review means fix and review again. Evidence checks the score in this order: a wrong or incomplete plan, or the same failure twice, goes back to Plan; every must-pass scenario passed, and either at least 95% of all passed or nothing failed and only optional scenarios could not run, means Deliver; scenarios with no place to run that block delivery go to a person; anything else goes back to Build. Each kind of return happens at most three times, then a person decides." data-i18n-aria="loop-aria">
           <defs>
             <marker id="ah-go" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 8 4 0 8z" class="mk-go"/></marker>
             <marker id="ah-back" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 8 4 0 8z" class="mk-back"/></marker>
@@ -103,7 +120,7 @@
           <rect class="pill" x="346" y="530" width="84" height="24" rx="12"/><text class="pill-t" x="388" y="547" data-i18n="d-person">A person</text>
           <g class="lbl">
             <text x="227" y="88" data-i18n="e12">checkpoint · a person confirms</text>
-            <text x="227" y="180" data-i18n="d-ok2">plan approved</text>
+            <text x="227" y="180" data-i18n="d-ok2">no risk flag · the AI approves</text>
             <text x="227" y="197" data-i18n="e23">risk flag · a person approves</text>
             <text x="227" y="294" data-i18n="e34">review passes · goes on</text>
             <text x="227" y="395" data-i18n="d-a1">plan wrong or incomplete,</text>
@@ -130,7 +147,7 @@
           </li>
           <li class="stage">
             <h3><span data-i18n="s2-h">2 · Plan</span><span class="art" data-i18n="s2-a">one plan page</span></h3>
-            <p class="what" data-i18n="s2-p">Helper AIs explore the rules, the data, the logic and how users reach it today. One page holds before and after, side effects and the scenarios to test. A separate AI checks it for gaps.</p>
+            <p class="what" data-i18n="s2-p">Helper AIs explore the rules, the data, the logic and how users reach it today. One page holds before and after, side effects and the scenarios to test. A separate AI checks it for gaps. Facts that earlier work verified are read first.</p>
             <p class="eg" data-i18n="s2-e">One side effect: people still read the old report, so it must stay the same. That becomes a scenario of its own.</p>
           </li>
           <li class="stage">
@@ -140,11 +157,30 @@
           </li>
           <li class="stage">
             <h3><span data-i18n="s4-h">4 · Evidence</span><span class="art" data-i18n="s4-a">scored proof</span></h3>
-            <p class="what" data-i18n="s4-p">The project's real checks run first, then every scenario is played as its user. A script scores the result, so the AI cannot grade its own work.</p>
+            <p class="what" data-i18n="s4-p">The project's real checks run first, then every scenario is played as its user. A script scores the result, so the AI cannot grade its own work. Every pass points to a record of what was run or seen, and a job cannot be closed if what was delivered differs from what was checked.</p>
             <p class="eg" data-i18n="s4-e">“Tea, green” splits into two columns. The score sends the work back to Build, and the next version passes.</p>
           </li>
         </ol>
       </div>
+    </div>
+  </section>
+
+  <section class="band" id="asks" aria-labelledby="asks-h">
+    <div class="wrap">
+      <h2 id="asks-h" data-i18n="asks-h">Five moments when it asks a person</h2>
+      <p class="section-lede" data-i18n="asks-lede">You always confirm the request. You see the plan only when it carries a risk flag. Without one, the AI approves the plan itself and records why. To read every plan yourself, <a href="./reference.html#settings-in-configmd">change one setting</a>.</p>
+      <table class="rows asks">
+        <thead><tr><th scope="col" data-i18n="a-when">When</th><th scope="col" data-i18n="a-read">Read</th><th scope="col" data-i18n="a-say">Answer</th><th scope="col" data-i18n="a-who">Usually answered by</th></tr></thead>
+        <tbody>
+          <tr><th scope="row"><span data-i18n="a1-t">The AI has written down the request</span><small class="every" data-i18n="when-every">Every request</small></th><td><span class="cell-label" aria-hidden="true" data-i18n="a-read">Read</span><span data-i18n="a1-r">What will change, and the risks</span></td><td><span class="cell-label" aria-hidden="true" data-i18n="a-say">Answer</span><span data-i18n="a1-s">“Yes, that is what I want”, or what to correct</span></td><td><span class="cell-label" aria-hidden="true" data-i18n="a-who">Usually answered by</span><span class="whos"><b class="who" data-i18n="who-req">Whoever made the request</b></span></td></tr>
+          <tr><th scope="row"><span data-i18n="a2-t">The plan carries a risk flag</span><small class="some" data-i18n="when-some">Only then</small></th><td><span class="cell-label" aria-hidden="true" data-i18n="a-read">Read</span><span data-i18n="a2-r">The flagged risk: stored data moved or deleted, a public API changed, security or infrastructure</span></td><td><span class="cell-label" aria-hidden="true" data-i18n="a-say">Answer</span><span data-i18n="a2-s">Whether to go ahead, and under what conditions</span></td><td><span class="cell-label" aria-hidden="true" data-i18n="a-who">Usually answered by</span><span class="whos"><b class="who dev" data-i18n="who-dev">A developer</b></span></td></tr>
+          <tr><th scope="row"><span data-i18n="a3-t">A required scenario could not run</span><small class="some" data-i18n="when-some">Only then</small></th><td><span class="cell-label" aria-hidden="true" data-i18n="a-read">Read</span><span data-i18n="a3-r">Which scenario, and what was missing</span></td><td><span class="cell-label" aria-hidden="true" data-i18n="a-say">Answer</span><span data-i18n="a3-s">Provide a place to run it, drop the scenario, or stop</span></td><td><span class="cell-label" aria-hidden="true" data-i18n="a-who">Usually answered by</span><span class="whos"><b class="who dev" data-i18n="who-dev">A developer</b><b class="who" data-i18n="who-req">Whoever made the request</b></span></td></tr>
+          <tr><th scope="row"><span data-i18n="a4-t">The same kind of failure came three times</span><small class="some" data-i18n="when-some">Only then</small></th><td><span class="cell-label" aria-hidden="true" data-i18n="a-read">Read</span><span data-i18n="a4-r">What was tried and why it failed</span></td><td><span class="cell-label" aria-hidden="true" data-i18n="a-say">Answer</span><span data-i18n="a4-s">Plan again, make the request smaller, or stop</span></td><td><span class="cell-label" aria-hidden="true" data-i18n="a-who">Usually answered by</span><span class="whos"><b class="who dev" data-i18n="who-dev">A developer</b><b class="who" data-i18n="who-req">Whoever made the request</b></span></td></tr>
+          <tr><th scope="row"><span data-i18n="a5-t">The result should leave this computer</span><small class="some" data-i18n="when-some">Only then</small></th><td><span class="cell-label" aria-hidden="true" data-i18n="a-read">Read</span><span data-i18n="a5-r">What will be pushed, merged or deployed</span></td><td><span class="cell-label" aria-hidden="true" data-i18n="a-say">Answer</span><span data-i18n="a5-s">Allow it, or keep it on this computer</span></td><td><span class="cell-label" aria-hidden="true" data-i18n="a-who">Usually answered by</span><span class="whos"><b class="who dev" data-i18n="who-ops">Whoever is in charge of release</b></span></td></tr>
+        </tbody>
+      </table>
+      <p class="table-note" data-i18n="asks-note">Who answers is a common example. The kit does not decide who answers in your team. Silence or “continue” never counts as approval, and neither does the AI’s own judgement on anything in this table.</p>
+      <p class="table-note" data-i18n="asks-where">The kit asks on the computer where the work runs. If the requester is somewhere else, the developer there passes on the text and enters their answer. When the work passes and stays on that computer, nobody is asked again: the AI reports the result and the scenarios it checked.</p>
     </div>
   </section>
 
@@ -157,36 +193,7 @@
     </div>
   </section>
 
-  <section class="band" id="why" aria-labelledby="why-h">
-    <div class="wrap">
-      <h2 id="why-h" data-i18n="why-h">What you get</h2>
-      <p class="section-lede" data-i18n="why-lede">The AI follows the same written rules in every phase. Here is what they give you.</p>
-      <dl class="ledger">
-        <div>
-          <dt data-i18n="g1-t">You confirm what matters</dt>
-          <dd data-i18n="g1-d">The AI records your approval only after you say so plainly. Silence, "continue" or its own judgement do not count. If an approved page is edited later, its checkpoint and every one after it close again.</dd>
-        </div>
-        <div>
-          <dt data-i18n="g2-t">Side effects found before any change</dt>
-          <dd data-i18n="g2-d">The helpers look at everything else that reads or writes the same data before anything is changed, and each side effect gets a scenario that checks it. Facts that earlier work verified are kept, and the next job reads them first.</dd>
-        </div>
-        <div>
-          <dt data-i18n="g3-t">Separate AIs check the work</dt>
-          <dd data-i18n="g3-d">The helpers who explore, the reviewer and the tester each start fresh. None of them is the AI that wrote what it checks, and none of them changes it. If no separate helper is available, that gap is written down.</dd>
-        </div>
-        <div>
-          <dt data-i18n="g4-t">Proof behind every "passed"</dt>
-          <dd data-i18n="g4-d">Every pass points to the record of what was run or seen. If there is nowhere to try something, it is marked as blocked, never as passed. A bug fix needs a test that failed before the fix and passes after it. The list of scenarios becomes your own checklist.</dd>
-        </div>
-        <div>
-          <dt data-i18n="g5-t">Delivered means what was verified</dt>
-          <dd data-i18n="g5-d">A job cannot be closed if what was delivered differs from the version that was checked. Risky work always needs your word first: deleting or reshaping stored data, changing what other systems rely on, security, infrastructure, and sending the work beyond this computer.</dd>
-        </div>
-      </dl>
-    </div>
-  </section>
-
-  <section class="band band-alt" id="workspace" aria-labelledby="ws-h">
+  <section class="band" id="workspace" aria-labelledby="ws-h">
     <div class="wrap">
       <h2 id="ws-h" data-i18n="ws-h">An app for everything waiting on you</h2>
       <p class="section-lede" data-i18n="ws-lede">The optional workspace collects the decisions, tasks and checks of all your projects in one window. The screens below show example data.</p>
@@ -201,11 +208,11 @@
         <button type="button" class="ws-tab" role="tab" id="ws-tab-automation" data-ws-tab="automation" aria-selected="false" aria-controls="ws-panel" tabindex="-1" data-i18n="ws-t-automation">Automation</button>
       </div>
       <figure class="app-frame" id="ws-panel" role="tabpanel" aria-labelledby="ws-tab-decisions">
-        <div class="app-stage" tabindex="0" role="group" aria-label="Screenshot" data-i18n-aria="ws-stage-aria">
-          <img id="ws-shot" src="./assets/workspace-decisions-en.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="Decisions screen: five waiting items on the left; on the right the selected one with its progress, the action needed, why a person is needed and answer buttons.">
+        <div class="app-stage" data-screen="decisions" tabindex="0" role="group" aria-label="Screenshot" data-i18n-aria="ws-stage-aria">
+          <picture><source id="ws-shot-phone" media="(max-width: 40em)" srcset="./assets/workspace-decisions-phone-en.webp"><img id="ws-shot" src="./assets/workspace-decisions-en.webp" width="1600" height="1190" loading="lazy" decoding="async" alt="Decisions screen: three waiting items on the left; on the right the sales report request with what happens today, what changes and why, and an Approve Intent button. Further down the same screen, the document lists the risks: a product name with a comma could break a column."></picture>
         </div>
         <figcaption class="app-cap">
-          <p id="ws-caption">Approvals and choices that wait for you, with the reason you are needed and a button for each answer. The technical log stays folded until you ask for it.</p>
+          <p id="ws-caption">The sales report request from the top of this page. The full document, with its risks, is open below the button. Scroll down and read it before you press Approve, or write what to correct. No terminal needed.</p>
           <button type="button" class="btn btn-ghost" id="ws-zoom" data-i18n="ws-zoom">View full size</button>
         </figcaption>
       </figure>
@@ -214,30 +221,7 @@
         <div><h3 data-i18n="ws-c2-t">Your files stay with you</h3><p data-i18n="ws-c2-p">Everything is kept in files on your computer. AI features use the tools you are already signed in to.</p></div>
         <div><h3 data-i18n="ws-c3-t">Try a change before it is built</h3><p data-i18n="ws-c3-p">A prototype turns a request into a page you can click through. <a href="./workspace.html#review-a-prototype-before-implementation">How to review a prototype</a></p></div>
       </div>
-    </div>
-  </section>
-
-  <section class="band" id="models" aria-labelledby="models-h">
-    <div class="wrap">
-      <h2 id="models-h" data-i18n="models-h">One real setup: which AI does which job</h2>
-      <p class="section-lede" data-i18n="models-intro">This is how the author's own computer was set up on 2026-12-22. The word after each model is how much effort it may spend thinking. The kit does not require any of these models. Open a step to see its rule.</p>
-      <div class="routes">
-        <div><h3 data-i18n="jira">Tickets from Jira</h3>
-          <details><summary><strong data-i18n="jira0">File a production issue</strong><b>Claude Opus 5.6 · medium</b></summary><p data-i18n="jira0-note">The scout checks user impact and counterevidence. Filing requires at least 85% confidence, duplicate and prior-fix checks, and policy approval. Existing tickets skip this step.</p></details>
-          <details><summary><strong data-i18n="jira1">Sort incoming work</strong><b>Claude Haiku 5.5 · low → Claude Opus 5.6 · medium</b></summary><p data-i18n="jira1-note">Scripts filter events. Haiku screens comments only, before coordinators dispatch work to Opus. Backlog tickets go straight to Opus for intake. Below 90% intent clarity, pause coding. Try to reproduce observable gaps first. Ask if reproduction fails or only policy or intent remains unclear.</p></details>
-          <details><summary><strong data-i18n="jira2">Assign and track</strong><b>Claude Opus 5.6 · high</b></summary><p data-i18n="jira2-note">A coordinator dispatches work and reports progress. A separate coordinator per ticket reads its history, reserves resources and selects the next step.</p></details>
-          <details><summary><strong data-i18n="jira3">Reproduce, fix and verify</strong><b>Claude Opus 5.6 · medium</b></summary><p data-i18n="jira3-note">A worker fixes the code in the affected repository. A separate reviewer checks the diff. Evidence checks gate development deployment and the results go on the ticket.</p></details>
-          <details><summary><strong data-i18n="jira4">Judge staging readiness</strong><b>Claude Opus 5.6 · medium</b></summary><p data-i18n="jira4-note">An independent read-only judge weighs QA comments or eligible self-reported evidence. Model decisions require at least 80% confidence and policy checks. Missing proof goes to QA or a person.</p></details>
-          <details><summary><strong data-i18n="judge-more">When can staging proceed without a model?</strong></summary><p data-i18n="judge-detail">With promotion enabled, another person marking development QA complete after the results comment can satisfy the rule. A self-transition needs human review. Approval allows the next step. Deployment and production release need separate evidence.</p></details>
-        </div>
-        <div><h3 data-i18n="board">Personal tasks in OpenCode</h3>
-          <details><summary><strong data-i18n="board0">Pick up an eligible item</strong><b>GPT-6.3 Astra · high</b></summary><p data-i18n="board0-note">Lead takes one available item. It skips tickets owned by the factory, duplicates and work awaiting a reply.</p></details>
-          <details><summary><strong data-i18n="board1">Set the scope</strong><b>GPT-6.3 Astra · high</b></summary><p data-i18n="board1-note">Lead sets acceptance checks and can ask the adviser for a diagnosis. Small tasks stay with Lead. A prototype draft needs approval before implementation.</p></details>
-          <details><summary><strong data-i18n="board2">Implement and verify</strong><b>GPT-6.3 Astra · medium</b></summary><p data-i18n="board2-note">Two native OpenCode roles split the work. The implementer changes backend code, CLI tools or data. The verifier independently checks results and records evidence.</p></details>
-          <details><summary><strong data-i18n="board3">Design the interface and review changes</strong><b>Claude Opus 5.6 · medium</b></summary><p data-i18n="board3-note">Lead calls Claude Code for UI work and formal review. On request, Gemini 4 Neon XHigh via AGY gives a second opinion. Lead checks the live result before closing.</p></details>
-          <details><summary><strong data-i18n="board4">Only for planning or persistent failures</strong><b>GPT-6.3 Astra · max</b></summary><p data-i18n="board4-note">Lead can request a plan before implementation, or a diagnosis after two different fixes fail. Routine work stays at high or medium.</p></details>
-        </div>
-      </div>
+      <p class="table-note" id="models" data-i18n="models-link">You can give each job to a different AI. <a href="./local-automation.html#one-real-setup-which-ai-does-which-job">See one real setup</a></p>
     </div>
   </section>
 
@@ -275,18 +259,26 @@
           </div>
         </li>
         <li>
-          <div><h3 data-i18n="st2-h">2. Watch an example run</h3><p data-i18n="st2-n">Optional. It takes the sales report above through all four phases in a temporary folder. No AI or account is used.</p></div>
-          <div><pre tabindex="0"><code>bash ~/sdlc-kit/examples/first-feature.sh</code></pre></div>
+          <div><h3 data-i18n="st2-h">2. Watch an example run</h3><p data-i18n="st2-n">Optional. It takes the sales report above through all four phases in a temporary folder. No AI or account is used. If you installed the kit earlier, update it first with <code>git -C ~/sdlc-kit pull</code>.</p></div>
+          <div><pre tabindex="0"><code data-i18n="st2-c">bash ~/sdlc-kit/examples/first-feature.sh</code></pre></div>
         </li>
         <li>
-          <div><h3 data-i18n="st3-h">3. Prepare your project</h3><p data-i18n="st3-n">Once per project. In the file that opens, enter the commands that build and test your project. <a href="./reference.html#settings-in-configmd">All settings</a></p></div>
-          <div><pre tabindex="0"><code>cd /path/to/your-project
-~/sdlc-kit/sdlc.sh init
-${EDITOR:-nano} .sdlc/config.md</code></pre></div>
+          <div><h3 data-i18n="st3-h">3. Prepare your project</h3><p data-i18n="st3-n">Once per project. <b>In your terminal, go to the folder of your project first.</b> The first command sets up the folder you are in and prints its path. The second opens a file where you enter the commands that build and test your project. <a href="./reference.html#settings-in-configmd">All settings</a></p></div>
+          <div><pre tabindex="0"><code>~/sdlc-kit/sdlc.sh init</code></pre><pre tabindex="0"><code>${EDITOR:-nano} .sdlc/config.md</code></pre></div>
         </li>
         <li>
           <div><h3 data-i18n="st4-h">4. Ask for a change</h3><p data-i18n="st4-n">Start a new session of your AI tool in the project and write what you want in plain words. The four phases begin on their own.</p></div>
-          <div><pre tabindex="0"><code data-i18n="st4-c">Add a CSV download to the monthly sales report.</code></pre></div>
+          <div><pre tabindex="0"><code data-i18n="st4-c">Add a CSV download to the monthly sales report.</code></pre>
+            <div class="reply">
+              <p class="reply-t" data-i18n="st4-r">It has started when the first answer looks like this</p>
+              <blockquote>
+                <p data-i18n="st4-r1"><b>What changes</b> The sales team can open the monthly report in a spreadsheet.</p>
+                <p data-i18n="st4-r2"><b>Risk</b> A product name with a comma could break a column.</p>
+                <p data-i18n="st4-r3">Is this what you want?</p>
+              </blockquote>
+              <p data-i18n="st4-r4">The wording differs, and it may ask a question first. If it starts changing code straight away, send this:</p>
+            </div>
+            <pre tabindex="0"><code data-i18n="st4-f">Stop and use sdlc-kit. Read ~/sdlc-kit/SKILL.md first, and confirm the intent with me before you change any code.</code></pre></div>
         </li>
         <li>
           <div><h3 data-i18n="st5-h">Optional: open the workspace</h3><p data-i18n="st5-n">Needs Node 18 or later. The desktop app is built once with Rust 1.88 or later; on macOS the last command puts it in your Applications folder. <a href="./workspace.html">Workspace guide</a></p></div>

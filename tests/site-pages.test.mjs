@@ -1,12 +1,14 @@
 // The site as files: pages match their Markdown, links lead somewhere, both languages are complete,
 // and the reference and troubleshooting pages agree with the script.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { KO, KO_ARIA } from '../docs/copy-ko.mjs';
+import { SCREENS } from '../docs/showcase.mjs';
 import { stale } from '../site/build.mjs';
 import { renderDocument, slug } from '../site/markdown.mjs';
 import { OUTPUTS, PAGES, REPO_URL, SITE_URL } from '../site/pages.mjs';
@@ -61,6 +63,40 @@ test('the front page has Korean words for every key, and no leftovers', () => {
 test('translated pages have the same sections as the English ones', () => {
   const shape = source => [...read('docs', source).replace(/^```[\s\S]*?^```$/gm, '').matchAll(/^(#{1,3}) /gm)].map(match => match[1].length);
   for (const { id } of PAGES.filter(item => item.ko)) assert.deepEqual(shape(`${id}.ko.md`), shape(`${id}.md`), id);
+});
+
+// A reader copies a block as it is. "cd /path/to/your-project" fails, and init then prepared the folder they were in.
+test('no command on the site needs editing before it is pasted', () => {
+  const blocks = ['index.html', 'guide.html', 'guide.ko.html'].flatMap(file => [...page[file].matchAll(/<pre[^>]*><code[^>]*>([\s\S]*?)<\/code>/g)].map(match => match[1]));
+  assert.ok(blocks.length > 20);
+  assert.deepEqual(blocks.filter(block => /path\/to|your-project/.test(block)), []);
+});
+
+test('init says which folder it prepared', { skip: process.platform === 'win32' && 'runs bash' }, t => {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'sdlc-init-')));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  assert.ok(execFileSync('bash', [join(kit, 'sdlc.sh'), 'init'], { cwd, encoding: 'utf8' }).includes(`Initialized .sdlc/ in ${cwd}.`));
+});
+
+test('the front page says that the AI approves a plan without a risk flag, as sdlc.sh does', () => {
+  const template = read('templates', 'config.md').match(/^human_gates: (.*)$/m)[1];
+  assert.equal(template, 'intent', 'the front page describes this default');
+  assert.match(page['index.html'], /data-i18n="asks-lede">[^<]*the AI approves the plan itself/);
+  assert.match(KO['asks-lede'].flat().join(''), /AI가 이유를 적고 승인합니다/);
+});
+
+// phases/1-intent.md asks for approval only after the risks were shown, so the picture of an approval must not skip them.
+test('the approval picture and its words show the risks', () => {
+  for (const [language, word] of [['en', /risks/], ['ko', /위험/]]) for (const words of SCREENS.decisions[language]) assert.match(words, word);
+  for (const words of SCREENS.decisions.en) assert.ok(page['index.html'].includes(words), 'the page before the script runs says the same');
+  // The risks are at the bottom of each picture: a frame with another shape would cut them off.
+  const css = read('docs', 'home.css');
+  for (const name of ['decisions-en', 'decisions-ko', 'decisions-phone-en', 'decisions-phone-ko']) {
+    const file = readFileSync(join(docs, 'assets', `workspace-${name}.webp`));
+    assert.equal(file.toString('latin1', 12, 16), 'VP8 ', name);
+    const size = `${file.readUInt16LE(26) & 0x3fff} / ${file.readUInt16LE(28) & 0x3fff}`;
+    assert.ok(css.includes(`.app-stage[data-screen="decisions"] img { ${name.includes('phone') ? 'width: 100%; ' : ''}aspect-ratio: ${size}; }`), `${name}: ${size}`);
+  }
 });
 
 test('no page asks another server for anything', () => {
