@@ -516,7 +516,7 @@ case "$command" in
       if git check-ignore -q .sdlc 2>/dev/null; then printf 'Ignored .sdlc/ in %s (this clone only; no tracked file changed).\n' "$exclude"
       else err "could not make git ignore .sdlc/ through $exclude: add it to your ignore rules"; fi
     fi
-    printf 'Initialized .sdlc/. Fill config.md, then sdlc.sh new <slug>.\n'; exit;;
+    printf 'Initialized .sdlc/ in %s. Fill config.md, then sdlc.sh new <slug>.\n' "$PWD"; exit;;
 esac
 find_store; case "$command" in approve|review|score|close|ship) LOCKING=1;; esac
 case "$command" in

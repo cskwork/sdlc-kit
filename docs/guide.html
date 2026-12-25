@@ -29,7 +29,8 @@
   <div class="wrap">
     <a class="wordmark" href="./" aria-label="sdlc-kit, Home">sdlc<b>-kit</b></a>
     <nav class="top-actions" aria-label="Docs">
-      <a class="wide" href="./#lab">Score</a>
+      <a class="wide" href="./#why">What differs</a>
+      <a class="wide" href="./#asks">When it asks you</a>
       <a class="wide" href="./#workspace">App</a>
       <a href="./guide.html" aria-current="true">Docs</a>
       <a class="lang" href="./guide.ko.html" lang="ko" hreflang="ko" data-set-lang="ko">한국어</a>
@@ -150,11 +151,13 @@ ROUTE deliver — every must PASS; not verified: S4
 </code></pre>
 <p>S4 needs a spreadsheet app that this machine does not have. The plan marked it as optional, so the work ships and S4 is listed as not verified. If S4 were required, the script would wait for you. You can <a href="./#lab">try other results on the front page</a>.</p>
 <h2 id="set-up-your-own-project"><a class="anchor" href="#set-up-your-own-project">Set up your own project</a></h2>
-<pre data-lang="bash" tabindex="0"><code>cd /path/to/your-project
-~/sdlc-kit/sdlc.sh init
-${EDITOR:-nano} .sdlc/config.md
+<p>In your terminal, go to the folder of your project first. <code>init</code> prepares the folder you are in:</p>
+<pre data-lang="bash" tabindex="0"><code>~/sdlc-kit/sdlc.sh init
 </code></pre>
-<p><code>init</code> creates the <code>.sdlc/</code> folder and keeps it out of git without changing a tracked file. In <code>config.md</code>, fill in the commands your project already has. A small web project could look like this:</p>
+<p>It creates the <code>.sdlc/</code> folder, prints the full path, and keeps it out of git without changing a tracked file. If the path is not your project, delete that new <code>.sdlc</code> folder and run the command again in the right place. Then open the settings:</p>
+<pre data-lang="bash" tabindex="0"><code>${EDITOR:-nano} .sdlc/config.md
+</code></pre>
+<p>In <code>config.md</code>, fill in the commands your project already has. A small web project could look like this:</p>
 <pre data-lang="text" tabindex="0"><code>build: npm run build
 test: npm test
 lint: npm run lint
@@ -167,8 +170,12 @@ human_gates: intent
 <p>Write the request in plain words, as you would to a colleague:</p>
 <pre data-lang="text" tabindex="0"><code>Add a CSV download to the monthly sales report.
 </code></pre>
-<p>The agent starts the four phases on its own. You are asked at these moments:</p>
-<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Moment</th><th scope="col">What you do</th></tr></thead><tbody><tr><td data-label="Moment">The intent is ready</td><td data-label="What you do">Read <em>At a glance</em> and <em>Risks</em>. Say yes, or correct it.</td></tr><tr><td data-label="Moment">The plan raises a risk flag</td><td data-label="What you do">Decide on data migration or deletion, a public API change, security or infrastructure.</td></tr><tr><td data-label="Moment">A required scenario could not run</td><td data-label="What you do">Provide the environment, drop the scenario or stop the work.</td></tr><tr><td data-label="Moment">Something failed three times</td><td data-label="What you do">Read the record and decide how to continue.</td></tr><tr><td data-label="Moment">The work should leave your computer</td><td data-label="What you do">Allow the push, merge or deployment.</td></tr></tbody></table></div>
+<p>The agent starts the four phases on its own. Its first answer says what will change and what the risks are, and asks whether that is what you want. It may ask a question before that. If it starts changing code straight away instead, send this:</p>
+<pre data-lang="text" tabindex="0"><code>Stop and use sdlc-kit. Read ~/sdlc-kit/SKILL.md first, and confirm the intent with me before you change any code.
+</code></pre>
+<p>You are asked at these moments:</p>
+<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Moment</th><th scope="col">What you do</th><th scope="col">Usually answered by</th></tr></thead><tbody><tr><td data-label="Moment">The intent is ready</td><td data-label="What you do">Read <em>At a glance</em> and <em>Risks</em>. Say yes, or correct it.</td><td data-label="Usually answered by">Whoever made the request</td></tr><tr><td data-label="Moment">The plan raises a risk flag</td><td data-label="What you do">Decide on data migration or deletion, a public API change, security or infrastructure.</td><td data-label="Usually answered by">A developer</td></tr><tr><td data-label="Moment">A required scenario could not run</td><td data-label="What you do">Provide the environment, drop the scenario or stop the work.</td><td data-label="Usually answered by">A developer, and the requester if a scenario is dropped</td></tr><tr><td data-label="Moment">Something failed three times</td><td data-label="What you do">Read the record and decide how to continue.</td><td data-label="Usually answered by">A developer, and the requester if the request changes</td></tr><tr><td data-label="Moment">The work should leave your computer</td><td data-label="What you do">Allow the push, merge or deployment.</td><td data-label="Usually answered by">Whoever is in charge of release</td></tr></tbody></table></div>
+<p>The last column is a common split. The kit does not decide who answers in your team. A plan without a risk flag is approved by the agent, unless you add <code>plan</code> to <code>human_gates</code>.</p>
 <p>A clear answer such as &quot;yes, that is what I want&quot; counts as approval. Silence, &quot;continue&quot; and an answer to a different question do not.</p>
 <h2 id="pick-up-where-you-left-off"><a class="anchor" href="#pick-up-where-you-left-off">Pick up where you left off</a></h2>
 <pre data-lang="bash" tabindex="0"><code>~/sdlc-kit/sdlc.sh status            # every open feature and its phase

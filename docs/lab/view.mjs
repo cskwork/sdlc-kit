@@ -58,18 +58,21 @@ export function mountLab(root, language) {
   const headline = element('p', { className: 'lab-headline' }), reason = element('p', { className: 'lab-reason' });
   const outputTitle = element('p', { className: 'lab-output-title' }), output = element('code');
 
-  // On a phone the result is above the controls, so its headline follows the reader. Screen readers hear the status instead.
+  // On a phone the result can be off the screen, so its headline follows the reader from the first example to the last control. Screen readers hear the status instead.
   const echoLabel = element('span'), echo = element('b');
+  const echoLine = element('p', { className: 'lab-echo', 'aria-hidden': 'true' }, echoLabel, echo);
 
   root.replaceChildren(
     element('div', { className: 'lab-presets' }, presetsTitle, element('div', { className: 'chips', role: 'group', 'aria-labelledby': 'lab-presets' }, ...presets.map(({ button }) => button))),
     element('div', { className: 'lab-input' }, element('div', { className: 'lab-head' }, resultsTitle, reset),
       element('ol', { className: 'lab-rows', 'aria-labelledby': 'lab-results' }, ...rows.map(row => row.item)),
-      element('div', { className: 'steppers' }, extra.node, build.node, plan.node),
-      element('p', { className: 'lab-echo', 'aria-hidden': 'true' }, echoLabel, echo)),
+      element('div', { className: 'steppers' }, extra.node, build.node, plan.node)),
     element('div', { className: 'lab-result' }, resultTitle, element('ul', { className: 'lab-track' }, ...destinations.map(({ node }) => node)),
       element('div', { role: 'status' }, headline, reason),
-      outputTitle, element('pre', { tabIndex: 0 }, output)));
+      outputTitle, element('pre', { tabIndex: 0 }, output)),
+    echoLine);
+  // It leaves while the headline itself is in view.
+  new IntersectionObserver(([entry]) => echoLine.classList.toggle('off', entry.isIntersecting)).observe(headline);
 
   function update() {
     const result = { ...score(lab.toResults(state), state.returns), returns: state.returns };

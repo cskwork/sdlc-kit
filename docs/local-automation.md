@@ -48,3 +48,29 @@ A trusted command array may replace `"codex"`. It must enforce its own isolation
 Use the kit templates for intent, plan, review and evidence. In `build` and `repair`, edit the working files without committing. In `commit`, commit exactly the pending tree. Return `{"question":"…"}` when user input is necessary. Use exit 75 for a transient failure with no changes. For a failing test during build, repair or recheck, return `{"failure":"test","diagnostic":"example.test.js:12"}` or exit 65. An independent `recheck` must return `{"verified":true}` for success. The optional owner `verify` command runs before committing and after a repair. Exit 0 passes, 1 or 65 indicates test failure and 75 requests a temporary retry. A read-only `probe` can check prerequisites.
 
 Adapters may return `usage` with `inputTokens`, `cachedTokens`, `outputTokens`, `tokens` or `costUsd`. The built-in worker ignores costs suggested by model text. Legacy adapters that require a dedicated original checkout may use `factory.isolation` set to `in-place` in the owner file. This disables automatic repairs in that checkout. A GUI connection always uses a worktree. An old job cannot switch isolation modes on resume.
+
+## One real setup: which AI does which job
+
+You can give each job to a different AI. This is how the author's own computer was set up on 2026-12-22. The kit does not require any of these models. The word after each model is how much effort it may spend thinking.
+
+### Tickets from Jira
+
+| Job | Model and effort | Rule |
+|---|---|---|
+| File a production issue | Claude Opus 5.6 · medium | The scout checks user impact and counterevidence. Filing requires at least 85% confidence, duplicate and prior-fix checks, and policy approval. Existing tickets skip this step. |
+| Sort incoming work | Claude Haiku 5.5 · low → Claude Opus 5.6 · medium | Scripts filter events. Haiku screens comments only, before coordinators dispatch work to Opus. Backlog tickets go straight to Opus for intake. Below 90% intent clarity, pause coding. Try to reproduce observable gaps first. Ask if reproduction fails or only policy or intent remains unclear. |
+| Assign and track | Claude Opus 5.6 · high | A coordinator dispatches work and reports progress. A separate coordinator per ticket reads its history, reserves resources and selects the next step. |
+| Reproduce, fix and verify | Claude Opus 5.6 · medium | A worker fixes the code in the affected repository. A separate reviewer checks the diff. Evidence checks gate development deployment and the results go on the ticket. |
+| Judge staging readiness | Claude Opus 5.6 · medium | An independent read-only judge weighs QA comments or eligible self-reported evidence. Model decisions require at least 80% confidence and policy checks. Missing proof goes to QA or a person. |
+
+When can staging proceed without a model? With promotion enabled, another person marking development QA complete after the results comment can satisfy the rule. A self-transition needs human review. Approval allows the next step. Deployment and production release need separate evidence.
+
+### Personal tasks in OpenCode
+
+| Job | Model and effort | Rule |
+|---|---|---|
+| Pick up an eligible item | GPT-6.3 Astra · high | Lead takes one available item. It skips tickets owned by the factory, duplicates and work awaiting a reply. |
+| Set the scope | GPT-6.3 Astra · high | Lead sets acceptance checks and can ask the adviser for a diagnosis. Small tasks stay with Lead. A prototype draft needs approval before implementation. |
+| Implement and verify | GPT-6.3 Astra · medium | Two native OpenCode roles split the work. The implementer changes backend code, CLI tools or data. The verifier independently checks results and records evidence. |
+| Design the interface and review changes | Claude Opus 5.6 · medium | Lead calls Claude Code for UI work and formal review. On request, Gemini 4 Neon XHigh via AGY gives a second opinion. Lead checks the live result before closing. |
+| Only for planning or persistent failures | GPT-6.3 Astra · max | Lead can request a plan before implementation, or a diagnosis after two different fixes fail. Routine work stays at high or medium. |

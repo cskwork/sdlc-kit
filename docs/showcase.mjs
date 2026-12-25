@@ -1,10 +1,12 @@
 // The workspace screens on the front page: tabs, the caption of each screen, and a full-size view.
-const SCREENS = {
+// phone: the screen also has a picture taken on a phone, workspace-<name>-phone-<language>.webp.
+export const SCREENS = {
   decisions: {
-    en: ['Decisions screen: five waiting items on the left; on the right the selected one with its progress, the action needed, why a person is needed and answer buttons.',
-      'Approvals and choices that wait for you, with the reason you are needed and a button for each answer. The technical log stays folded until you ask for it.'],
-    ko: ['결정 화면. 왼쪽에 기다리는 항목이, 오른쪽에 고른 항목의 진행 단계와 해야 할 일, 사람이 필요한 이유, 답 버튼이 보입니다.',
-      '사람을 기다리는 승인과 선택을 이유와 함께 보여 주고, 답마다 버튼을 둡니다. 기술 기록은 필요할 때만 펼쳐 봅니다.']
+    phone: true,
+    en: ['Decisions screen: three waiting items on the left; on the right the sales report request with what happens today, what changes and why, and an Approve Intent button. Further down the same screen, the document lists the risks: a product name with a comma could break a column.',
+      'The sales report request from the top of this page. The full document, with its risks, is open below the button. Scroll down and read it before you press Approve, or write what to correct. No terminal needed.'],
+    ko: ['결정 화면. 왼쪽에 기다리는 일 세 건이, 오른쪽에 매출 보고서 요청의 지금 상황, 바뀌는 것, 필요한 이유와 의도 승인 버튼이 보입니다. 같은 화면을 아래로 내리면 문서에 위험이 적혀 있습니다. 상품 이름에 쉼표가 있으면 칸이 어긋날 수 있다는 내용입니다.',
+      '맨 위 이야기에 나온 매출 보고서 요청입니다. 버튼 아래에 위험(Risks)까지 적힌 문서 전체가 열려 있습니다. 화면을 내려 문서를 읽은 다음 승인을 누르거나 고칠 점을 적으세요. 터미널은 필요하지 않습니다.']
   },
   kanban: {
     en: ['Task board with four columns. Each card shows its priority and a five-step progress bar.',
@@ -54,8 +56,8 @@ const KEYS = { ArrowRight: 1, ArrowLeft: -1 };
 // Returns a function that redraws the screen and its words in the given language.
 export function mountShowcase(language) {
   const tabs = [...document.querySelectorAll('[data-ws-tab]')];
-  const [panel, shot, caption, zoom, dialog, title] = ['ws-panel', 'ws-shot', 'ws-caption', 'ws-zoom', 'ws-dialog', 'ws-dialog-title'].map(id => document.getElementById(id));
-  const large = dialog.querySelector('img'), stage = shot.parentElement;
+  const [panel, phoneShot, shot, caption, zoom, dialog, title] = ['ws-panel', 'ws-shot-phone', 'ws-shot', 'ws-caption', 'ws-zoom', 'ws-dialog', 'ws-dialog-title'].map(id => document.getElementById(id));
+  const large = dialog.querySelector('img'), stage = shot.closest('.app-stage');
   let active = 'decisions';
 
   const draw = () => {
@@ -66,6 +68,8 @@ export function mountShowcase(language) {
       tab.tabIndex = selected ? 0 : -1;
       if (selected) { panel.setAttribute('aria-labelledby', tab.id); title.textContent = tab.textContent; }
     }
+    phoneShot.srcset = SCREENS[active].phone ? `./assets/workspace-${active}-phone-${language}.webp` : src;
+    stage.dataset.screen = active;
     if (shot.getAttribute('src') !== src) shot.src = src;
     shot.alt = alt;
     caption.textContent = text;

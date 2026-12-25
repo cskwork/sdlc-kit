@@ -110,13 +110,19 @@ S4 needs a spreadsheet app that this machine does not have. The plan marked it a
 
 ## Set up your own project
 
+In your terminal, go to the folder of your project first. `init` prepares the folder you are in:
+
 ```bash
-cd /path/to/your-project
 ~/sdlc-kit/sdlc.sh init
+```
+
+It creates the `.sdlc/` folder, prints the full path, and keeps it out of git without changing a tracked file. If the path is not your project, delete that new `.sdlc` folder and run the command again in the right place. Then open the settings:
+
+```bash
 ${EDITOR:-nano} .sdlc/config.md
 ```
 
-`init` creates the `.sdlc/` folder and keeps it out of git without changing a tracked file. In `config.md`, fill in the commands your project already has. A small web project could look like this:
+In `config.md`, fill in the commands your project already has. A small web project could look like this:
 
 ```text
 build: npm run build
@@ -137,15 +143,23 @@ Write the request in plain words, as you would to a colleague:
 Add a CSV download to the monthly sales report.
 ```
 
-The agent starts the four phases on its own. You are asked at these moments:
+The agent starts the four phases on its own. Its first answer says what will change and what the risks are, and asks whether that is what you want. It may ask a question before that. If it starts changing code straight away instead, send this:
 
-| Moment | What you do |
-|---|---|
-| The intent is ready | Read *At a glance* and *Risks*. Say yes, or correct it. |
-| The plan raises a risk flag | Decide on data migration or deletion, a public API change, security or infrastructure. |
-| A required scenario could not run | Provide the environment, drop the scenario or stop the work. |
-| Something failed three times | Read the record and decide how to continue. |
-| The work should leave your computer | Allow the push, merge or deployment. |
+```text
+Stop and use sdlc-kit. Read ~/sdlc-kit/SKILL.md first, and confirm the intent with me before you change any code.
+```
+
+You are asked at these moments:
+
+| Moment | What you do | Usually answered by |
+|---|---|---|
+| The intent is ready | Read *At a glance* and *Risks*. Say yes, or correct it. | Whoever made the request |
+| The plan raises a risk flag | Decide on data migration or deletion, a public API change, security or infrastructure. | A developer |
+| A required scenario could not run | Provide the environment, drop the scenario or stop the work. | A developer, and the requester if a scenario is dropped |
+| Something failed three times | Read the record and decide how to continue. | A developer, and the requester if the request changes |
+| The work should leave your computer | Allow the push, merge or deployment. | Whoever is in charge of release |
+
+The last column is a common split. The kit does not decide who answers in your team. A plan without a risk flag is approved by the agent, unless you add `plan` to `human_gates`.
 
 A clear answer such as "yes, that is what I want" counts as approval. Silence, "continue" and an answer to a different question do not.
 

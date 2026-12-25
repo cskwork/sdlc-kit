@@ -26,6 +26,10 @@ Intent → Plan → Build → Evidence. 코드를 쓰기 전에는 여러 탐색
 바탕으로 했고, 특정 하네스가 필요 없습니다. 핵심 루프는 Markdown 파일과 셸 스크립트
 하나로 되어 있습니다. 개인 to-do는 Node 18+가 필요한 선택 기능입니다.
 
+**규칙 문서나 프롬프트 모음과 다른 점.** 그런 문서는 에이전트에게 지켜 달라고
+부탁합니다. sdlc-kit에서는 스크립트가 확인 지점을 관리합니다. 승인은 사람이 읽은 그 글에만
+유효해서 글이 바뀌면 풀리고, 반영할지 되돌릴지는 에이전트가 아니라 `sdlc.sh score`가 정합니다.
+
 > sdlc-kit은 독립 프로젝트이며 Anthropic과 관계가 없습니다.
 
 ## 루프
@@ -84,13 +88,13 @@ mkdir -p ~/.claude/skills && ln -s ~/sdlc-kit ~/.claude/skills/sdlc-kit    # Cla
 mkdir -p ~/.agents/skills && ln -s ~/sdlc-kit ~/.agents/skills/sdlc-kit    # Codex, Gemini CLI
 
 # 2. 프로젝트(또는 모노레포의 배포 단위)에 씨앗 심기
-cd /path/to/your-project
+#    먼저 프로젝트 폴더로 이동하세요. init은 지금 있는 폴더를 준비하고 그 경로를 알려 줍니다
 ~/sdlc-kit/sdlc.sh init
 ${EDITOR:-nano} .sdlc/config.md                  # build, test, lint, run, e2e, qa
 ```
 
 에이전트에게 맡기기 전에 게이트가 어떻게 동작하는지 보려면
-`bash ~/sdlc-kit/examples/first-feature.sh`를 실행하세요. AI나 계정 없이 임시 폴더에서 작은 기능
+`bash ~/sdlc-kit/examples/first-feature.sh --ko`를 실행하세요. AI나 계정 없이 임시 폴더에서 작은 기능
 하나를 실제 스크립트로 네 단계까지 진행합니다. 각 단계는 [첫 기능 만들기](docs/guide.ko.md)에서
 설명하고, 모든 명령과 설정은 [명령과 설정](docs/reference.ko.md), 메시지의 뜻은
 [문제 해결](docs/troubleshooting.ko.md)에 있습니다.

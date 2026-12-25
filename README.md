@@ -27,6 +27,11 @@ It is adapted from [Anthropic's AI-Native SDLC playbook](https://claude.com/blog
 and needs no particular harness: the core loop is Markdown plus one shell script.
 The personal to-do is an optional Node 18+ add-on.
 
+**How it differs from a rules file or a prompt pack.** Those ask the agent to
+behave. Here a script holds the checkpoints: an approval is bound to the exact
+text you read and lapses when it changes, and `sdlc.sh score`, not the agent,
+decides whether the work ships or goes back.
+
 > sdlc-kit is an independent project and is not affiliated with Anthropic.
 
 ## The loop
@@ -103,7 +108,7 @@ mkdir -p ~/.claude/skills && ln -s ~/sdlc-kit ~/.claude/skills/sdlc-kit    # Cla
 mkdir -p ~/.agents/skills && ln -s ~/sdlc-kit ~/.agents/skills/sdlc-kit    # Codex and Gemini CLI
 
 # 2. Seed a project (or one shipping unit of a monorepo)
-cd /path/to/your-project
+#    Go to its folder first: init prepares the folder you are in and prints its path
 ~/sdlc-kit/sdlc.sh init
 ${EDITOR:-nano} .sdlc/config.md                  # build, test, lint, run, e2e, qa
 ```

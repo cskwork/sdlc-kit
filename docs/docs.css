@@ -83,3 +83,5 @@ details[open] > summary::before { transform: rotate(45deg); }
   .toc ul { columns: 2; column-gap: 2rem; padding-bottom: 0.6rem; }
   .toc a { min-height: 32px; font-size: 0.9375rem; break-inside: avoid; }
 }
+/* Text blocks hold requests to paste, so the reader sees all of it. */
+pre[data-lang="text"] { white-space: pre-wrap; overflow-wrap: anywhere; }

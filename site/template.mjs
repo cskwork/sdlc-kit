@@ -4,13 +4,13 @@ import { GROUPS, OUTPUTS, PAGES, REPO_URL, SITE_URL, fileFor } from './pages.mjs
 
 const COPY = {
   en: {
-    skip: 'Skip to content', home: 'Home', docs: 'Docs', score: 'Score', app: 'App', pages: 'Documentation pages', menu: 'All pages',
+    skip: 'Skip to content', home: 'Home', docs: 'Docs', why: 'What differs', asks: 'When it asks you', app: 'App', pages: 'Documentation pages', menu: 'All pages',
     toc: 'On this page', previous: 'Previous', next: 'Next', edit: 'Suggest a change to this page', other: '한국어', otherLabel: 'Read in Korean',
     foot: 'sdlc-kit is an independent project based on a guide published by Anthropic. It is not affiliated with Anthropic.',
     issues: 'Report a problem', license: 'MIT licence', around: 'Previous and next page'
   },
   ko: {
-    skip: '본문으로 건너뛰기', home: '첫 화면', docs: '문서', score: '점수', app: '앱', pages: '문서 목록', menu: '전체 문서',
+    skip: '본문으로 건너뛰기', home: '첫 화면', docs: '문서', why: '다른 점', asks: '내가 확인할 때', app: '앱', pages: '문서 목록', menu: '전체 문서',
     toc: '이 문서의 내용', previous: '이전', next: '다음', edit: '이 문서에 수정 제안하기', other: 'English', otherLabel: '영어로 보기',
     foot: 'sdlc-kit은 Anthropic이 공개한 안내서를 바탕으로 만든 독립 프로젝트로, Anthropic과는 관계가 없습니다.',
     issues: '문제 알리기', license: 'MIT 라이선스', around: '이전 문서와 다음 문서'
@@ -66,7 +66,8 @@ export function renderPage({ page, lang, file, source }, { title, lead, body, he
   <div class="wrap">
     <a class="wordmark" href="${home}" aria-label="sdlc-kit, ${t.home}">sdlc<b>-kit</b></a>
     <nav class="top-actions" aria-label="${t.docs}">
-      <a class="wide" href="${home}#lab">${t.score}</a>
+      <a class="wide" href="${home}#why">${t.why}</a>
+      <a class="wide" href="${home}#asks">${t.asks}</a>
       <a class="wide" href="${home}#workspace">${t.app}</a>
       <a href="${to(fileFor(PAGES[0], lang))}" aria-current="true">${t.docs}</a>
       ${twin ? `<a class="lang" href="${to(twin.file)}" lang="${twin.lang}" hreflang="${twin.lang}" data-set-lang="${twin.lang}">${t.other}</a>

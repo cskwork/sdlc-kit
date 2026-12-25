@@ -106,9 +106,11 @@ html:lang(ko) .term-body dd { font-family: var(--sans); }
 .lab-output-title { margin: 0 0 0.5rem; font-size: 0.9375rem; color: var(--text-2); }
 .lab-result pre { white-space: pre-wrap; min-height: 9.2rem; font-size: 0.8125rem; }
 .lab-more { margin: 1.5rem 0 0; color: var(--text-2); }
-.lab-echo { position: sticky; bottom: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 0 0.7rem; margin: 0.8rem calc(-1 * clamp(1.25rem, 4.5vw, 2.75rem)) 0; padding: 0.8rem clamp(1.25rem, 4.5vw, 2.75rem); background: var(--bg-raised); border-block: 1px solid var(--accent); color: var(--text-2); }
+.lab-echo { position: sticky; bottom: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 0 0.7rem; margin: 0 calc(-1 * clamp(1.25rem, 4.5vw, 2.75rem)) 0; padding: 0.8rem clamp(1.25rem, 4.5vw, 2.75rem); background: var(--bg-raised); border-block: 1px solid var(--accent); color: var(--text-2); }
 .lab-echo b { color: var(--text); }
-@media (max-width: 59.99em) { .lab-result { order: 1; } .lab-input { order: 2; } }
+.lab-echo.off { visibility: hidden; }
+/* A flex column, so the line below can stay at the bottom of the screen along the whole demo. */
+@media (max-width: 59.99em) { .lab { display: flex; flex-direction: column; } .lab-result { order: 1; align-self: stretch; } .lab-input { order: 2; } .lab-echo { order: 3; } }
 @media (min-width: 60em) {
   .lab-echo { display: none; }
   .lab { grid-template-columns: minmax(0, 1fr) minmax(0, 27rem); }
@@ -116,13 +118,46 @@ html:lang(ko) .term-body dd { font-family: var(--sans); }
   .lab-result { position: sticky; top: 1.5rem; }
 }
 
-/* ---------- what you get ---------- */
-.ledger { margin: 0; }
-.ledger > div { display: grid; gap: 0.35rem 2.25rem; padding-block: 1.35rem; border-top: 1px solid var(--line); }
-.ledger > div:last-child { padding-bottom: 0; }
-.ledger dt { font-family: var(--slab); font-weight: 600; font-size: 1.15rem; line-height: 1.4; }
-.ledger dd { margin: 0; color: var(--text-2); max-width: 66ch; }
-@media (min-width: 48.75em) { .ledger > div { grid-template-columns: 19rem 1fr; align-items: baseline; } }
+/* ---------- tables: what is different, and when a person is asked ---------- */
+.rows { width: 100%; border-collapse: collapse; line-height: 1.55; }
+.rows th { text-align: start; font-weight: 600; }
+.rows tbody th { font-family: var(--slab); font-size: 1.1rem; line-height: 1.4; }
+.rows small { display: block; margin-top: 0.35rem; font: 500 0.875rem var(--sans); letter-spacing: 0; color: var(--text-2); }
+.rows small.every { color: var(--accent); font-weight: 600; }
+.cell-label { display: none; }
+.whos { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.4rem; }
+.who { padding: 0.25rem 0.7rem; border: 1px solid var(--accent); border-radius: 6px; background: var(--accent); color: var(--accent-ink); font-size: 0.9375rem; font-weight: 600; }
+.who.dev { background: none; border-color: var(--line-strong); color: var(--text); font-weight: 500; }
+.table-note { margin: 1.5rem 0 0; color: var(--text-2); max-width: 70ch; }
+@media (min-width: 52em) {
+  .rows { table-layout: fixed; }
+  .rows thead > tr > * { padding: 0 1.4rem 0.8rem 0; font-size: 0.9375rem; color: var(--text-2); }
+  .rows tbody > tr > * { padding: 1.2rem 1.4rem 1.2rem 0; vertical-align: top; border-top: 1px solid var(--line-strong); }
+  .rows td { color: var(--text-2); }
+  .asks th:first-child { width: 29%; }
+  .asks td { color: var(--text); }
+  .compare td:first-child, .compare tbody th { width: 21%; }
+  .compare th:nth-child(2) { width: 31%; }
+  .compare thead th:nth-child(2) { padding: 0.8rem 1.2rem; font: 600 1rem var(--mono); color: var(--accent); background: var(--bg-raised); border-radius: 12px 12px 0 0; }
+  .compare thead > tr > * { vertical-align: bottom; }
+  .compare .ours { padding-inline: 1.2rem; background: var(--bg-raised); color: var(--text); }
+  .compare tr:last-child .ours { border-radius: 0 0 12px 12px; }
+  .compare .ours + td, .compare thead th:nth-child(3) { padding-inline-start: 1.6rem; }
+}
+/* On a phone a row is a block: its name, then one labelled line for each column. */
+@media (max-width: 51.99em) {
+  .rows, .rows tbody, .rows tr { display: block; }
+  .rows thead { position: absolute; clip-path: inset(50%); }
+  .rows tbody tr { padding-block: 1.1rem; border-top: 1px solid var(--line-strong); }
+  .rows tbody th { display: block; margin-bottom: 0.6rem; }
+  .rows td { display: grid; grid-template-columns: 6.4rem minmax(0, 1fr); gap: 0 0.8rem; padding: 0.2rem 0; }
+  .rows .cell-label { display: block; font-size: 0.875rem; line-height: 1.75; color: var(--text-2); }
+  .compare td { color: var(--text-2); font-size: 0.9375rem; }
+  .compare .ours { margin-bottom: 0.4rem; padding: 0.7rem 0.9rem; display: block; background: var(--bg-raised); border-radius: 8px; color: var(--text); font-size: 1rem; }
+  .compare .ours .cell-label { font: 600 0.875rem/1.7 var(--mono); color: var(--accent); }
+  .asks tbody th { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+  .asks small { flex: none; margin: 0; }
+}
 
 /* ---------- workspace ---------- */
 .ws-tabs { display: flex; gap: 0.25rem; margin-bottom: 1rem; overflow-x: auto; scrollbar-width: none; padding: 3px; margin-inline: -3px; }
@@ -132,14 +167,16 @@ html:lang(ko) .term-body dd { font-family: var(--sans); }
 .app-frame { margin: 0; border: 1px solid var(--line-strong); border-radius: 12px; overflow: hidden; background: var(--bg-raised); }
 .app-stage { background: #f8f7f4; overflow-x: auto; }
 .app-stage img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 10; object-fit: cover; object-position: top left; }
+.app-stage[data-screen="decisions"] img { aspect-ratio: 1600 / 1190; }
 @media (max-width: 48em) { .app-stage img { width: 46rem; max-width: none; } }
+@media (max-width: 40em) { .app-stage[data-screen="decisions"] img { width: 100%; aspect-ratio: 780 / 1488; } }
 .app-cap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.8rem 2rem; padding: 1.1rem 1.35rem 1.25rem; border-top: 1px solid var(--line); }
 .app-cap p { margin: 0; color: var(--text-2); max-width: 68ch; flex: 1 1 20rem; }
 .app-cap .btn { background: transparent; cursor: pointer; font-family: inherit; min-height: 44px; }
 .facts { display: grid; gap: 1.25rem 2.5rem; margin: 2rem 0 0; }
 .facts h3 { margin: 0 0 0.3rem; font-size: 1.1rem; }
 .facts p { margin: 0; color: var(--text-2); }
-.facts a, .lab-more a, .section-lede a { padding-block: 0.6rem; }
+.facts a, .lab-more a, .section-lede a, .table-note a { padding-block: 0.6rem; }
 @media (min-width: 52em) { .facts { grid-template-columns: repeat(3, 1fr); } }
 .zoom { width: min(100vw, 1640px); max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: auto; padding: 0; border: 0; background: var(--bg-term); color: var(--text); }
 .zoom[open] { display: flex; flex-direction: column; }
@@ -149,21 +186,6 @@ html:lang(ko) .term-body dd { font-family: var(--sans); }
 .zoom-bar button { background: transparent; cursor: pointer; font-family: inherit; min-height: 44px; }
 .zoom-scroll { overflow: auto; flex: 1; }
 .zoom img { display: block; width: 1600px; max-width: none; height: auto; }
-
-/* ---------- one real setup ---------- */
-.routes { display: grid; gap: 2.5rem 4rem; }
-@media (min-width: 60em) { .routes { grid-template-columns: 1fr 1fr; } }
-.routes h3 { font-size: 1.2rem; margin: 0 0 0.75rem; }
-.routes details { border-top: 1px solid var(--line-strong); }
-.routes details:last-of-type { border-bottom: 1px solid var(--line-strong); }
-.routes summary { cursor: pointer; list-style: none; padding: 0.85rem 2rem 0.85rem 0; position: relative; }
-.routes summary::-webkit-details-marker { display: none; }
-.routes summary::after { content: ""; position: absolute; inset-inline-end: 0.35rem; top: 1.35rem; width: 0.5rem; height: 0.5rem; border: solid var(--accent); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform 120ms ease-out; }
-.routes details[open] summary::after { transform: rotate(-135deg); top: 1.6rem; }
-.routes summary:hover strong { color: var(--accent); }
-.routes strong { display: block; font-weight: 600; transition: color 120ms ease-out; }
-.routes b { display: block; font: 500 0.875rem/1.6 var(--mono); color: var(--accent); }
-.routes details p { margin: 0 0 1.1rem; color: var(--text-2); max-width: 60ch; }
 
 /* ---------- limits ---------- */
 .limits { list-style: none; margin: 0; padding: 0; display: grid; gap: 1.5rem 3rem; }
@@ -188,3 +210,11 @@ html:lang(ko) .term-body dd { font-family: var(--sans); }
 .tools label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tool-note { margin-top: 0.7rem !important; }
 .after-install { display: flex; flex-wrap: wrap; gap: 0.8rem; margin-top: 1rem; }
+.steps p b { color: var(--text); font-weight: 600; }
+.reply { margin: 1.2rem 0 0.7rem; }
+.reply blockquote { margin: 0.6rem 0 1.1rem; padding: 0.9rem 1.1rem; background: var(--bg-raised); border-radius: 10px; }
+.reply blockquote p { color: var(--text); }
+.reply blockquote p + p { margin-top: 0.35rem; }
+.reply blockquote b { color: var(--accent); margin-inline-end: 0.4rem; }
+.steps .reply-t { color: var(--text); font-weight: 600; }
+.steps pre { white-space: pre-wrap; overflow-wrap: anywhere; }
