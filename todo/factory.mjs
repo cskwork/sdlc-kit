@@ -348,7 +348,7 @@ function diagnostic(output) {
   return 'Verification failed. '+[...new Set(hits)].slice(0,8).join(', ');
 }
 
-async function drive(file, kit, job) {
+async function drive(file, kit, job, checkpoint) {
   const project = checkout(job);
   const slug = job.slug;
   const kitCall = (...args) => runKit(kit, project, args);
@@ -381,7 +381,7 @@ async function drive(file, kit, job) {
   async function retry(label,index) {
     fresh();
     if (stats) stats.retries++;
-    save(file,job);
+    checkpoint();
     await core.working(file,current.id,label+' · '+(index+1));
     await delay(1000*2**index);
   }
@@ -450,7 +450,7 @@ async function drive(file, kit, job) {
       stats.steps++;
       if (!mechanical) stats.unknown++;
     }
-    save(file,job);
+    checkpoint();
     fresh();
     const options = { cwd: project, timeout: 30 * 60000, maxBuffer: 8 * 1024 * 1024, windowsHide: true, shell: false };
     let result={};
@@ -507,7 +507,7 @@ async function drive(file, kit, job) {
     }
     job.commit={parent,tree:patch.tree,fingerprint:await fingerprint(file,job,'commit',false)};
     job.step='commit';
-    save(file,job);
+    checkpoint();
     fresh();
   }
 
@@ -563,7 +563,7 @@ async function drive(file, kit, job) {
       if (job.commit.fingerprint!==await fingerprint(file,job,'commit',false)) hold('blocked','Verification changed the proposed commit.');
       if (passed) { job.commit.verifier=verifier; delete job.verification; }
       else state.failed=true;
-      save(file,job);
+      checkpoint();
     }
   }
 
@@ -583,10 +583,10 @@ async function drive(file, kit, job) {
   delete job.gate;
   job.pid = process.pid;
   delete job.reason;
-  save(file, job);
+  checkpoint();
   if (job.commit?.sent && !job.commit.sha) {
     await reconcileCommit(job);
-    save(file, job);
+    checkpoint();
   }
   await checkTip(job);
   if (job.commit?.sha && initial.verify && job.commit.verifier!==digest(initial.verify))
@@ -679,7 +679,7 @@ async function drive(file, kit, job) {
         await confirm('commit');
         await invoke('commit');
         await reconcileCommit(job);
-        save(file, job);
+        checkpoint();
       }
       if (job.commit?.sha !== await head(project)) hold('blocked', 'Review target changed');
       const previous = artifact(job, 'review.md');
@@ -749,6 +749,9 @@ async function run(file, kit, slug) {
     const card = linked(file, first);
     if (!card || card.done) return;
   }
+  const matches = lease => lease?.pid === process.pid && lease.file === file &&
+    lease.project === checkout(first) && lease.slug === slug;
+  const owns = () => matches(recordOf(active));
   let next;
   try {
     const job = lookup(file, slug);
@@ -758,7 +761,10 @@ async function run(file, kit, slug) {
     try {
       if (job.status === 'running' && !job.commit?.sent && job.pid && isRunning({pid:job.pid}))
         hold('interrupted', 'A previous owner may still be active.');
-      await drive(file, kit, job);
+      // Only running workers have a reservation that survives a busy rename.
+      await drive(file, kit, job, () => writeWorkspaceState(record(file, slug), job, {
+        retryWhile: process.platform === 'win32' ? owns : undefined,
+      }));
       const synced = await core.sync(file, { kit, only: item.id });
       if (!synced.items.some(i => i.sdlc?.slug === slug && i.done && i.sdlc.state === 'DONE'))
         hold('blocked', 'Missing SDLC close receipt');
@@ -767,6 +773,7 @@ async function run(file, kit, slug) {
       job.step = 'done';
       delete job.reason;
     } catch (error) {
+      if (!owns()) throw error;
       job.status = error.hold || 'blocked';
       if (job.stats && ['blocked','confirm','human','interrupted','budget'].includes(job.status)) job.stats.interventions++;
       job.reason = errorText(error).replace(/[\r\n]+/g, ' ');
@@ -778,17 +785,19 @@ async function run(file, kit, slug) {
       }
     } finally {
       clearInterval(beat);
-      job.updated = new Date().toISOString();
-      delete job.pid;
-      save(file, job);
-      await core.working(file, item.id, '', { off: true }).catch(() => {});
-      const latest = linked(file, job);
-      if (latest && !latest.done) await core.note(file, latest.id, 'Factory · ' + job.status + ' · ' + job.step);
+      if (owns()) {
+        job.updated = new Date().toISOString();
+        delete job.pid;
+        save(file, job);
+        await core.working(file, item.id, '', { off: true }).catch(() => {});
+        const latest = linked(file, job);
+        if (latest && !latest.done) await core.note(file, latest.id, 'Factory · ' + job.status + ' · ' + job.step);
+      }
     }
   } finally {
     next = await core.mutate(guard, () => {
       const current = recordOf(active);
-      if (current?.pid !== process.pid) return null;
+      if (!matches(current)) return null;
       fs.unlinkSync(active);
       const jobs = overview(file).jobs;
       const wakes = new Set(current.wakes || []);

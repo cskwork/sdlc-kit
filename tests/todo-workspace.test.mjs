@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import fs, { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -183,6 +183,47 @@ test('an external atomic replacement at the overridden path broadcasts a workspa
     assert.ok(updated.workspaceUpdatedAt > initial.workspaceUpdatedAt);
     assert.deepEqual((await (await ctx.request('/api/workspace')).json()).state, state);
   } finally { await stream.return(); }
+});
+
+test('factory job publication retries only busy renames of the same private file', t => {
+  const root = tempDir(t);
+  const file = join(root, 'goal.json');
+  const publish = state => writeWorkspaceState(file, state, { retryWhile: () => true });
+  writeWorkspaceState(file, { step: 'build' });
+  const rename = fs.renameSync;
+  const sources = [];
+  const delays = [];
+  t.mock.method(Atomics, 'wait', (_array, _index, _value, ms) => { delays.push(ms); });
+  let failures = ['EPERM', 'EBUSY'];
+  t.mock.method(fs, 'renameSync', (temp, dest) => {
+    assert.equal(dest, file);
+    sources.push(temp);
+    if (failures.length) throw Object.assign(new Error('rename refused'), { code: failures.shift() });
+    rename(temp, dest);
+  });
+  assert.deepEqual(publish({ step: 'evidence' }), { step: 'evidence' });
+  assert.equal(new Set(sources).size, 1);
+  assert.deepEqual(delays, [20, 40]);
+  const saved = readFileSync(file, 'utf8');
+  assert.deepEqual(JSON.parse(saved), { step: 'evidence' });
+  failures = ['EPERM'];
+  sources.length = delays.length = 0;
+  // The caller owned the lease before waiting, but a replacement took it while asleep.
+  assert.throws(() => writeWorkspaceState(file, { step: 'obsolete' },
+    { retryWhile: () => delays.length === 0 }), { code: 'EPERM' });
+  assert.equal(sources.length, 1);
+  assert.deepEqual(delays, [20]);
+  assert.equal(readFileSync(file, 'utf8'), saved);
+  for (const [code, attempts, write] of [['EPERM', 6, publish], ['EIO', 1, publish],
+    ['EPERM', 1, state => writeWorkspaceState(file, state)]]) {
+    failures = Array(7).fill(code);
+    sources.length = delays.length = 0;
+    assert.throws(() => write({ step: 'done' }), { code });
+    assert.equal(sources.length, attempts);
+    assert.equal(delays.length, attempts - 1);
+    assert.equal(readFileSync(file, 'utf8'), saved);
+    assert.deepEqual(fs.readdirSync(root), ['goal.json']);
+  }
 });
 
 test('workspace file storage handles missing, malformed and oversized JSON', t => {

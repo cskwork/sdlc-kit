@@ -20,6 +20,59 @@ test('one real local job, one new commit, independent review and verified SDLC c
   assert.equal(core.load(f.file).items[0].done,true);
 });
 
+for (const displaced of [false, true]) {
+  test('factory job publication with a ' + (displaced ? 'lost' : 'current') + ' worker lease', async t => {
+    const f = fixture(t);
+    await f.settings({ mode: 'custom', start: true });
+    const { active } = workspaceLease(f.project, process.env.PATH);
+    const result = path.join(f.root, 'worker-exited');
+    const preload = path.join(f.root, 'busy.cjs');
+    // Inject one busy rename into the detached worker, never into submission or a runner.
+    fs.writeFileSync(preload, `
+      const fs = require('node:fs');
+      if (process.argv[2] === 'work' && process.argv[4] === ${JSON.stringify(f.file)}) {
+        const rename = fs.renameSync;
+        let attempts = 0;
+        process.on('exit', () => fs.writeFileSync(${JSON.stringify(result)}, String(attempts)));
+        fs.renameSync = (from, to) => {
+          if (to.endsWith(process.argv.at(-1) + '.json')) {
+            const job = JSON.parse(fs.readFileSync(from));
+            if (job.status === 'running' && ++attempts === 1) {
+              if (${displaced}) {
+                fs.writeFileSync(${JSON.stringify(active)}, JSON.stringify({ pid: process.pid, slug: 'replacement' }));
+                fs.writeFileSync(to, JSON.stringify({ ...job, status: 'paused', reason: 'new owner' }));
+              }
+              throw Object.assign(new Error('busy job'), { code: 'EPERM' });
+            }
+          }
+          return rename(from, to);
+        };
+      }`);
+    const before = process.env.NODE_OPTIONS;
+    try {
+      process.env.NODE_OPTIONS = (before || '') + ' --require="' + preload.replaceAll('\\', '/') + '"';
+      await f.create('blocked publication');
+    } finally {
+      if (before === undefined) delete process.env.NODE_OPTIONS;
+      else process.env.NODE_OPTIONS = before;
+    }
+    try {
+      for (let i = 0; i < 600 && !fs.existsSync(result); i++) await wait(100);
+      const retried = !displaced && process.platform === 'win32';
+      assert.equal(fs.readFileSync(result, 'utf8'), retried ? '2' : '1');
+      const [job] = (await f.show()).jobs;
+      assert.equal(job.status, displaced ? 'paused' : retried ? 'confirm' : 'blocked');
+      if (displaced) {
+        assert.equal(job.reason, 'new owner');
+        assert.equal(recordOf(active)?.slug, 'replacement');
+      }
+      assert.equal(fs.existsSync(path.join(f.root, 'steps')), false);
+    } finally {
+      if (recordOf(active)?.slug === 'replacement') fs.unlinkSync(active);
+    }
+  });
+}
+
 test('missing authority, stale policy and pause prevent dispatch', async t => {
   const f = fixture(t);
   await assert.rejects(f.api({op:'create',project:f.root,text:'outside',goal:{criteria:'no'}}), /Connect/);

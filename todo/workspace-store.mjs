@@ -42,7 +42,7 @@ export function readWorkspaceState(file) {
   }
 }
 
-export function writeWorkspaceState(file, state) {
+export function writeWorkspaceState(file, state, { retryWhile } = {}) {
   if (!isWorkspaceState(state)) fail(400, 'invalid state');
   let json;
   try { json = JSON.stringify(state); }
@@ -60,7 +60,16 @@ export function writeWorkspaceState(file, state) {
       if (process.platform !== 'win32') fs.fchmodSync(fd, 0o600);
       fs.writeFileSync(fd, json);
     } finally { fs.closeSync(fd); }
-    fs.renameSync(temp, file);
+    // A Windows reader may briefly block replacement of a factory job record.
+    // Retry only the atomic rename, never the work that produced this state.
+    for (let attempt = 0; ; attempt++) {
+      try { fs.renameSync(temp, file); break; }
+      catch (error) {
+        if (!retryWhile || attempt >= 5 || !['EPERM', 'EBUSY'].includes(error.code)) throw error;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20 * (attempt + 1));
+        if (!retryWhile()) throw error;
+      }
+    }
   } catch (error) {
     fs.rmSync(temp, { force: true });
     throw error;
