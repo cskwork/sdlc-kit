@@ -7,7 +7,9 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { feedPath } from '../todo/web.mjs';
 
-export const rustServer = process.env.SDLC_TODO_RUST_SERVE || '';
+// Resolve a relative binary before a fixture changes cwd. A bare command still uses PATH.
+const binary = process.env.SDLC_TODO_RUST_SERVE || '';
+export const rustServer = /[\\/]/.test(binary) ? resolve(binary) : binary;
 const kitHere = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 export async function startRustWeb({ file, kit, node = process.execPath, onUrl, lang, session = '', feed = feedPath(file), statusRunner,
