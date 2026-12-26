@@ -27,17 +27,21 @@ for (const displaced of [false, true]) {
     const { active } = workspaceLease(f.project, process.env.PATH);
     const result = path.join(f.root, 'worker-exited');
     const preload = path.join(f.root, 'busy.cjs');
-    // Inject one busy rename into the detached worker, never into submission or a runner.
+    // Fail the first running write and, on Windows, the first final confirmation write.
     fs.writeFileSync(preload, `
       const fs = require('node:fs');
       if (process.argv[2] === 'work' && process.argv[4] === ${JSON.stringify(f.file)}) {
         const rename = fs.renameSync;
         let attempts = 0;
+        const refused = new Set();
         process.on('exit', () => fs.writeFileSync(${JSON.stringify(result)}, String(attempts)));
         fs.renameSync = (from, to) => {
           if (to.endsWith(process.argv.at(-1) + '.json')) {
             const job = JSON.parse(fs.readFileSync(from));
-            if (job.status === 'running' && ++attempts === 1) {
+            const watched = job.status === 'running' || (process.platform === 'win32' && job.status === 'confirm');
+            if (watched) attempts++;
+            if (watched && !refused.has(job.status)) {
+              refused.add(job.status);
               if (${displaced}) {
                 fs.writeFileSync(${JSON.stringify(active)}, JSON.stringify({ pid: process.pid, slug: 'replacement' }));
                 fs.writeFileSync(to, JSON.stringify({ ...job, status: 'paused', reason: 'new owner' }));
@@ -59,7 +63,7 @@ for (const displaced of [false, true]) {
     try {
       for (let i = 0; i < 600 && !fs.existsSync(result); i++) await wait(100);
       const retried = !displaced && process.platform === 'win32';
-      assert.equal(fs.readFileSync(result, 'utf8'), retried ? '2' : '1');
+      assert.equal(fs.readFileSync(result, 'utf8'), retried ? '4' : '1');
       const [job] = (await f.show()).jobs;
       assert.equal(job.status, displaced ? 'paused' : retried ? 'confirm' : 'blocked');
       if (displaced) {

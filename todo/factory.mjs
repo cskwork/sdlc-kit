@@ -99,8 +99,11 @@ function jobContext(file,job) {
 }
 
 function currentJob(file,slug) {
-  const job=lookup(file,slug);
+  let job=lookup(file,slug);
   if (job.status==='running' && !isRunning({pid:job.pid})) {
+    // A worker may publish its final status and exit between the two observations.
+    job=lookup(file,slug);
+    if (job.status!=='running' || isRunning({pid:job.pid})) return job;
     job.status='interrupted';
     job.reason='The worker stopped. Inspect local changes before resuming.';
   }
@@ -757,14 +760,15 @@ async function run(file, kit, slug) {
     const job = lookup(file, slug);
     const item = linked(file, job);
     if (!item || item.done) return;
+    // Only this worker's reservation permits a retry, including its final state.
+    const persist = () => writeWorkspaceState(record(file, slug), job, {
+      retryWhile: process.platform === 'win32' ? owns : undefined,
+    });
     const beat = setInterval(() => core.working(file, item.id, job.step).catch(() => {}), 60000).unref();
     try {
       if (job.status === 'running' && !job.commit?.sent && job.pid && isRunning({pid:job.pid}))
         hold('interrupted', 'A previous owner may still be active.');
-      // Only running workers have a reservation that survives a busy rename.
-      await drive(file, kit, job, () => writeWorkspaceState(record(file, slug), job, {
-        retryWhile: process.platform === 'win32' ? owns : undefined,
-      }));
+      await drive(file, kit, job, persist);
       const synced = await core.sync(file, { kit, only: item.id });
       if (!synced.items.some(i => i.sdlc?.slug === slug && i.done && i.sdlc.state === 'DONE'))
         hold('blocked', 'Missing SDLC close receipt');
@@ -788,7 +792,7 @@ async function run(file, kit, slug) {
       if (owns()) {
         job.updated = new Date().toISOString();
         delete job.pid;
-        save(file, job);
+        persist();
         await core.working(file, item.id, '', { off: true }).catch(() => {});
         const latest = linked(file, job);
         if (latest && !latest.done) await core.note(file, latest.id, 'Factory · ' + job.status + ' · ' + job.step);

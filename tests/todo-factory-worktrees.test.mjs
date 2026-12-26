@@ -142,6 +142,26 @@ test('an unexpected branch tip invalidates even the first goal confirmation',asy
   assert.equal(fs.existsSync(path.join(f.root,'steps')),false);
 });
 
+test('a worker can finish between reading its job and checking its PID', async t => {
+  const f = fixture(t);
+  await f.settings({mode: 'custom', start: true});
+  const {slug} = await f.create('final confirmation');
+  const confirmed = await f.until('confirm');
+  const file = path.join(f.root, 'todo-factory', slug + '.json');
+  const final = fs.readFileSync(file);
+  const pid = 2147483000;
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(final), status: 'running', pid }));
+  t.mock.method(process, 'kill', (target, signal) => {
+    assert.equal(signal, 0);
+    assert.equal(Math.abs(target), pid);
+    if (target === pid) fs.writeFileSync(file, final);
+    throw Object.assign(new Error('worker finished'), { code: 'ESRCH' });
+  });
+  const [current] = (await f.show()).jobs;
+  assert.equal(current.status, 'confirm');
+  assert.equal(current.confirmation, confirmed.confirmation);
+});
+
 test('missing worktrees become blocked and the dashboard shows interrupted workers',async t=>{
   const f=fixture(t,{isolation:'worktree'});
   await f.settings({mode:'custom',start:true});
@@ -154,9 +174,17 @@ test('missing worktrees become blocked and the dashboard shows interrupted worke
   assert.equal((await f.api({op:'metrics'})).recent[0].status,'interrupted');
   fs.renameSync(job.workspace,job.workspace+'.moved');
   await f.api({op:'resume',slug});
-  for(let i=0;i<60 && (await f.show()).jobs[0].status==='queued';i++) await wait(100);
-  const updated=(await f.show()).jobs[0];
+  // The worker publishes the blocked job before writing the board's wait reason.
+  const recorded = job => job.status === 'blocked' && Boolean(job.reason) &&
+    core.load(f.file).items.find(i => i.id === job.id)?.waiting === job.reason &&
+    !fs.existsSync(f.file + '.lock');
+  let updated = (await f.show()).jobs[0];
+  for (let i = 0; i < 60 && !recorded(updated); i++) {
+    await wait(100);
+    updated = (await f.show()).jobs[0];
+  }
   assert.equal(updated.status,'blocked');
+  assert.ok(recorded(updated), 'worker did not finish writing the wait reason');
   assert.match(updated.reason,/worktree/i);
   assert.ok(updated.stats.interventions>stored.stats.interventions);
 });
