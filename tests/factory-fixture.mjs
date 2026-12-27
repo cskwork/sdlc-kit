@@ -50,7 +50,7 @@ if (step === 'investigation') write('evidence.md','## Investigation\nThe old res
 
 export function fixture(t, options = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'kit-local-')));
-  t.after(() => fs.rmSync(root, {recursive:true, force:true}));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
   const project = path.join(root, 'repo');
   fs.mkdirSync(project);
   const git = (...args) => execFileSync('git',args,{cwd:project,encoding:'utf8'}).trim();

@@ -16,6 +16,7 @@ Canonical source: edit `skills/engineering/sdlc-kit/` in `cskwork/skills`, then 
 ## Verification commands
 
 - Node tests (any working directory): `node --test tests/*.test.mjs`
+- When this checkout is also a live skills directory, set a separate `CARGO_TARGET_DIR` outside the skills tree for tests. Large debug trees can exhaust discovery limits. Keep release builds at the path used by the app.
 - Rust server + desktop tests: `cargo test --manifest-path todo/app/Cargo.toml --workspace`
 - End-to-end shell selftest: `bash tests/selftest.sh`
 - Factory tests from `factory/` with Node on PATH run via `python3 -m unittest discover -s tests -v`.

@@ -1,4 +1,4 @@
-# The event log, stats, and the stage ladder for sdlc.sh, sourced by it (not run alone). Uses sdlc.sh's
+# The event log, stats, review bindings and the stage ladder for sdlc.sh, sourced by it (not run alone). Uses sdlc.sh's
 # helpers and globals.
 #
 # Every command that changes .state appends one line to $F/events.log, which moves with the folder into
@@ -91,6 +91,142 @@ stage_list() {
 stage_pos() { local i; for ((i=0;i<${#stages[@]};i++)); do [ "${stages[i]}" != "$1" ] || { printf '%s' "$((i+1))"; return; }; done; printf 0; }
 # True when a stage $1 record for repository identity $2 is bound to the current evidence and entry.
 has_stage() { printf '%s' "$stagerecs" | awk -F'\t' -v s="$1" -v b="$rid:$entry" -v t="$2" 'NF==7&&$1==s&&$4==b&&$5==t{f=1} END{exit !f}'; }
+
+# HEAD and toplevel of the project root's repository and of every repository inside the root (or only
+# of config repos: or review --repos, spaces or commas between entries), tab-separated pairs on one line: a review PASS
+# binds them all. With review --uncommitted, a repository with uncommitted changes records HEAD+tree,
+# the tree its working tree would commit, so a commit-gated project can review first and commit that
+# exact change after. Without it, nothing is fingerprinted and HEAD alone is bound, as in v2.1.0.
+review_heads() {
+  root_repo
+  if [ -n "$bound" ]; then
+    read -r -a list < <(printf '%s\n' "${bound//,/ }")
+    [ "${#list[@]}" -gt 0 ] || die "$boundby '$bound' lists no repository: name one, or leave it empty to bind every repository"
+    proot=$(cd "$ROOT" && pwd -P)
+    for path in "${list[@]}"; do
+      # "." names the repository holding the project root; any other entry is a repository's own top folder.
+      case "$path" in /*|[A-Za-z]:*|\<*) die "$boundby '$path' must be a path relative to the project root";; esac
+      repo_path "$path"; preal=$(cd "$REPO" 2>/dev/null && pwd -P) || preal=
+      case "$preal/" in "$proot"/*) :;; *) die "$boundby '$path' is not a directory under the project root";; esac
+      top=$(git -C "$REPO" rev-parse --show-toplevel 2>/dev/null) || die "$boundby '$path' is not in a git repository"
+      [ "$preal" = "$proot" ] || [ "$preal" = "$(cd "$top" && pwd -P)" ] || die "$boundby '$path' is not the top folder of a git repository (it is inside $top)"
+    done
+  fi
+  { if [ -n "$bound" ]; then for path in "${list[@]}"; do printf '%s\n' "$ROOT/$path"; done
+    else
+      git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null || :
+      { find "$ROOT" \( -name node_modules -o -name .sdlc \) -prune -o -name .git -print -prune 2>/dev/null || :; } | while IFS= read -r g; do dirname "$g"; done
+    fi
+  } | { seen=$'\n'; while IFS= read -r dir; do
+    top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) && head=$(git -C "$top" rev-parse -q --verify HEAD 2>/dev/null) || continue
+    # The root's repository comes from rev-parse and from find: inspect it once.
+    case "$seen" in *$'\n'"$top"$'\n'*) continue;; esac; seen="$seen$top"$'\n'
+    if [ -n "$uncommitted" ]; then changes "$top" "$top"; else dirty=; fi
+    if [ -n "$dirty" ]; then
+      rc=0; tree=$(worktree_tree "$top") || rc=$?
+      case "$rc" in 0) head="$head+$tree";; 3) :;; *) exit 1;; esac
+    fi
+    printf '%s\t%s\n' "$head" "$top"
+  done; } | sort -u | awk '{printf "%s%s", (NR>1 ? "\t" : ""), $0}'
+}
+# True when review_heads' record still holds HEAD-only: every bound repository is at the HEAD it recorded.
+# A bound working tree (review --uncommitted, head+tree) never equals HEAD, so it never carries.
+heads_unchanged() {
+  local rhead top; [ -n "$heads" ] || return 1
+  while IFS=$'\t' read -r rhead top; do
+    [ "$(git -C "$top" rev-parse -q --verify HEAD 2>/dev/null)" = "$rhead" ] || return 1
+  done < <(printf '%s' "$heads" | awk -F'\t' '{for(j=1;j<NF;j+=2)print $j "\t" $(j+1)}')
+}
+# PLAN.md without its Scenarios section, hashed: what a diff review judged the code against.
+plan_body() { awk "$UNCOMMENT"'{if(uncomment())next;l=tolower($0);sub(/^[ \t]+/,"",l);gsub(/[`*]/,"",l)} l~/^## /{skip=(substr(l,4)~/^[ \t]*scenarios/)} !skip' "$F/PLAN.md" | sha; }
+# The tree id that git add -A would commit in repository $1, store and untracked nested repositories
+# excluded, built in a copy of its index. The store leaves the copy after add, so it stays out whether it
+# is untracked, ignored or partly tracked (git add refuses an exclude naming an ignored path). When git add
+# cannot read the working tree, exit 3 after one line saying why: the caller binds HEAD alone, as v2.1.0
+# did. Called in a command substitution, so its traps are its own; tmp is global for the EXIT trap, which
+# runs after the function returns.
+worktree_tree() {
+  local gitdir tree path cause specs=(.)
+  for path in "${nested[@]}"; do specs[${#specs[@]}]=":(top,exclude,literal)$path"; done
+  tmp=; trap 'rm -rf "$tmp"' EXIT; trap 'exit 130' INT TERM HUP
+  tmp=$(mktemp -d) || die 'cannot create a temporary folder'
+  gitdir=$(git -C "$1" rev-parse --absolute-git-dir) || die "not a git repository: $1"
+  if [ -f "$gitdir/index" ]; then cp -p "$gitdir/index" "$tmp/index"; else GIT_INDEX_FILE=$tmp/index git -C "$1" read-tree HEAD; fi || die "cannot copy the index: $1"
+  cause=$(GIT_INDEX_FILE=$tmp/index git -C "$1" add -A -- "${specs[@]}" 2>&1 >/dev/null) ||
+    { err "cannot fingerprint the uncommitted changes in $1 (${cause%%$'\n'*}): the PASS binds its HEAD only"; exit 3; }
+  for path in "${store_paths[@]}"; do
+    GIT_INDEX_FILE=$tmp/index git -C "$1" rm -r -q -f --cached --ignore-unmatch -- ":(top,literal)$path" >/dev/null || die "cannot fingerprint the working tree: $1"
+  done
+  tree=$(GIT_INDEX_FILE=$tmp/index git -C "$1" write-tree) || die "cannot fingerprint the working tree: $1"
+  printf '%s' "$tree"
+}
+# Uncommitted changes in repository $1, as git status run in $2 lists them, into dirty. The store is left
+# out, and so is every untracked nested repository (a worktree or clone inside it, listed by ls-files
+# with a trailing slash): it is never part of a commit, and git add would stage it as a gitlink. Its
+# path goes to nested and excludes. Tracked gitlinks are not untracked and stay in. skip_artifacts drops config.md artifacts:.
+changes() {
+  local path
+  store_excludes "$1"; nested=()
+  dirty=$(git -C "$2" status --porcelain -- . "${excludes[@]}") || die "cannot inspect working tree: $2"
+  [ -n "$dirty" ] || return 0
+  while IFS= read -r -d '' path; do
+    case "$path" in */) nested[${#nested[@]}]=${path%/}; excludes[${#excludes[@]}]=":(top,exclude,literal)${path%/}";; esac
+  done < <(git -C "$1" ls-files -o --exclude-standard -z)
+  [ "${#nested[@]}" -eq 0 ] || dirty=$(git -C "$2" status --porcelain -- . "${excludes[@]}") || die "cannot inspect working tree: $2"
+  skip_artifacts "$1"
+}
+root_repo() {
+  roottop=$(git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null) || roottop=
+  rootprefix=$(git -C "$ROOT" rev-parse --show-prefix 2>/dev/null) || rootprefix=
+}
+# Pathspecs that keep the store out of repository $1's status and fingerprint.
+# store_paths holds the same stores relative to the toplevel.
+store_excludes() {
+  local path
+  excludes=(':(exclude).sdlc'); store_paths=(.sdlc)
+  [ "$1" != "$roottop" ] || store_paths[${#store_paths[@]}]=${rootprefix}.sdlc
+  ptop=$(cd "$1" && pwd -P); physical_store=$(cd "$STORE" && pwd -P)
+  case "$physical_store" in "$ptop"/*) store_paths[${#store_paths[@]}]=${physical_store#"$ptop"/};; esac
+  for path in "${store_paths[@]:1}"; do excludes[${#excludes[@]}]=":(top,exclude,literal)$path"; done
+}
+repo_path() { case "$1" in /*|[A-Za-z]:*|\<*) die "repo path must be relative: $1";; esac; REPO=$ROOT/$1; }
+# $2 names the evidence line whose repository path is $1.
+repo_dir() { repo_path "$1"; [ -d "$REPO" ] || die "$2 path '$1' is not a directory under the project root: write '- $2: <sha> <relative-path>'"; }
+validate_commits() {
+  # Repositories are compared by git's own toplevel path, so any path into a repository is bound to the review.
+  # A Commit repository the last review did not see (outside the project root) is refused.
+  root_repo
+  for ((i=0;i<${#commits[@]};i++)); do
+    # check ship (elsewhere): a removed worktree's Commit is verified in another checkout of its repository.
+    repo_path "${repos[i]}"; if [ -n "${elsewhere:-}" ] && [ ! -d "$REPO" ] && commit_elsewhere "$i"; then continue; fi; repo_dir "${repos[i]}" Commit
+    full=$(git -C "$REPO" rev-parse --verify -q "${commits[i]}^{commit}") || die "unknown commit: ${commits[i]}"
+    head=$(git -C "$REPO" rev-parse HEAD) || die "not a git repository: ${repos[i]}"
+    [ "$head" = "$full" ] || die "HEAD differs from Commit: ${repos[i]}"
+    top=$(git -C "$REPO" rev-parse --show-toplevel) || die "not a git repository: ${repos[i]}"
+    reviewed=$(printf '%s' "$heads" | awk -F'\t' -v top="$top" '{for(j=1;j<NF;j+=2)if($(j+1)==top){print $j;exit}}')
+    [ -n "$reviewed" ] || die "${repos[i]} was not under review: commit, then review again from the project root; config repos: ${bound:+(now: $bound) }or review --repos names the repositories a review binds"
+    rbase=${reviewed%%+*}; rtree=; [ "$rbase" = "$reviewed" ] || rtree=${reviewed#*+}
+    # A PASS on uncommitted changes binds their tree. The Commit is the reviewed HEAD or descends from it, holds
+    # the bound tree inside its path, and outside it changes nothing since that HEAD that the tree does not hold.
+    # Changes left uncommitted outside the path do not count, as when a commit is reviewed.
+    if [ -n "$rtree" ]; then
+      # An unreachable tree can be pruned (gc.pruneExpire, two weeks by default): say so rather than call the Commit wrong.
+      git -C "$REPO" cat-file -e "$rtree^{tree}" 2>/dev/null || die "the reviewed tree $rtree of ${repos[i]} is gone (git gc?): review again"
+      store_excludes "$top"
+      { [ "$full" = "$rbase" ] || git -C "$REPO" merge-base --is-ancestor "$rbase" "$full"; } &&
+        git -C "$REPO" diff --quiet "$full" "$rtree" -- . "${excludes[@]}" &&
+        changed=$(git -C "$REPO" diff --no-renames --name-only "$rbase" "$full" -- ':/' "${excludes[@]}") &&
+        differs=$(git -C "$REPO" diff --no-renames --name-only "$full" "$rtree" -- ':/' "${excludes[@]}") &&
+        [ -z "$(printf '%s\n%s\n' "$changed" "$differs" | awk 'NF&&seen[$0]++')" ] ||
+        die "Commit ${commits[i]} is not the reviewed uncommitted change: commit exactly it (tree $rtree) on top of the reviewed commit $rbase, or review again"
+    else
+      [ "$full" = "$rbase" ] || die "Commit ${commits[i]} is not the reviewed commit $rbase: commit, then review again"
+    fi
+    changes "$top" "$REPO"
+    [ -z "$dirty" ] || die "dirty tree in ${repos[i]}: $dirty"
+  done
+}
+
 # The identity of the repository holding folder $1 (its git common dir, resolved, shared by every worktree
 # of it) and the folder's path inside its checkout, tab-separated; fails when $1 is not in a repository.
 # git >= 2.31 prints the common dir absolute and in the file system's own letter case, so a folder typed in

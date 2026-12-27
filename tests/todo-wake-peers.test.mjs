@@ -18,10 +18,12 @@ const todo = path.join(kit, 'todo', 'todo.mjs');
 
 // The fake hc: `get` describes a live agent terminal (created 42) unless it is t9, `send` is logged,
 // `machine ls` names one connected peer and one that is away, `exec --on peer1` runs the program with its env.
-const fakeHc = `#!/usr/bin/env node
+// Use Node itself as hc: `node get ...` runs the temporary get script, including on Windows where
+// execFile cannot launch a shebang script. The CLI and both servers inherit the fixture's working directory.
+const fakeHc = `
 const fs = require('node:fs');
 const { spawnSync } = require('node:child_process');
-const args = process.argv.slice(2);
+const args = [require('node:path').basename(process.argv[1]), ...process.argv.slice(2)];
 fs.appendFileSync(process.env.FAKE_HC_LOG, JSON.stringify(args) + '\\n');
 if (args[0] === 'get') {
   if (args[1].endsWith('t9')) { process.stderr.write(JSON.stringify({ error: { kind: 'not_found', message: 'no terminal' } })); process.exit(3); }
@@ -41,17 +43,16 @@ else if (args[0] === 'exec') {
 
 function setup() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'todo-wake-peers-'));
-  const hc = path.join(dir, 'hc');
-  fs.writeFileSync(hc, fakeHc, { mode: 0o755 });
+  for (const name of ['get', 'send', 'machine', 'exec']) fs.writeFileSync(path.join(dir, name), fakeHc);
   const log = path.join(dir, 'hc.log');
   fs.writeFileSync(log, '');
   const file = path.join(dir, 'here', 'todo.md');
   const peerFile = path.join(dir, 'peer', 'todo.md');
   fs.mkdirSync(path.dirname(file));
   fs.mkdirSync(path.dirname(peerFile));
-  const env = { ...process.env, SDLC_TODO_HC: hc, FAKE_HC_LOG: log };
+  const env = { ...process.env, SDLC_TODO_HC: process.execPath, FAKE_HC_LOG: log };
   delete env.HC_TERMINAL_ID;
-  const cli = (list, args, extra = {}) => execFileSync(process.execPath, [todo, ...args], { env: { ...env, SDLC_TODO: list, ...extra }, encoding: 'utf8' }).trim();
+  const cli = (list, args, extra = {}) => execFileSync(process.execPath, [todo, ...args], { cwd: dir, env: { ...env, SDLC_TODO: list, ...extra }, encoding: 'utf8' }).trim();
   const calls = () => fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
   const wakeFile = path.join(dir, 'here', 'todo-wake.json');
   const marks = () => JSON.parse(fs.readFileSync(wakeFile, 'utf8'));
@@ -60,11 +61,15 @@ function setup() {
 
 // The servers start their children with this process's environment: point them at the fake hc for one test.
 async function withFakeHc(dir, body) {
+  const cwd = process.cwd();
   const saved = { SDLC_TODO_HC: process.env.SDLC_TODO_HC, FAKE_HC_LOG: process.env.FAKE_HC_LOG };
-  Object.assign(process.env, { SDLC_TODO_HC: path.join(dir, 'hc'), FAKE_HC_LOG: path.join(dir, 'hc.log') });
+  Object.assign(process.env, { SDLC_TODO_HC: process.execPath, FAKE_HC_LOG: path.join(dir, 'hc.log') });
+  process.chdir(dir);
   try { await body(); } finally {
+    process.chdir(cwd);
     for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
-    fs.rmSync(dir, { recursive: true, force: true });
+    // A detached delivery can still hold its cwd on Windows just after it removes a dead mark.
+    await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 7, retryDelay: 100 });
   }
 }
 
@@ -115,7 +120,7 @@ test('agents waiting at once in several terminals all keep their marks, past a s
     const old = new Date(Date.now() - 10000);
     fs.utimesSync(`${wakeFile}.lock`, old, old);
     await Promise.all(ids.map((id, n) => promisify(execFile)(process.execPath, [todo, 'wait', id, 'Ok?', '--suggest', 'ok'],
-      { env: { ...env, SDLC_TODO: file, HC_TERMINAL_ID: `t${n + 1}` } })));
+      { cwd: dir, env: { ...env, SDLC_TODO: file, HC_TERMINAL_ID: `t${n + 1}` } })));
     assert.deepEqual(ids.map(id => marks()[id]?.terminal), ['t1', 't2', 't3', 't4', 't5', 't6']);
     assert.equal(fs.readdirSync(path.join(dir, 'here')).some(name => /\.(lock|tmp|stale)$/.test(name)), false);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -125,11 +130,11 @@ test('a wake for an agent on a Windows machine names that machine\'s paths', () 
   const { dir, env, calls } = setup();
   try {
     const job = { terminal: 'pc/t5', created: 42, kit: 'C:\\Users\\x\\sdlc-kit', id: 'abc123' };
-    const out = JSON.parse(execFileSync(process.execPath, [path.join(kit, 'todo', 'wake.mjs'), 'deliver', JSON.stringify(job)], { env, encoding: 'utf8' }));
+    const out = JSON.parse(execFileSync(process.execPath, [path.join(kit, 'todo', 'wake.mjs'), 'deliver', JSON.stringify(job)], { cwd: dir, env, encoding: 'utf8' }));
     assert.deepEqual(out, { sent: true, gone: false });
     assert.equal(calls().find(args => args[0] === 'send').at(-1),
       'sdlc To-do: the human answered item abc123. Run node "C:\\Users\\x\\sdlc-kit\\todo\\todo.mjs" take abc123 --json and follow C:\\Users\\x\\sdlc-kit\\todo\\AGENT.md.');
-    const relative = JSON.parse(execFileSync(process.execPath, [path.join(kit, 'todo', 'wake.mjs'), 'deliver', JSON.stringify({ ...job, kit: 'sdlc-kit' })], { env, encoding: 'utf8' }));
+    const relative = JSON.parse(execFileSync(process.execPath, [path.join(kit, 'todo', 'wake.mjs'), 'deliver', JSON.stringify({ ...job, kit: 'sdlc-kit' })], { cwd: dir, env, encoding: 'utf8' }));
     assert.equal(relative.why, 'invalid target');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
@@ -147,7 +152,7 @@ test('without todo-peers.json, node finds the kit in the other machine\'s usual 
       const id = cli(peerFile, ['add', 'Question over there']);
       cli(peerFile, ['wait', id, 'Yes?', '--suggest', 'yes']);
       fs.mkdirSync(path.join(home, '.claude', 'skills'), { recursive: true });
-      fs.symlinkSync(kit, path.join(home, '.claude', 'skills', 'sdlc-kit'));
+      fs.symlinkSync(kit, path.join(home, '.claude', 'skills', 'sdlc-kit'), process.platform === 'win32' ? 'junction' : 'dir');
       const found = await list();
       assert.equal(found.error, undefined);
       assert.deepEqual(found.items.map(item => item.id), [id]);

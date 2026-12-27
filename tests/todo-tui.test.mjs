@@ -506,16 +506,20 @@ test('R8 B1: undo refuses a removed target with the changed-item message', async
 });
 
 test('R8 B1: ordinary undo uses the saved version after Done overflow archives a duplicate', async t => {
+  // Keep all 31 histories identical even if the TUI starts in the next minute.
+  const eventTime = new Date(2026, 9, 26, 9, 41).getTime();
+  const at = core.stamp(new Date(eventTime));
   const ui = await terminal(t, async file => {
     await core.add(file, 'Duplicate', { by: 'human' });
     await core.mutate(file, model => {
       const open = structuredClone(model.items[0]);
+      for (const event of open.events) event.at = at;
       model.items = [open, ...Array.from({ length: 30 }, () => ({
         ...structuredClone(open), done: true,
-        events: [...structuredClone(open.events), { at: core.stamp(), who: 'human', what: 'done' }]
+        events: [...structuredClone(open.events), { at, who: 'human', what: 'done' }]
       }))];
     });
-  });
+  }, false, eventTime);
   ui.send('x');
   await until(() => core.load(ui.file).items.every(item => item.done));
   const model = core.load(ui.file);
